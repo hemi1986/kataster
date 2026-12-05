@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.0 – unreleased
+
+- **A backlog pull leaves an unchanged story alone.** `backlog-pull` (GitHub and Jira) rewrote every mirrored story,
+  turning flow lists into block lists and dropping quotes, even when nothing had changed on either side. Such a story
+  now keeps its bytes and is counted as `unchanged`. A story that did change gets only its changed frontmatter keys
+  rewritten – quote style, list style, comments, key order and line endings of the rest stay – and `labels` in another
+  order are not a change. A newly imported story is written like a hand-written one (`labels: [a, b]`, quoted
+  `external.key` and `external.url`).
+
 ## 0.9.0 – 2026-12-05
 
 A minor release with one new feature – the run export: one agent session as a redacted JSON file. Nothing changes

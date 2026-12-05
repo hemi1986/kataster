@@ -33,6 +33,24 @@ function runNode(cwd, script, env = {}) {
 
 const read = (dir, path) => readFileSync(join(dir, path), "utf8");
 
+const STORY_FILE = "docs/stories/ST-001-place-an-order.md";
+
+/** Edits the fake tracker's state, as someone working in the tracker would. */
+function editTracker(dir, edit) {
+  const stateFile = join(dir, "gh-state.json");
+  const state = JSON.parse(readFileSync(stateFile, "utf8"));
+  edit(state.issues[0]);
+  writeFileSync(stateFile, JSON.stringify(state, null, 2));
+}
+
+/** What Prettier with singleQuote does, plus block lists, a comment and trailing whitespace. */
+const reformat = (text) =>
+  text
+    .replace('key: "1"', "key: '1'")
+    .replace("labels: [mvp]", "labels:\n  - mvp")
+    .replace("priority: must", "# agreed with the shop owner\npriority: must")
+    .replace("so that I get the goods.", "so that I get the goods.   ");
+
 /** A small `gh` stand-in: issues, labels and the five commands the sync uses. */
 function fakeGh(dir) {
   const bin = join(dir, "fake-bin");
@@ -117,15 +135,16 @@ events:
     context: BC-Order
 `;
 
-function githubRepo() {
-  const dir = repo({
-    "package.json": "{}",
-    "docs/domain/events.yaml": events,
-    "docs/stories/ST-001-place-an-order.md": story,
-  });
-  const init = run(process.execPath, [cli, "init", dir, "--yes", "--no-install", "--backlog", "github", "--github-repo", "acme/demo"], process.cwd());
+function backlogRepo(files, options) {
+  const dir = repo({ "package.json": "{}", "docs/domain/events.yaml": events, ...files });
+  const init = run(process.execPath, [cli, "init", dir, "--yes", "--no-install", ...options], process.cwd());
   assert.equal(init.code, 0, init.out);
   symlinkSync(toolNodeModules, join(dir, ".claude", "node_modules"), "dir");
+  return dir;
+}
+
+function githubRepo() {
+  const dir = backlogRepo({ [STORY_FILE]: story }, ["--backlog", "github", "--github-repo", "acme/demo"]);
   const env = { PATH: `${fakeGh(dir)}:${process.env.PATH}`, FAKE_GH_STATE: join(dir, "gh-state.json") };
   return { dir, env };
 }
@@ -207,6 +226,7 @@ test("push → pull is a no-op for a domain story", () => {
     .replace("type: story", "type: domain\naggregate: AGG-Order\ncommand: CMD-PlaceOrder\nui: true"), "utf8");
   assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
   const pushed = parseFrontmatter(file);
+  const pushedText = readFileSync(file, "utf8");
 
   // Change only the tracker title so the pull has to rewrite the mirror.
   const stateFile = join(dir, "gh-state.json");
@@ -216,7 +236,7 @@ test("push → pull is a no-op for a domain story", () => {
 
   const pull = runNode(dir, "backlog-pull.ts", env);
   assert.equal(pull.code, 0, pull.out);
-  // The pull re-serializes the YAML, so compare the parsed frontmatter (keys, order, values) and the body.
+  assert.equal(readFileSync(file, "utf8"), pushedText.replace("title: Place an order\n", "title: Place an order now\n"));
   const pulled = parseFrontmatter(file);
   assert.deepEqual(Object.keys(pulled.meta), Object.keys(pushed.meta));
   assert.deepEqual(pulled.meta, { ...pushed.meta, title: "Place an order now" });
@@ -265,4 +285,96 @@ test("backlog scripts print usage for --help and reject unknown arguments withou
   assert.match(typo.out, /Unknown argument: --dryrun/);
   assert.ok(!existsSync(join(dir, "gh-state.json")), "no tracker call was made");
   assert.doesNotMatch(read(dir, "docs/stories/ST-001-place-an-order.md"), /external:/);
+});
+
+test("a pull with nothing to pull leaves the story file byte for byte", () => {
+  const { dir, env } = githubRepo();
+  assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
+  const before = read(dir, STORY_FILE);
+
+  const pull = runNode(dir, "backlog-pull.ts", env);
+  assert.equal(pull.code, 0, pull.out);
+  assert.match(pull.out, /unchanged 1 story$/m);
+  assert.doesNotMatch(pull.out, /updated/);
+  assert.equal(read(dir, STORY_FILE), before);
+});
+
+test("a pull changes only the key that changed", () => {
+  const { dir, env } = githubRepo();
+  assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
+  const formatted = reformat(read(dir, STORY_FILE));
+  writeFileSync(join(dir, STORY_FILE), formatted, "utf8");
+  editTracker(dir, (issue) => (issue.title = "ST-001: Place an order now"));
+
+  const pull = runNode(dir, "backlog-pull.ts", env);
+  assert.equal(pull.code, 0, pull.out);
+  assert.match(pull.out, /updated\s+ST-001 ← #1/);
+  assert.equal(read(dir, STORY_FILE), formatted.replace("title: Place an order\n", "title: Place an order now\n"));
+});
+
+test("a pull keeps the CRLF line endings of a story it changes", () => {
+  const { dir, env } = githubRepo();
+  assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
+  const crlf = read(dir, STORY_FILE).replaceAll("\n", "\r\n");
+  writeFileSync(join(dir, STORY_FILE), crlf, "utf8");
+  editTracker(dir, (issue) => (issue.title = "ST-001: Place an order now"));
+
+  const pull = runNode(dir, "backlog-pull.ts", env);
+  assert.equal(pull.code, 0, pull.out);
+  assert.equal(read(dir, STORY_FILE), crlf.replace("title: Place an order\r\n", "title: Place an order now\r\n"));
+});
+
+test("labels in another order are not a change", () => {
+  const { dir, env } = githubRepo();
+  writeFileSync(join(dir, STORY_FILE), story.replace("labels: [mvp]", "labels: [mvp, checkout]"), "utf8");
+  assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
+  editTracker(dir, (issue) => {
+    issue.labels.reverse();
+    issue.title = "ST-001: Place an order now";
+  });
+
+  const pull = runNode(dir, "backlog-pull.ts", env);
+  assert.equal(pull.code, 0, pull.out);
+  assert.match(pull.out, /updated\s+ST-001/);
+  assert.match(read(dir, STORY_FILE), /^labels: \[mvp, checkout\]$/m);
+});
+
+test("an imported issue is written in the hand-written style", () => {
+  const { dir, env } = githubRepo();
+  assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
+  rmSync(join(dir, STORY_FILE));
+  rmSync(join(dir, ".claude", "state", "backlog-sync.json"));
+
+  const pull = runNode(dir, "backlog-pull.ts", env);
+  assert.equal(pull.code, 0, pull.out);
+  assert.match(pull.out, /imported\s+ST-001 ← #1/);
+  const imported = read(dir, STORY_FILE);
+  assert.match(imported, /^events: \[EVT-OrderPlaced\]$/m);
+  assert.match(imported, /^labels: \[mvp\]$/m);
+  assert.match(imported, /key: "\d+"/);
+  assert.match(imported, /url: "https:/);
+});
+
+test("importing the same Jira issues twice leaves the story files byte for byte", () => {
+  const issues = [{
+    key: "SHOP-1",
+    summary: "ST-001: Place an order",
+    description: "## Story\nAs a customer, I want to place an order, so that I get the goods.",
+    status: "Draft",
+    labels: ["kataster", "kataster-context-bc-order", "mvp"],
+    browse_url: "https://acme.atlassian.net/browse/SHOP-1",
+  }];
+  const dir = backlogRepo({ "issues.json": JSON.stringify(issues) }, ["--backlog", "jira", "--jira-project", "SHOP"]);
+  const script = join(".claude", "skills", "backlog", "scripts", "jira-import.ts");
+  const first = run(process.execPath, [script, "--from", "issues.json"], dir);
+  assert.equal(first.code, 0, first.out);
+  assert.match(first.out, /imported\s+ST-001 ← SHOP-1/);
+
+  const formatted = read(dir, STORY_FILE).replace("labels: [mvp]", "labels:\n  - mvp").replace('"SHOP-1"', "'SHOP-1'");
+  writeFileSync(join(dir, STORY_FILE), formatted, "utf8");
+  const second = run(process.execPath, [script, "--from", "issues.json"], dir);
+  assert.equal(second.code, 0, second.out);
+  assert.match(second.out, /unchanged 1 story$/m);
+  assert.doesNotMatch(second.out, /updated/);
+  assert.equal(read(dir, STORY_FILE), formatted);
 });

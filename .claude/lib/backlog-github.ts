@@ -268,6 +268,7 @@ export function pullGithub(cfg: BacklogConfig): SyncReport {
   const contexts = knownContexts();
   const lines: string[] = [];
   let changed = false;
+  let unchanged = 0;
   let next = nextStoryId();
 
   for (const issue of issues) {
@@ -306,6 +307,12 @@ export function pullGithub(cfg: BacklogConfig): SyncReport {
         remoteHash,
       };
       lines.push(`synced    ${id} ← #${issue.key} (state rebuilt)`);
+      continue;
+    }
+
+    // Nothing changed on either side: the mirror stays as it is, byte for byte.
+    if (existing && remoteUnchanged && !localChanged) {
+      unchanged += 1;
       continue;
     }
 
@@ -348,6 +355,7 @@ export function pullGithub(cfg: BacklogConfig): SyncReport {
   state.provider = "github";
   if (changed) writeSyncState(state);
   if (changed) d.writeBacklogMd();
+  if (unchanged) lines.push(`unchanged ${unchanged} ${unchanged === 1 ? "story" : "stories"}`);
   if (!lines.length) lines.push("nothing to pull – no Kataster issues found");
   return { lines, changed };
 }
