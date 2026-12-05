@@ -16,6 +16,9 @@ Usage:
   kataster upgrade [dir]   Update the workflow, keep project content and local changes
   kataster lint-story [ST-NNN|file]
                            Deterministic spec linter for stories (no LLM); empty = all stories
+  kataster export-run --session <id|file> --out <file>
+                           Write one agent session (Claude Code or OpenCode) as a redacted JSON file;
+                           \`kataster export-run --help\` lists its options
   kataster doctor [dir]    Check the installation
   kataster --version
   kataster --help
@@ -251,16 +254,33 @@ async function upgrade(options) {
   console.log("\nUpgrade complete. Project content (CONTEXT.md, docs/domain, docs/stories, ADRs) was not touched.");
 }
 
-/** Nearest directory that has the story linter installed (the repository of the given file, or an ancestor). */
-function findInstallRoot(start) {
+const LINT_STORY = join(".claude", "skills", "user-stories", "scripts", "lint-story.ts");
+const EXPORT_RUN = join(".claude", "skills", "metrics", "export", "export-run.ts");
+
+/** Nearest directory that has the given script installed (the repository of the given file, or an ancestor). */
+function findInstallRoot(start, script = LINT_STORY) {
   let dir = resolve(start);
   if (dir.endsWith(".md")) dir = dirname(dir);
   for (;;) {
-    if (existsSync(join(dir, ".claude", "skills", "user-stories", "scripts", "lint-story.ts"))) return dir;
+    if (existsSync(join(dir, script))) return dir;
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
   }
+}
+
+/**
+ * `kataster export-run …` – delegates to the installed exporter with the arguments as they are. It runs the
+ * installed copy because Node does not strip types below `node_modules`, where this package lives. The working
+ * directory stays the caller's, so `--session` and `--out` take relative paths.
+ */
+function exportRun(args) {
+  const root = findInstallRoot(process.cwd(), EXPORT_RUN);
+  if (!root) {
+    throw new Error(`No Kataster installation with the run export found here (missing ${EXPORT_RUN}) – run \`kataster init\` or \`kataster upgrade\` in this repository first. The session itself may come from any project.`);
+  }
+  const r = spawnSync(process.execPath, [join(root, EXPORT_RUN), ...args], { stdio: "inherit" });
+  process.exitCode = r.status ?? 1;
 }
 
 /**
@@ -480,6 +500,8 @@ function doctor(options) {
 }
 
 export async function main(argv) {
+  // The exporter parses its own arguments (`--session <id>` is no option of the installer).
+  if (argv[0] === "export-run") return exportRun(argv.slice(1));
   const options = parse(argv);
   if (options.help || argv.length === 0) {
     console.log(HELP);

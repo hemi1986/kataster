@@ -10,7 +10,7 @@
  * Only runtime dependency: `yaml`. Runs directly on Node >= 22.18 (type stripping),
  * so only erasable TypeScript syntax is allowed (no enums, namespaces, parameter properties).
  * The JSON schemas live in the skills as standard JSON Schema (for editor support)
- * and are checked here with a small built-in validator.
+ * and are checked with the small built-in validator in json-schema.ts.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
@@ -25,6 +25,7 @@ import {
   storySentenceForms,
   type SentenceForm,
 } from "./config.ts";
+import { isType, schemaErrors as schemaErrorsOf } from "./json-schema.ts";
 import * as research from "./research.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -165,87 +166,13 @@ export function rel(p: string): string {
 }
 
 // --------------------------------------------------------------------------
-// Mini JSON Schema validator (the subset our schemas use)
+// JSON Schema (the validator lives in json-schema.ts)
 // --------------------------------------------------------------------------
-function isType(v: unknown, t: string): boolean {
-  switch (t) {
-    case "string": return typeof v === "string";
-    case "integer": return Number.isInteger(v);
-    case "number": return typeof v === "number" && Number.isFinite(v);
-    case "boolean": return typeof v === "boolean";
-    case "array": return Array.isArray(v);
-    case "object": return v !== null && typeof v === "object" && !Array.isArray(v);
-    case "null": return v === null;
-    default: return false;
-  }
-}
-
 const fmt = (v: unknown): string =>
   v === null || v === undefined ? "null" : typeof v === "object" ? JSON.stringify(v) : String(v);
 
-function check(inst: unknown, sch: Obj, root: Obj, path: (string | number)[], errs: string[]): void {
-  if ("$ref" in sch) {
-    let node: Obj = root;
-    for (const part of String(sch.$ref).replace(/^#\//, "").split("/")) node = node[part];
-    check(inst, node, root, path, errs);
-    const { $ref: _ref, ...siblings } = sch; // sibling keywords (2020-12)
-    sch = siblings;
-  }
-  const loc = path.join("/") || "(root)";
-  if ("const" in sch && inst !== sch.const) {
-    errs.push(`${loc}: must be ${JSON.stringify(sch.const)}`);
-  }
-  if ("enum" in sch && !sch.enum.includes(inst)) {
-    errs.push(`${loc}: '${fmt(inst)}' not allowed (allowed: ${sch.enum.map(fmt).join(", ")})`);
-  }
-  if ("type" in sch) {
-    const types: string[] = Array.isArray(sch.type) ? sch.type : [sch.type];
-    if (!types.some((t) => isType(inst, t))) {
-      errs.push(`${loc}: expected ${types.join("/")}, found '${fmt(inst)}'`);
-      return;
-    }
-  }
-  if (typeof inst === "string") {
-    const len = [...inst].length;
-    if (len < (sch.minLength ?? 0)) errs.push(`${loc}: too short (min. ${sch.minLength} characters)`);
-    if (sch.maxLength !== undefined && len > sch.maxLength) errs.push(`${loc}: too long (max. ${sch.maxLength} characters)`);
-    if (sch.pattern !== undefined && !new RegExp(sch.pattern, "u").test(inst)) {
-      errs.push(`${loc}: '${inst}' does not match ${sch.pattern}`);
-    }
-  }
-  if (typeof inst === "number" && sch.minimum !== undefined && inst < sch.minimum) {
-    errs.push(`${loc}: must be >= ${sch.minimum}`);
-  }
-  if (Array.isArray(inst)) {
-    if (inst.length < (sch.minItems ?? 0)) errs.push(`${loc}: at least ${sch.minItems} entries required`);
-    if (sch.uniqueItems) {
-      const seen = inst.map((i) => JSON.stringify(i));
-      if (new Set(seen).size !== seen.length) errs.push(`${loc}: entries must be unique`);
-    }
-    if (sch.items) inst.forEach((item, i) => check(item, sch.items, root, [...path, i], errs));
-  }
-  if (isType(inst, "object")) {
-    const obj = inst as Obj;
-    for (const req of list(sch.required)) {
-      if (!(req in obj)) errs.push(`${loc}: required field '${req}' is missing`);
-    }
-    const props: Obj = sch.properties ?? {};
-    if (sch.additionalProperties === false) {
-      for (const k of Object.keys(obj)) {
-        if (!(k in props)) errs.push(`${loc}: unknown field '${k}' (allowed: ${Object.keys(props).join(", ")})`);
-      }
-    }
-    for (const [k, v] of Object.entries(obj)) {
-      if (k in props) check(v, props[k], root, [...path, k], errs);
-    }
-  }
-}
-
 function schemaErrors(instance: unknown, schemaPath: string): string[] {
-  const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
-  const errs: string[] = [];
-  check(instance, schema, schema, [], errs);
-  return errs;
+  return schemaErrorsOf(instance, JSON.parse(readFileSync(schemaPath, "utf8")));
 }
 
 // --------------------------------------------------------------------------

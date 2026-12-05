@@ -1,6 +1,6 @@
 ---
 name: metrics
-description: Story metrics – phase markers (`story-metrics.ts mark`), where tokens, cost and time per story come from in Claude Code and OpenCode, how feature-level spec cost is split across stories, and the report (`story-metrics.ts report`). Use when a workflow skill tells you to mark a phase, or when the user asks what a story or feature cost.
+description: Story metrics – phase markers (`story-metrics.ts mark`), where tokens, cost and time per story come from in Claude Code and OpenCode, how feature-level spec cost is split across stories, and the report (`story-metrics.ts report`). Use when a workflow skill tells you to mark a phase, or when the user asks what a story or feature cost. Also the run export: one session as a redacted JSON file (`export-run.ts`).
 ---
 
 # Story Metrics
@@ -111,3 +111,27 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --since 2026-11-01 -
 
 Markers and wait events live in `.claude/state/metrics/` of the main checkout (shared by git worktrees, not
 committed); entries go to `docs/stories/metrics/` of the checkout the marker was set in.
+
+## Run export
+
+Not a workflow step – run it when the user asks for a session as a file (to publish it, to show it elsewhere). The
+script is not pre-approved like the ones in `scripts/`: it reads any session of the machine and writes where it is
+told, so the harness asks the user first. That is intended – do not look for a way around the prompt.
+
+```bash
+node .claude/skills/metrics/export/export-run.ts --session <id|transcript.jsonl> --out <file> [--harness claude-code|opencode] [--db <opencode.db>] [--redact <text>]… [--max-output <chars>] [--max-diff <lines>]
+```
+
+It writes one session – with or without a story – as `kataster.run` JSON: the ordered events (prompt, text,
+thinking without its text, tool call with command and cut output, file change as a unified diff, subagent start and
+end, waits) with start and duration, tokens per step and in total, working time apart from the time waiting for the
+user, the models and the harness version. The same adapters as above read the session (`Adapter.record`).
+
+- The format is `schema/run-export.schema.json` (version 1); it holds nothing about how a run is shown. The README
+  section *Run export* explains every field.
+- Secrets, environment values, absolute paths, user names, e-mail addresses and the session's ids are redacted
+  before the file is written (`lib/redact.ts`). When a known secret pattern is still in the finished document, the
+  script exits 1, names pattern and place and writes nothing. Do not work around that – pass what the redaction
+  missed with `--redact <text>` and tell the user what it was.
+- The redaction knows patterns, not what is confidential: ask the user for names it cannot know (a customer, a
+  host, a handle) and pass them with `--redact`. Tell them to read the file before they publish it.
