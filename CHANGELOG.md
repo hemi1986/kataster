@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 – 2026-12-05
+
+A minor release with one new feature – the run export: one agent session as a redacted JSON file. Nothing changes
+for an existing installation; `kataster upgrade` brings the new command.
 
 - **Run export: one agent session as a JSON file.** `kataster export-run --session <id|transcript> --out <file>`
   writes a session of Claude Code or OpenCode – with or without a story – as `kataster.run` (version 1, with a JSON
