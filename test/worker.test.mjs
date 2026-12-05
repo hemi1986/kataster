@@ -183,11 +183,14 @@ function branchPattern(dir, pattern) {
 }
 
 test("storyBranch: {story} once, in characters a branch name takes – anything else is not set", () => {
-  for (const valid of ["{story}", "feature/{story}", "feat/web_1.x/{story}-wip", "{story}/work"]) {
+  for (const valid of ["{story}", "feature/{story}", "feat/web_1.x/{story}-wip", "{story}/work", "a./{story}", "{story}.x", "x.lockfile/{story}"]) {
     assert.equal(storyBranchPattern({ repo: { storyBranch: valid } }), valid);
     assert.equal(invalidStoryBranch({ repo: { storyBranch: valid } }), null, valid);
+    // What the rule lets through, git takes as a branch name.
+    const name = valid.replace("{story}", "st-012-place-order");
+    assert.equal(spawnSync("git", ["check-ref-format", "--branch", name]).status, 0, name);
   }
-  const invalid = ["", "feature/", "{story}/{story}", "a b/{story}", "a..b/{story}", "a//{story}", "/{story}", "-x/{story}", "{story}/", "{story}.lock", "{id}/{story}", 7];
+  const invalid = ["", "feature/", "{story}/{story}", "a b/{story}", "a..b/{story}", "a//{story}", "/{story}", "-x/{story}", "{story}/", "{story}.lock", "{id}/{story}", 7, ".x/{story}", "a/.{story}", ".{story}", "x.lock/{story}", "{story}."];
   for (const raw of invalid) {
     assert.equal(storyBranchPattern({ repo: { storyBranch: raw } }), "{story}", String(raw));
     assert.equal(invalidStoryBranch({ repo: { storyBranch: raw } }), raw);

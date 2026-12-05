@@ -155,12 +155,13 @@ export const DEFAULT_STORY_BRANCH = "{story}";
 
 /**
  * A branch template: `{story}` exactly once, otherwise only letters, digits and `. _ / -`, without `..`, `//`, a
- * leading `/` or `-`, or a trailing `/` or `.lock`. `kataster doctor` has a copy of this rule (`src/cli.mjs`).
+ * leading `/` or `-`, a trailing `/`, or what git refuses in a ref name: a path part that starts with `.` or ends
+ * with `.lock`, and a trailing `.`. `kataster doctor` has a copy of this rule (`src/cli.mjs`).
  */
 function validStoryBranch(raw: unknown): raw is string {
   if (typeof raw !== "string") return false;
   const parts = raw.split("{story}");
-  return parts.length === 2 && parts.every((p) => /^[A-Za-z0-9._/-]*$/.test(p)) && !/\.\.|\/\/|^[/-]|\/$|\.lock$/.test(raw);
+  return parts.length === 2 && parts.every((p) => /^[A-Za-z0-9._/-]*$/.test(p)) && !/\.\.|\/\/|^[/.-]|\/\.|\.lock(\/|$)|[/.]$/.test(raw);
 }
 
 /** Reads `.claude/project.json` → `repo.storyBranch`; the default when it is not set or not valid. */

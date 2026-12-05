@@ -340,8 +340,8 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
 `repo.storyBranch` names the branch `/implement`, a worker and a marathon give a story. `{story}` stands for the
 story's file name without `.md`, in lower case: the default `"{story}"` gives `st-012-place-order`,
 `"feature/{story}"` gives `feature/st-012-place-order`. The pattern holds `{story}` exactly once and otherwise only
-letters, digits and `. _ / -`, without `..` or `//`, a leading `/` or `-`, or a trailing `/` or `.lock`; anything
-else counts as not set, and `doctor` fails on it. Change it between stories: a story already in progress is looked
+letters, digits and `. _ / -`, without `..` or `//`, a leading `/` or `-`, a trailing `/` or `.`, or a part between
+slashes that starts with `.` or ends with `.lock`; anything else counts as not set, and `doctor` fails on it. Change it between stories: a story already in progress is looked
 for under the new name, and its branch is not found.
 
 `artifacts` says whether the review files (`docs/reviews/`) and the story metrics (`docs/stories/metrics/`) are

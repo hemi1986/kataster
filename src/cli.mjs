@@ -439,7 +439,7 @@ function referencedDeletions(root, manifest) {
 function validStoryBranch(raw) {
   if (typeof raw !== "string") return false;
   const parts = raw.split("{story}");
-  return parts.length === 2 && parts.every((p) => /^[A-Za-z0-9._/-]*$/.test(p)) && !/\.\.|\/\/|^[/-]|\/$|\.lock$/.test(raw);
+  return parts.length === 2 && parts.every((p) => /^[A-Za-z0-9._/-]*$/.test(p)) && !/\.\.|\/\/|^[/.-]|\/\.|\.lock(\/|$)|[/.]$/.test(raw);
 }
 
 function doctor(options) {
@@ -477,7 +477,7 @@ function doctor(options) {
     branchOk,
     branchOk
       ? storyBranch
-      : `repo.storyBranch ${JSON.stringify(storyBranch)} is not valid, '{story}' applies – {story} once, otherwise letters, digits and . _ / - (no '..' or '//', no leading '/' or '-', no trailing '/' or '.lock')`,
+      : `repo.storyBranch ${JSON.stringify(storyBranch)} is not valid, '{story}' applies – {story} once, otherwise letters, digits and . _ / - (no '..' or '//', no leading '/' or '-', no trailing '/' or '.', no part that starts with '.' or ends with '.lock')`,
   );
 
   const backlog = profile?.backlog ?? {};

@@ -347,7 +347,7 @@ test("doctor checks the story branch pattern", () => {
     return run(["doctor", dir]);
   };
   assert.match(set("feature/{story}").out, /✓ Story branch pattern {2}\(feature\/\{story\}\)/);
-  for (const invalid of ["feature/", "{story}/{story}", "a b/{story}", "{story}.lock", ""]) {
+  for (const invalid of ["feature/", "{story}/{story}", "a b/{story}", "{story}.lock", "", ".x/{story}", "a/.{story}", "x.lock/{story}", "{story}."]) {
     const result = set(invalid);
     assert.equal(result.code, 1);
     assert.match(result.out, /✗ Story branch pattern {2}\(repo\.storyBranch/, invalid);
