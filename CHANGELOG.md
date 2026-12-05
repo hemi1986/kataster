@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Run export: one agent session as a JSON file.** `kataster export-run --session <id|transcript> --out <file>`
+  writes a session of Claude Code or OpenCode – with or without a story – as `kataster.run` (version 1, with a JSON
+  schema in `.claude/skills/metrics/schema/run-export.schema.json`): the ordered events (prompt, agent text,
+  thinking without its text, tool call with command and cut output, file change as a unified diff, subagent start
+  and end, waits) with start and duration, tokens per step and in total, working time apart from the time waiting
+  for the user, the models and the harness version. The format knows no consumer. The story metrics' adapters read
+  the session – they learned to return what a stream did, not only what it cost; OpenCode sessions are read from the
+  storage of 2.2 and later (a session of 1.x is refused with a message).
+- **The export is redacted before it is written.** Known secret formats, the value of every `NAME=value`
+  assignment, the exporting shell's own secret variables, the session's working directories, home and temp
+  directories, user names, e-mail addresses and the session's ids are replaced; `--redact <text>` names what only
+  you know. The finished document is then checked once more: a known secret pattern that is still there stops the
+  export with exit 1 and no file. Neither step can be turned off. The script
+  (`.claude/skills/metrics/export/export-run.ts`) is not pre-approved for the agents – it reads any local session
+  and writes to a path of the caller's choice, so an agent is asked before it runs.
+- The mini JSON Schema validator moved from `lib/discovery.ts` into `lib/json-schema.ts` and learned `oneOf`.
+
 ## 0.8.0 – 2026-11-28
 
 A minor release: the marathon fixes every review finding inside its story, as `/implement` does, and a run leaves no

@@ -164,6 +164,11 @@ Spec work happens before story ids exist, so `/shape` and `/feature` mark the fe
 `metrics.prices` from the project profile. Nothing derived is stored, so the key and the prices can change later.
 Details: `.claude/skills/metrics/SKILL.md`.
 
+The same sources also give one session as a file: `kataster export-run --session <id> --out run.json` writes its
+events in order – prompts, the agent's text, tool calls, file changes as diffs, subagents, waits – with times and
+tokens, redacted for publication (secrets, environment values, absolute paths, user names). The format is Kataster's
+own, versioned and described by a JSON schema; see *Run export* in the README.
+
 ## Why a local mirror
 
 One Markdown file per story, versioned with the code, validated by a hook, rendered into `BACKLOG.md`. The agent can

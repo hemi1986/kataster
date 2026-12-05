@@ -79,7 +79,8 @@ npx kataster init . --yes --name "Acme" --ui-language de --artifacts en
   skills/adopt/scripts/ repository map and per-package docs for brownfield adoption
   skills/feature/scripts/ read-only intake: story, GitHub/Jira ticket or URL → route
   skills/research/      research workflow, template and the deterministic research check
-  skills/metrics/       phase markers and the cost/time report per story (story-metrics.ts)
+  skills/metrics/       phase markers and the cost/time report per story (scripts/story-metrics.ts),
+                        the run export of one session (export/export-run.ts) and its JSON schema
   agents/               review agents, the read-only researcher and the on-demand UX utility (Claude Code)
   hooks/                plain-Node guardrails and validators
   lib/                  deterministic domain/story/backlog logic
@@ -516,6 +517,115 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --feature order-phot
   sessions included). Markers and wait events live in `.claude/state/metrics/` and are not committed.
 
 Details: [`.claude/skills/metrics/SKILL.md`](.claude/skills/metrics/SKILL.md).
+
+## Run export
+
+`kataster export-run` writes one agent session as a JSON file – what happened, in order, with times and tokens. It
+is made to be published: another tool can show it, replay it or count in it. The session needs no story and no
+marker, and it may come from any project; only the command has to run in a repository with Kataster installed.
+
+```bash
+kataster export-run --session 3f0c…e1 --out run.json                    # a session id – Claude Code or OpenCode
+kataster export-run --session ~/.claude/projects/-work-shop/3f0c…e1.jsonl --out run.json   # a transcript file
+kataster export-run --session ses_… --harness opencode --db ./opencode.db --out run.json
+kataster export-run --session 3f0c…e1 --out run.json --redact "Contoso" --redact my-handle
+```
+
+The same adapters as the story metrics read the session: the Claude Code transcript with its `subagents/`, or the
+OpenCode database with its child sessions (the storage of OpenCode 2.2 and later; a session of 1.x is refused).
+
+### The format (`kataster.run`, version 1)
+
+The schema is [`.claude/skills/metrics/schema/run-export.schema.json`](.claude/skills/metrics/schema/run-export.schema.json)
+– standard JSON Schema, every field described. The format knows no consumer: it holds nothing about how a run is
+shown.
+
+```jsonc
+{
+  "format": "kataster.run", "version": 1,
+  "generator": { "name": "kataster", "version": "0.9.0" },
+  "run": {
+    "harness": "claude-code", "harnessVersion": "2.1.332", "models": ["claude-opus-5-5"],
+    "start": "2026-11-20T10:00:00.000Z", "end": "2026-11-20T10:05:08.000Z",
+    "durationMs": 308000, "workMs": 68000, "userWaitMs": 240000,
+    "tokens": { "input": 35, "output": 362, "reasoning": 40, "cacheRead": 23300, "cacheWrite": 500, "cacheWrite1h": 500 }
+  },
+  "streams": [
+    { "id": "main", "parent": null, "agentType": "main", "model": "claude-opus-5-5", "start": "…", "end": "…",
+      "durationMs": 308000, "workMs": 68000, "userWaitMs": 240000, "tokens": { } },
+    { "id": "sub-1", "parent": "main", "agentType": "code-reviewer", "model": "claude-haiku-5-5", "…": "…" }
+  ],
+  "events": [
+    { "seq": 0, "stream": "main", "at": "2026-11-20T10:00:00.000Z", "durationMs": 0, "type": "prompt", "text": "Add a discount …" },
+    { "seq": 1, "stream": "main", "at": "…", "durationMs": 2500, "type": "thinking", "step": 1, "model": "claude-opus-5-5", "tokens": { } },
+    { "seq": 2, "stream": "main", "at": "…", "durationMs": 1000, "type": "text", "step": 1, "text": "I'll read src/order.ts first." },
+    { "seq": 4, "stream": "main", "at": "…", "durationMs": 10000, "type": "tool", "step": 2, "model": "…", "tokens": { },
+      "tool": "Bash", "kind": "shell", "command": "NODE_ENV=<redacted> npm test", "status": "ok",
+      "output": { "text": "> shop@1.0.0 test\n…\nℹ fail 0\n", "truncated": true, "lines": 69, "chars": 2551 } },
+    { "seq": 5, "stream": "main", "at": "…", "durationMs": 1000, "type": "file-change", "step": 3, "tool": "Edit",
+      "path": "src/order.ts", "operation": "edit", "diff": "--- a/src/order.ts\n+++ b/src/order.ts\n@@ -1,1 +1,2 @@\n…",
+      "truncated": false, "additions": 2, "deletions": 1 },
+    { "seq": 7, "stream": "main", "at": "…", "durationMs": 20000, "type": "subagent-start", "step": 5, "tool": "Agent",
+      "agent": "sub-1", "agentType": "code-reviewer", "prompt": "Review src/order.ts in <workdir>." },
+    { "seq": 10, "stream": "main", "at": "…", "durationMs": 0, "type": "subagent-end", "agent": "sub-1", "status": "ok",
+      "result": { "text": "No findings.", "truncated": false, "lines": 1, "chars": 12 } },
+    { "seq": 13, "stream": "main", "at": "…", "durationMs": 60000, "type": "wait", "reason": "question" }
+  ]
+}
+```
+
+- **Events** are ordered by start (`at`) and numbered (`seq`); `durationMs` is how long each took, 0 for a point in
+  time. Events of different streams overlap – a subagent's own events sit in its stream (`sub-1`), between the
+  `subagent-start` and `subagent-end` of the stream that started it.
+- **Types:** `prompt` (what the user typed), `text` (what the agent said), `thinking` (model time without output –
+  the reasoning text is never exported), `tool` (a call with its command or arguments and its output, cut to
+  `--max-output` characters: the beginning and the end), `file-change` (one file an edit tool changed, as a unified
+  diff, cut to `--max-diff` lines), `subagent-start`, `subagent-end`, and `wait` (`prompt`, `question` or
+  `permission`).
+- **Tokens per step:** a *step* is one model response – the harnesses count tokens per response, not per block.
+  Every event of a response carries its `step`; the first of them carries the `tokens` and the `model`. The tokens
+  of the events add up to `run.tokens`. The token fields mean the same as in the story metrics.
+- **Working and waiting:** `run.workMs + run.userWaitMs = run.durationMs`. The run waits for the user while a
+  stream waits – an open question, a permission prompt, the gap between the end of a turn and the next prompt – and
+  no other stream works. Permission prompts are known from the wait events the hooks log; a Claude Code session
+  that ran without Kataster counts them as working time.
+- **A tool is named twice:** `tool` is its name in the harness (`Bash`, `shell`), `kind` what it does (`shell`,
+  `read`, `search`, `edit`, `write`, `web`, `subagent`, `question`, `other`) – the same for both harnesses.
+- **Limits of the sources:** only an edit tool leaves a diff; a change made through the shell (a formatter, `sed`)
+  is a `tool` event. OpenCode's `write` keeps no previous content: its diff lists the new content as additions and
+  is marked `partial`. In Claude Code the duration of a `text` or `thinking` event is the time since the previous
+  line of the transcript; tool durations are measured in both harnesses.
+- **Nothing else is exported:** no field carries an id of the harness (session, account, tool call) – streams are
+  called `main`, `sub-1`, ….
+
+### Redaction
+
+The file is redacted before it is written – every string that came from the session, the keys of a tool's
+arguments included:
+
+| What | Becomes |
+|---|---|
+| Known secret formats – tokens of AWS, GitHub, Anthropic, OpenAI, Slack, Stripe, Google and npm, JWTs, private key blocks, `Bearer …`/`Basic …`, credentials in a URL, `password: "…"` and the like | `<secret:kind>` |
+| The value of every `NAME=value` assignment (upper-case name) – the name stays; harmless ones such as `NODE_ENV=test` too | `NAME=<redacted>` |
+| The values of the exporting shell's own variables whose name says they are secret (`…TOKEN`, `…KEY`, `…SECRET`, `…PASSWORD`, …) | `<env:NAME>` |
+| The session's working directories | a path below becomes relative, the directory itself `<workdir>` |
+| Home and temp directories | `~`, `/home/<user>`, `C:\Users\<user>`, `<tmp>` |
+| The user name of the machine and of the session's paths, as a whole word (also with digits behind it), and e-mail addresses | `<user>`, `<email>` |
+| The session's own ids, where a tool printed them | `<session>` |
+| Whatever you pass with `--redact <text>` (repeatable) – a customer, a host, an organisation, a handle | `<redacted>` |
+
+An absolute path outside these roots stays (`/usr/bin/env`, a route such as `/api/orders`): it identifies nobody.
+
+Then the finished document is read once more. **If a known secret pattern is still there, the export stops with
+exit 1, names the pattern and the place – never the secret – and writes no file.** There is no option to turn
+either step off.
+
+The redaction knows patterns, not what is confidential to you: a customer's name in a prompt, an internal host, a
+handle that differs from your user name. Read the file before you publish it, and name such texts with `--redact`.
+
+The export is yours to start. Its script (`.claude/skills/metrics/export/export-run.ts`) is not among the commands
+Kataster pre-approves for the agents: it reads any session on the machine and writes where it is told, so an agent
+that runs it is asked first.
 
 ## Upgrading
 

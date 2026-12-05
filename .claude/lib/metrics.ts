@@ -152,6 +152,75 @@ export interface Stream {
 export const streamKey = (harness: Harness, run: string, agent: string): string => `${harness}|${run}|${agent}`;
 
 // --------------------------------------------------------------------------
+// Recorded content (the run export)
+// --------------------------------------------------------------------------
+/** A file an edit tool changed, as a unified diff. */
+export interface FileChange {
+  /** The path as the harness recorded it (absolute or relative to the working directory). */
+  path: string;
+  /** `create`: a new file. `edit`: hunks against the previous content. `write`: the whole content, previous state unknown. */
+  operation: "create" | "edit" | "write";
+  diff: string;
+  /** The diff shows the new content only – the harness did not record what was there before. */
+  partial?: true;
+}
+
+/**
+ * One thing a stream did, in the harness's order – the content the usage numbers leave out. `response` is the
+ * `UsageMessage.id` of the model response the step came from, so tokens can be told per step.
+ */
+export type Step =
+  | { kind: "prompt"; ts: number; text: string }
+  /** Model time without visible output (thinking / reasoning). The text is never read. */
+  | { kind: "thinking"; ts: number; end: number; response: string | null }
+  | { kind: "text"; ts: number; end: number; response: string | null; text: string }
+  | {
+      kind: "tool";
+      ts: number;
+      /** When the result came back; null when the call never finished. */
+      end: number | null;
+      response: string | null;
+      id: string;
+      /** The tool's name in its harness (`Bash`, `shell`, `Edit`, …). */
+      tool: string;
+      input: Record<string, unknown>;
+      /** What the model got back, as text. */
+      output: string | null;
+      error: boolean;
+      changes: FileChange[];
+      /** `Stream.agent` of the subagent this call started. */
+      child?: string;
+    };
+
+/** The two header lines of a unified diff; a created file has no old side. */
+const diffHeader = (path: string, create: boolean): string => `--- ${create ? "/dev/null" : `a/${path}`}\n+++ b/${path}`;
+
+/** A unified diff from hunks (`@@ … @@` and their lines, without the file header). */
+export function hunkDiff(path: string, hunks: string[], create = false): string {
+  return [diffHeader(path, create), ...hunks].join("\n");
+}
+
+/** A whole content as a diff of additions – a new file, or a write whose previous content is unknown. */
+export function contentDiff(path: string, content: string, create: boolean): string {
+  const lines = content.replace(/\r?\n$/, "").split(/\r?\n/);
+  if (content === "") return diffHeader(path, create);
+  return hunkDiff(path, [`@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => `+${l}`)], create);
+}
+
+export type WaitReason = "prompt" | "question" | "permission";
+
+/** A stream with its content – what `Adapter.record` returns for the run export. */
+export interface RecordedStream extends Stream {
+  steps: Step[];
+  /** `waits`, each with what the stream waited for. */
+  waitsBy: { reason: WaitReason; span: Interval }[];
+  /** Version of the harness that wrote the stream; null when it is not recorded. */
+  harnessVersion: string | null;
+  /** Working directories the stream ran in – the roots the export turns into relative paths. */
+  directories: string[];
+}
+
+// --------------------------------------------------------------------------
 // Local state: markers and wait events
 // --------------------------------------------------------------------------
 export interface Marker {
@@ -431,6 +500,8 @@ export interface Adapter {
   load(run: string, hint: { transcript?: string }, events: WaitEvent[]): Stream[];
   /** Time (ms) of the run's last recorded activity; null when the run cannot be found. */
   lastActivity(run: string, hint: { transcript?: string }): number | null;
+  /** `load` with the content of every stream: prompts, text, tool calls, file changes (the run export). */
+  record(run: string, hint: { transcript?: string }, events: WaitEvent[]): RecordedStream[];
 }
 
 /**

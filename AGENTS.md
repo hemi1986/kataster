@@ -95,5 +95,14 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   `lib/metrics-opencode.ts`) that return the same `Stream` shape; entries store raw tokens only, the report prices
   them. Reviews (verdict, findings per severity) are records in the same file, written by `story-metrics.ts review`
   and `marathon-state.ts review`. A skill that marks a phase uses the phase names in `lib/metrics.ts` – one skill text serves both harnesses.
+- **Run export:** `kataster export-run` (`metrics/export/export-run.ts`) writes one session – no story needed – as
+  `kataster.run` JSON (`metrics/schema/run-export.schema.json`, a `version` field). It reads through the metric
+  adapters (`Adapter.record` returns the streams with their `steps`); there is no second reader of a transcript.
+  `lib/run-export.ts` assembles, redacts, clips and checks; `writeRun` is the only way a document becomes a file and
+  refuses one that breaks the schema or still holds a known secret pattern (`lib/redact.ts`: `redactor` replaces,
+  `leaks` checks – the same pattern list). No option turns the redaction or the gate off. The format describes what
+  happened, never how a consumer shows it. A new field is optional or raises `version`. The script stays out of
+  `metrics/scripts/`: that directory is pre-approved in `ALLOW`, and a script that reads any local session and
+  writes to a path of the caller's choice must not run for an agent without a prompt (`run-export.test.mjs`).
 - The installer prunes the retired workflow files named in `OBSOLETE` (only manifest-tracked, unmodified ones), so a
   removed agent disappears on upgrade without touching optional extras or user files.
