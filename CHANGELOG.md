@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The backlog sync is `/backlog` in both harnesses.** Claude Code names a skill's command after the skill, so
+  `/backlog-sync` – the name every hint, guide and error message used – did not exist there. The OpenCode command is
+  now `.opencode/commands/backlog.md` too, and all texts say `/backlog`. `upgrade` removes an unmodified
+  `.opencode/commands/backlog-sync.md`. Script paths and permissions are unchanged.
+
 ## 0.10.0 – 2026-12-05
 
 A minor release that takes five local deviations of a project off its hands (#28). `kataster upgrade` changes two

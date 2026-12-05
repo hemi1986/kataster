@@ -50,7 +50,7 @@ run. Commit `docs/stories/metrics/` with the step's commit, unless the project k
 1. Working tree clean, on the default branch (`repo.defaultBranch`), up to date (`git pull`). Otherwise stop and tell
    the user. Changes only under `docs/stories/metrics/` (metrics an earlier session collected) do not count: commit
    them on the story branch as `metrics: collect` before `ST-NNN: start`.
-2. With a tracker (`backlog.provider` ≠ `local`), pull first (`/backlog-sync pull`) and check that the story has its
+2. With a tracker (`backlog.provider` ≠ `local`), pull first (`/backlog pull`) and check that the story has its
    `external` key – an unlinked story never reaches `ready`, so stop and report instead of implementing a stale mirror.
 3. Mark `kontext start`, then `node .claude/skills/implement/scripts/story-context.ts ST-NNN` – the context pack:
    story, exact test titles, dependencies, events/commands/rules/invariants, glossary, data model, ADRs, research
@@ -251,7 +251,7 @@ the user only merges.
    - GitHub: the status change closes the linked issue.
    - Jira: `story-status.ts` prints the transition it could not make (MCP is agent-only). Run
      `jira_get_transitions` + `jira_transition_issue` on the printed key, then push the story body once
-     (`/backlog-sync push`).
+     (`/backlog push`).
 
 **Both lanes – the pull request:**
 3. Title `ST-NNN: <story title>`, body = the scenarios as a checklist (domain) or the task checklist (fast lane),
@@ -342,7 +342,7 @@ node .claude/skills/implement/scripts/worker.ts start ST-NNN --base <branch>
 This is the worker's whole preparation in place of steps 1.1, 1.2 and the `git switch` of 1.4: it checks that the
 base exists, the tree is clean and the story is `ready` on the base and linked to the tracker, then puts the checkout
 on the story branch. The story is the given one and the base is taken as it is – `next-story.ts`, `git pull`,
-`git fetch` and `/backlog-sync pull` are the orchestrator's.
+`git fetch` and `/backlog pull` are the orchestrator's.
 
 - `STOP` → nothing was switched: report `blocked` with those lines as the reason (W3).
 - `PASS first` → the branch is new, cut from the base. Go on with step 1.3, then 1.4 without its `git switch`

@@ -198,7 +198,7 @@ try {
     const target = provider === "jira" ? `Jira (${p.backlog?.jira?.project || "project not configured"})` : "GitHub Issues";
     lines.push(
       `- Backlog: ${target} – ${stories.length - unlinked} of ${stories.length} stories linked` +
-        (unlinked ? `; ${unlinked} need /backlog-sync` : ""),
+        (unlinked ? `; ${unlinked} need /backlog` : ""),
     );
   }
 

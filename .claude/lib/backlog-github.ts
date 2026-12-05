@@ -423,7 +423,7 @@ export function statusGithub(cfg: BacklogConfig): { lines: string[]; drift: bool
 /** Sets the status of a linked GitHub issue (title/body/labels + open/closed) after a local status change. */
 export function githubSetStatus(story: d.Story, status: string, cfg: BacklogConfig): string {
   const ext = externalOf(story);
-  if (!ext) return "GitHub: story is not linked yet – run /backlog-sync push.";
+  if (!ext) return "GitHub: story is not linked yet – run /backlog push.";
   if (ext.provider !== "github") return `GitHub: story is linked to ${ext.provider} (${ext.key}), not to GitHub – nothing changed.`;
   const remote = remoteIssue(cfg, ext.key);
   if (!remote) return `GitHub: #${ext.key} does not exist any more – nothing changed.`;

@@ -20,7 +20,7 @@ engineering lenses; it does not delegate them to simulated roles.
 
 ## 1. Mechanical health check
 
-With a tracker (`backlog.provider` ≠ `local`), pull first (`/backlog-sync pull`) – grooming a stale mirror wastes the
+With a tracker (`backlog.provider` ≠ `local`), pull first (`/backlog pull`) – grooming a stale mirror wastes the
 run. Then:
 
 ```
@@ -80,7 +80,7 @@ A disagreement between value and build is a question for the user, not something
   traceable. A story that is wrong rather than unwanted goes back to `status: review` and through `/review-stories`.
 - A `done` story is never reopened – a change to finished behaviour is a new story.
 - New stories from the grooming get `status: draft` and go through `/review-stories` like any other (linter → human).
-- With a tracker, push the applied changes (`/backlog-sync push`) before the wrap-up, so Jira/GitHub and the mirror
+- With a tracker, push the applied changes (`/backlog push`) before the wrap-up, so Jira/GitHub and the mirror
   agree. A story that is not linked yet stays a local draft until the push creates it.
 
 ## 7. Wrap-up

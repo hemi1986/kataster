@@ -29,7 +29,7 @@ for (const line of result.lines) console.log(`  ${line}`);
 const drift = result.drift;
 console.log(
   drift
-    ? `\nDrift found – ${cfg.provider === "github" ? "run /backlog-sync pull or push" : "run the MCP pull/push"}.`
+    ? `\nDrift found – ${cfg.provider === "github" ? "run /backlog pull or push" : "run the MCP pull/push"}.`
     : cfg.provider === "jira"
       ? "\nThe local mirror is consistent with the last import – run the MCP pull to compare with Jira."
       : "\nEverything that is linked is in sync.",

@@ -104,7 +104,7 @@ Next steps in ${rel}:
        : "It grills the vision, runs the event storming and builds the domain model with you."}
   3. Read CONTEXT.md and docs/domain/events.yaml as they fill up – they are the source of truth.
 ${profile.backlog?.provider && profile.backlog.provider !== "local"
-    ? `  4. Backlog backend: ${profile.backlog.provider}. Fill in .claude/project.json and sync with /backlog-sync.`
+    ? `  4. Backlog backend: ${profile.backlog.provider}. Fill in .claude/project.json and sync with /backlog.`
     : ""}
 
 Useful commands afterwards:
@@ -113,7 +113,7 @@ Useful commands afterwards:
   /feature <idea>              add a feature through grilling, storming, stories
   /review-stories              linter gate + human approval before a story is ready
   /implement [ST-NNN]          test-first implementation of one story (--fast for chore/task)
-  /backlog-sync                pull/push the backlog mirror (Jira or GitHub Issues)
+  /backlog                     pull/push the backlog mirror (Jira or GitHub Issues)
   /retro                       retrospective on a session
 `);
 }

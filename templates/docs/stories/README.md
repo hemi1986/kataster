@@ -40,6 +40,6 @@ vs. actual. Details: `.claude/skills/metrics/SKILL.md`.
 - the tracker wins on conflict; the local copy is backed up, never silently lost
 - reviews and `OPEN_QUESTIONS.md` stay local; `BACKLOG.md` is generated from the mirror
 
-Sync with `/backlog-sync`; the rules are in `.claude/skills/backlog/SKILL.md`.
+Sync with `/backlog`; the rules are in `.claude/skills/backlog/SKILL.md`.
 
 Start with `/bootstrap` (greenfield) or `/adopt` (brownfield), then `/feature` for new work.

@@ -35,7 +35,7 @@ is what to read when you are unsure where something belongs.
 | Architecture decisions (ADRs) | `docs/adr/` | `architect` skill / `domain-architect` (user accepts) |
 | Stories | `docs/stories/ST-NNN-*.md` | main session as spec engineer; linter gate; status by `/implement`; with a tracker this is the mirror |
 | Backlog backend | `.claude/project.json` → `backlog.provider` – `local`, `github` or `jira` | user |
-| Backlog mirror (with a tracker) | `docs/stories/` | `/backlog-sync` |
+| Backlog mirror (with a tracker) | `docs/stories/` | `/backlog` |
 | Backlog (generated!) | `docs/stories/BACKLOG.md` | hook – never edit manually |
 | Open questions | `docs/stories/OPEN_QUESTIONS.md` | everyone |
 | Story metrics (append-only) | `docs/stories/metrics/ST-NNN.json`, `feature-<slug>.json` | `story-metrics.ts mark … end`, `review` and the session hooks – never by hand; `report` derives cost and spec share; committed unless `artifacts.commitMetrics` is `false` |
@@ -61,7 +61,7 @@ is what to read when you are unsure where something belongs.
 | `/grill-with-docs` | grilling + `domain-model` + `architect`: writes glossary and ADRs as it goes |
 | `/event-storming [process]`, `/feature <idea \| ST-NNN \| ticket>` | discovery entry points; both start by grilling. `/feature` resolves a story or ticket read-only and routes bugs to a regression story; `--prototype` adds a throwaway prototype before the stories; `--research` forces the research step |
 | `user-stories`, `/review-stories` | story format, 1-command rule, spec linter, human approval |
-| `backlog`, `/backlog-sync` | local / GitHub Issues / Jira mirror, sync and conflict rules |
+| `backlog`, `/backlog` | local / GitHub Issues / Jira mirror, sync and conflict rules |
 | `ux-design` | how we decide the interface: the UX frontier, what a story says about a screen, review order |
 | `prototype` | throwaway HTML prototype for a UI or logic question; the verdict goes into the story and the guidelines |
 | `/groom-backlog` | periodic challenge of the open backlog |
@@ -98,7 +98,7 @@ is what to read when you are unsure where something belongs.
   `## Editorial changes` (a hook enforces both).
 - **The backlog is local by default.** `docs/stories/` is the backlog and no issue tracker is required. With
   `backlog.provider` = `jira` or `github` in `.claude/project.json`, the tracker is the source of truth and
-  `docs/stories/` is its local mirror; sync through `/backlog-sync` and never edit `BACKLOG.md` by hand. Reviews and
+  `docs/stories/` is its local mirror; sync through `/backlog` and never edit `BACKLOG.md` by hand. Reviews and
   open questions stay local. `ST-NNN` stays the stable id; the tracker key lives in `external`.
 - **1-command rule.** One story = one command + its events on one aggregate, at most 4 Gherkin scenarios. A second
   command is a second story, never a second scenario set. `type: domain` requires `aggregate` and `command` and the

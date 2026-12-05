@@ -218,5 +218,5 @@ After deleting or renaming story files, regenerate the backlog:
 `node .claude/skills/user-stories/scripts/render-backlog.ts`
 
 With a tracker, validation also refuses a `ready`, `in-progress` or `done` story without `external`, and warns about
-labels reserved for the sync. Pull before validating a mirror that may be stale (`/backlog-sync pull`) and push after
-changing it (`/backlog-sync push`).
+labels reserved for the sync. Pull before validating a mirror that may be stale (`/backlog pull`) and push after
+changing it (`/backlog push`).

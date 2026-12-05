@@ -800,7 +800,7 @@ export function validateStories(report: Report, only: string | null = null, leni
         }
       }
       if (HANDOFF.has(status) && !(ext && typeof ext === "object" && typeof ext.key === "string" && ext.key)) {
-        r.error(where, `not linked to the ${backlog.provider} backlog – run /backlog-sync push before '${status}'`);
+        r.error(where, `not linked to the ${backlog.provider} backlog – run /backlog push before '${status}'`);
       }
       const prefix = labelPrefix(backlog);
       for (const label of list(m.labels)) {
@@ -892,7 +892,7 @@ export function renderBacklog(stories: Story[], model: Obj | null): string {
       ? `Jira (\`${backlog.jira.project || "project not configured"}\`)`
       : "GitHub Issues";
     out.push(
-      `> Backlog backend: **${target}** – \`docs/stories/\` is the local mirror of the tracker. Sync with \`/backlog-sync\`.`,
+      `> Backlog backend: **${target}** – \`docs/stories/\` is the local mirror of the tracker. Sync with \`/backlog\`.`,
       "",
     );
   }

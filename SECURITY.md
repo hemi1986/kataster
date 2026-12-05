@@ -44,5 +44,5 @@ Out of scope:
 
 ## What the workflow does with your data
 
-`init`, `upgrade` and `doctor` work offline. A backlog sync (`/backlog-sync`) talks to GitHub (`gh`) or Jira (the
+`init`, `upgrade` and `doctor` work offline. A backlog sync (`/backlog`) talks to GitHub (`gh`) or Jira (the
 `mcp-atlassian` MCP server) only when you run it. No telemetry, no phone-home, no analytics.
