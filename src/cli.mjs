@@ -435,6 +435,13 @@ function referencedDeletions(root, manifest) {
   return found;
 }
 
+/** The rule of `repo.storyBranch` – keep it in step with `validStoryBranch` in `.claude/lib/config.ts`. */
+function validStoryBranch(raw) {
+  if (typeof raw !== "string") return false;
+  const parts = raw.split("{story}");
+  return parts.length === 2 && parts.every((p) => /^[A-Za-z0-9._/-]*$/.test(p)) && !/\.\.|\/\/|^[/.-]|\/\.|\.lock(\/|$)|[/.]$/.test(raw);
+}
+
 function doctor(options) {
   const root = resolve(options._[1] ?? ".");
   const checks = [];
@@ -463,6 +470,15 @@ function doctor(options) {
   }
   const profile = readJson(join(root, ".claude", "project.json"));
   add("Project profile", Boolean(profile?.name), profile?.name ?? "missing");
+  const storyBranch = profile?.repo?.storyBranch ?? "{story}";
+  const branchOk = validStoryBranch(storyBranch);
+  add(
+    "Story branch pattern",
+    branchOk,
+    branchOk
+      ? storyBranch
+      : `repo.storyBranch ${JSON.stringify(storyBranch)} is not valid, '{story}' applies – {story} once, otherwise letters, digits and . _ / - (no '..' or '//', no leading '/' or '-', no trailing '/' or '.', no part that starts with '.' or ends with '.lock')`,
+  );
 
   const backlog = profile?.backlog ?? {};
   const provider = backlog.provider ?? "local";

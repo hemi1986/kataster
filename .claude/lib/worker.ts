@@ -11,7 +11,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { loadBacklogConfig } from "./config.ts";
+import { loadBacklogConfig, storyBranchPattern } from "./config.ts";
 import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
 import { changedPaths, gitRaw, isMetricsPath } from "./git.ts";
@@ -39,7 +39,7 @@ export interface WorkerFacts {
   base: string;
   /** Commit the base resolves to, or null when it does not exist. */
   baseCommit: string | null;
-  /** The story branch: the story's file name in lower case. */
+  /** The story branch: the story's file name in lower case, in the pattern `repo.storyBranch`. */
   branch: string | null;
   branchExists: boolean;
   /** The branch that is checked out. */
@@ -92,8 +92,11 @@ function locateStory(id: string, ref: string | null): { path: string; text: stri
   return text === null ? null : { path: `docs/stories/${name}`, text };
 }
 
-/** The branch of a story: its file name without the extension, in lower case (`st-012-place-order`). */
-export const storyBranch = (storyPath: string): string => basename(storyPath, ".md").toLowerCase();
+/**
+ * The branch of a story: its file name without the extension, in lower case (`st-012-place-order`), in the pattern
+ * `repo.storyBranch` of the profile (`feature/{story}` → `feature/st-012-place-order`).
+ */
+export const storyBranch = (storyPath: string): string => storyBranchPattern().replace("{story}", basename(storyPath, ".md").toLowerCase());
 
 function verifyFacts(branch: string | null, head: string | null, uncommitted: string[]): WorkerFacts["verify"] {
   const v = e.readVerifyState();

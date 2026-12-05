@@ -59,7 +59,8 @@ run. Commit `docs/stories/metrics/` with the step's commit, unless the project k
    `## Research sources` – findings are evidence, not a specification. If an aggregate in the pack has
    `status: unresolved`, stop: the consistency boundary is not settled, so the story goes back to `review` instead
    of being decided in code.
-4. `git switch -c st-NNN-<slug>` (slug from the file name), then
+4. `git switch -c <branch>` – the name under `## Branch` in the context pack (the story's file name, in the pattern
+   `repo.storyBranch` of the profile) – then
    `node .claude/skills/implement/scripts/story-status.ts ST-NNN in-progress`, mark `kontext end` and commit
    `ST-NNN: start`.
 5. **Pick the lane** and say it in one line: fast lane for `chore`/`task`, domain lane otherwise. The fast lane is
@@ -179,7 +180,7 @@ browser test on the pull request anyway (check `e2e`).
 the user's merge. If the diff touches authorization, input handling, a migration or security headers, say so and offer
 the normal review anyway – the lane follows the risk, not the label.
 
-**Domain lane.** Push the branch (`git push -u origin st-NNN-<slug>`) so a preview deployment exists, when the project
+**Domain lane.** Push the branch (`git push -u origin <branch>`) so a preview deployment exists, when the project
 has one (`review.preview` in `.claude/project.json`: `vercel`, `netlify`, … – use the provider's MCP or CLI, or the
 pull request's preview comment). Otherwise there is no preview and the reviewers work from the code.
 

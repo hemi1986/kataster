@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -101,4 +101,20 @@ Scenario: Empty cart
   assert.match(out, /the target order context/);
   assert.match(out, /### As-is \(`docs\/domain\/context-map\.as-is\.md`\)/);
   assert.match(out, /orders table and OrderService\.place\(\)/);
+});
+
+test("story-context names the branch of the story, in the pattern repo.storyBranch", () => {
+  const dir = repo();
+  write(dir, "docs/stories/ST-001-place-order.md", "---\nid: ST-001\ntitle: Place an order\ntype: chore\npriority: should\nstatus: ready\n---\n\n## Task\nTidy up.\n");
+  const context = () => {
+    const r = spawnSync(process.execPath, [join(dir, ".claude", "skills", "implement", "scripts", "story-context.ts"), "ST-001"], { cwd: dir, encoding: "utf8" });
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    return r.stdout;
+  };
+  assert.match(context(), /## Branch\n\n`st-001-place-order`\n\n## Story file/);
+
+  const profile = JSON.parse(readFileSync(join(dir, ".claude", "project.json"), "utf8"));
+  profile.repo.storyBranch = "feature/{story}";
+  write(dir, ".claude/project.json", JSON.stringify(profile));
+  assert.match(context(), /## Branch\n\n`feature\/st-001-place-order`\n/);
 });

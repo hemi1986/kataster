@@ -151,6 +151,31 @@ export function loadArtifactsConfig(): ArtifactsConfig {
   return { commitReviews: raw.commitReviews !== false, commitMetrics: raw.commitMetrics !== false };
 }
 
+export const DEFAULT_STORY_BRANCH = "{story}";
+
+/**
+ * A branch template: `{story}` exactly once, otherwise only letters, digits and `. _ / -`, without `..`, `//`, a
+ * leading `/` or `-`, a trailing `/`, or what git refuses in a ref name: a path part that starts with `.` or ends
+ * with `.lock`, and a trailing `.`. `kataster doctor` has a copy of this rule (`src/cli.mjs`).
+ */
+function validStoryBranch(raw: unknown): raw is string {
+  if (typeof raw !== "string") return false;
+  const parts = raw.split("{story}");
+  return parts.length === 2 && parts.every((p) => /^[A-Za-z0-9._/-]*$/.test(p)) && !/\.\.|\/\/|^[/.-]|\/\.|\.lock(\/|$)|[/.]$/.test(raw);
+}
+
+/** Reads `.claude/project.json` → `repo.storyBranch`; the default when it is not set or not valid. */
+export function storyBranchPattern(profile: Obj = loadProfile()): string {
+  const raw = profile.repo?.storyBranch;
+  return validStoryBranch(raw) ? raw : DEFAULT_STORY_BRANCH;
+}
+
+/** `repo.storyBranch` as written when it is set and not valid, otherwise null. */
+export function invalidStoryBranch(profile: Obj = loadProfile()): unknown {
+  const raw = profile.repo?.storyBranch;
+  return raw === undefined || raw === null || validStoryBranch(raw) ? null : raw;
+}
+
 /** A story sentence form: the pattern the linter checks and the form it names in an error. */
 export interface SentenceForm {
   pattern: RegExp;
