@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { invalidStoryBranch, storyBranchPattern } from "../.claude/lib/config.ts";
 import { changedPaths } from "../.claude/lib/git.ts";
 import { parseDetails, planStart, reportErrors, reportWarnings } from "../.claude/lib/worker.ts";
 
@@ -168,6 +169,59 @@ test("start: an existing branch is a continuation – it is switched to, never r
   const json = JSON.parse(start(dir, "--json").stdout);
   assert.equal(json.pass, "continuation");
   assert.equal(json.storyStatus, "in-progress");
+});
+
+// --------------------------------------------------------------------------
+// the story branch pattern (repo.storyBranch)
+// --------------------------------------------------------------------------
+function branchPattern(dir, pattern) {
+  const path = join(dir, ".claude", "project.json");
+  const profile = JSON.parse(readFileSync(path, "utf8"));
+  profile.repo.storyBranch = pattern;
+  writeFileSync(path, `${JSON.stringify(profile, null, 2)}\n`, "utf8");
+  git(dir, "commit", "-q", "-am", "branch pattern");
+}
+
+test("storyBranch: {story} once, in characters a branch name takes – anything else is not set", () => {
+  for (const valid of ["{story}", "feature/{story}", "feat/web_1.x/{story}-wip", "{story}/work"]) {
+    assert.equal(storyBranchPattern({ repo: { storyBranch: valid } }), valid);
+    assert.equal(invalidStoryBranch({ repo: { storyBranch: valid } }), null, valid);
+  }
+  const invalid = ["", "feature/", "{story}/{story}", "a b/{story}", "a..b/{story}", "a//{story}", "/{story}", "-x/{story}", "{story}/", "{story}.lock", "{id}/{story}", 7];
+  for (const raw of invalid) {
+    assert.equal(storyBranchPattern({ repo: { storyBranch: raw } }), "{story}", String(raw));
+    assert.equal(invalidStoryBranch({ repo: { storyBranch: raw } }), raw);
+  }
+  for (const unset of [{}, { repo: {} }]) {
+    assert.equal(storyBranchPattern(unset), "{story}");
+    assert.equal(invalidStoryBranch(unset), null);
+  }
+});
+
+test("start: the story branch follows repo.storyBranch, and the report names it", () => {
+  const dir = repo();
+  branchPattern(dir, "feature/{story}");
+  const r = start(dir);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /BRANCH\s+feature\/st-012-place-order – created from marathon\/run-1/);
+  assert.equal(branch(dir), "feature/st-012-place-order");
+
+  write(dir, STORY, story("in-progress", true));
+  git(dir, "commit", "-q", "-am", "ST-012: extract the helper");
+  verified(dir);
+  const done = report(dir, "ready-for-review", { reason: "done" });
+  assert.equal(done.code, 0, done.out);
+  assert.equal(parse(done.stdout).branch, "feature/st-012-place-order");
+});
+
+test("start: an invalid repo.storyBranch falls back to the plain name", () => {
+  for (const pattern of ["feature/", "{story}/{story}", "a b/{story}"]) {
+    const dir = repo();
+    branchPattern(dir, pattern);
+    const r = start(dir);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(branch(dir), "st-012-place-order", pattern);
+  }
 });
 
 // --------------------------------------------------------------------------

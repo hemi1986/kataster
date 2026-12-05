@@ -61,6 +61,10 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   never made in code. The worker starts no subagent, pulls nothing and writes neither `CONTEXT.md` nor ADRs; reviews,
   `done` and the pull request stay with the orchestrator. The cut is the same in both harnesses and enforced in the
   agent files (`disallowedTools` / `subagent: deny`); the manual mode is untouched by it.
+- **Story branch:** `storyBranch` (`lib/worker.ts`) is the one place that names it, from `repo.storyBranch`
+  (`{story}` = the story's file name in lower case; invalid counts as not set). Nothing parses a branch name, and a
+  skill text takes it from `## Branch` in the context pack instead of building it. `doctor` has a copy of the rule in
+  `src/cli.mjs` – change both. The integration branch `marathon/<date>` is not configurable.
 - **Marathon:** `/marathon` (skill `marathon`, user-invoked; `.opencode/commands/marathon.md` only loads it) makes
   the main session the orchestrator, serial for now (`marathon-plan.ts` refuses `--n` > 1). The decisions are pure
   functions in `lib/marathon.ts` (`stopReason`, `reviewNext`, `orphanAction`, `mergeErrors`, …) and

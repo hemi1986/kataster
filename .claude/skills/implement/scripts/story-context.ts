@@ -2,6 +2,7 @@
  * Builds the context pack for one story as Markdown: everything the implementation needs from discovery,
  * collected deterministically instead of by searching.
  *
+ *   - the name of the story branch
  *   - the story itself and the exact test titles its scenarios need
  *   - dependencies and their status
  *   - from events.yaml: linked events, the commands producing them (with rules), their aggregates (with invariants),
@@ -20,6 +21,7 @@ import { stringify } from "yaml";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
 import * as research from "../../../lib/research.ts";
+import { storyBranch } from "../../../lib/worker.ts";
 
 const id = process.argv[2]?.toUpperCase();
 if (!id) {
@@ -38,6 +40,9 @@ const list = (v: unknown): string[] => (Array.isArray(v) ? v : []);
 const read = (p: string): string => (existsSync(p) ? readFileSync(p, "utf8") : "");
 const storyText = read(story.path);
 const out: string[] = [`# Context pack – ${id}: ${story.meta.title}`, ""];
+
+// Branch
+out.push("## Branch", "", `\`${storyBranch(story.path)}\``, "");
 
 // Story
 out.push("## Story file", "", `\`${d.rel(story.path)}\``, "", "````markdown", storyText.trimEnd(), "````", "");

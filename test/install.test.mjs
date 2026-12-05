@@ -334,6 +334,28 @@ test("init prints the ignore entries the app's tools need, and doctor only warns
   assert.doesNotMatch(doctor, /✗ (ESLint|Prettier)/);
 });
 
+test("doctor checks the story branch pattern", () => {
+  const dir = repo({ "package.json": "{}" });
+  run(["init", dir, "--yes", "--no-install"]);
+  assert.equal(json(dir, ".claude/project.json").repo.storyBranch, "{story}");
+  assert.match(run(["doctor", dir]).out, /✓ Story branch pattern {2}\(\{story\}\)/);
+
+  const set = (value) => {
+    const profile = json(dir, ".claude/project.json");
+    profile.repo.storyBranch = value;
+    writeFileSync(join(dir, ".claude/project.json"), JSON.stringify(profile), "utf8");
+    return run(["doctor", dir]);
+  };
+  assert.match(set("feature/{story}").out, /✓ Story branch pattern {2}\(feature\/\{story\}\)/);
+  for (const invalid of ["feature/", "{story}/{story}", "a b/{story}", "{story}.lock", ""]) {
+    const result = set(invalid);
+    assert.equal(result.code, 1);
+    assert.match(result.out, /✗ Story branch pattern {2}\(repo\.storyBranch/, invalid);
+  }
+  // A profile from before the setting is fine: the default applies.
+  assert.match(set(undefined).out, /✓ Story branch pattern {2}\(\{story\}\)/);
+});
+
 test("doctor flags ADRs whose status is not in the frontmatter", () => {
   const dir = repo({
     "package.json": "{}",

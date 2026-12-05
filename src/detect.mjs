@@ -184,6 +184,8 @@ export function buildProfile(root, { name, kind, uiLanguage, artifactLanguage, d
     },
     repo: {
       defaultBranch: "main",
+      // Name of a story branch; `{story}` is the story's file name in lower case, e.g. "feature/{story}".
+      storyBranch: "{story}",
       codeRoots: detection.codeRoots,
       // Monorepo build tooling. The workflow uses this instead of assuming one package at the root:
       // commands per package, dependency edges, consumers of a shared library and affected tests.

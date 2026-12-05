@@ -666,6 +666,19 @@ test("claim: the planned story only, on the integration branch, one at a time", 
   assert.deepEqual(readState(dir).claims, {});
 });
 
+test("claim: the claim stores the branch in the pattern repo.storyBranch", () => {
+  const dir = repo();
+  const path = join(dir, ".claude", "project.json");
+  const profile = JSON.parse(readFileSync(path, "utf8"));
+  profile.repo.storyBranch = "feature/{story}";
+  writeFileSync(path, `${JSON.stringify(profile, null, 2)}\n`, "utf8");
+  git(dir, "commit", "-q", "-am", "branch pattern");
+  ok(ms(dir, ["start-run"]));
+  assert.match(ok(ms(dir, ["claim", "ST-001"])).out, /CLAIMED {6}ST-001 on feature\/st-001-demo – pass 1/);
+  assert.equal(readState(dir).claims["ST-001"].branch, "feature/st-001-demo");
+  assert.equal(branch(dir), BRANCH, "the integration branch keeps its name");
+});
+
 test("review counts the tagged merge blockers of the review file and warns about untagged look-alikes", () => {
   const dir = repo();
   ok(ms(dir, ["start-run"]));

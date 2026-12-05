@@ -303,6 +303,7 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
   "stack": { "summary": "TypeScript, Next.js, PostgreSQL" },
   "repo": {
     "defaultBranch": "main",
+    "storyBranch": "feature/{story}",
     "codeRoots": ["apps", "libs"],
     "tooling": {
       "kind": "nx",
@@ -335,6 +336,13 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
 ```
 
 `verify.ts` runs exactly these commands. `/adopt` fills them from the code; edit them if the detection is wrong.
+
+`repo.storyBranch` names the branch `/implement`, a worker and a marathon give a story. `{story}` stands for the
+story's file name without `.md`, in lower case: the default `"{story}"` gives `st-012-place-order`,
+`"feature/{story}"` gives `feature/st-012-place-order`. The pattern holds `{story}` exactly once and otherwise only
+letters, digits and `. _ / -`, without `..` or `//`, a leading `/` or `-`, or a trailing `/` or `.lock`; anything
+else counts as not set, and `doctor` fails on it. Change it between stories: a story already in progress is looked
+for under the new name, and its branch is not found.
 
 `artifacts` says whether the review files (`docs/reviews/`) and the story metrics (`docs/stories/metrics/`) are
 committed. Both default to `true`. `false` keeps the directory local: git ignores it, nothing in the workflow commits
@@ -406,9 +414,9 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
   acceptance verdict decides whether a domain story is `done`, and a finding is fixed in the story or handed back
   as an open question. `ux-designer` is an on-demand utility (`ui: true`), never a gate.
 - **Worker mode** (`/implement --worker ST-NNN --base <branch>`, agent `story-worker`): an orchestrator hands one
-  story to a worker, which builds it on the story branch up to a green `verify.ts` and returns a JSON report
-  instead of asking – `ready-for-review`, `blocked` or `returned-to-review`, with the branch, commits, changed files
-  and verify result read from git by `worker.ts report`. An open domain or technical decision is `blocked`, never
+  story to a worker, which builds it on the story branch (named by `repo.storyBranch`) up to a green `verify.ts` and
+  returns a JSON report instead of asking – `ready-for-review`, `blocked` or `returned-to-review`, with the branch,
+  commits, changed files and verify result read from git by `worker.ts report`. An open domain or technical decision is `blocked`, never
   code. The worker picks no story, pulls nothing, starts no reviewer and writes neither `CONTEXT.md` nor ADRs; the
   orchestrator reviews and sends findings back to the same branch. The cut is identical in Claude Code and OpenCode
   and enforced by the agent (no subagent tool, no questions).
@@ -432,6 +440,8 @@ the end – and you merge.
 /marathon resume                            # go on with a run that was cut off – also from the other harness
 ```
 
+- **Branches.** Every story gets its own branch, named by `repo.storyBranch` as in `/implement`; the integration
+  branch is always `marathon/<date>`. A claim keeps the name its branch was given.
 - **Serial.** One claim, one worker at a time; `marathon-plan.ts` still refuses `--n` > 1 until conflict keys exist.
 - **Setup.** `marathon-state.ts start-run` cuts `marathon/<date>` from the default branch and writes the run's state:
   the limits (stories per run, failures in a row), the foundation gate and an optional token or cost budget.

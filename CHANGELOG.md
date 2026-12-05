@@ -2,6 +2,11 @@
 
 ## 0.10.0 – unreleased
 
+- **The story branch name is configurable.** `repo.storyBranch` in `.claude/project.json` is a template with
+  `{story}` – the story's file name in lower case – for example `"feature/{story}"`. `/implement`, the worker mode and
+  `/marathon` use it, the context pack names the branch under `## Branch`, and `doctor` fails on an invalid pattern
+  (which counts as not set). The default `"{story}"` is the name used so far, so nothing changes by itself. Change it
+  between stories: a story in progress is looked for under the new name. `marathon/<date>` stays as it is.
 - **Reviews and metrics can stay local.** `artifacts.commitReviews` and `artifacts.commitMetrics` in
   `.claude/project.json` (both `true` by default, so nothing changes by itself) keep `docs/reviews/` and
   `docs/stories/metrics/` out of git: `upgrade` adds the `.gitignore` lines and writes the `AGENTS.md` block to match,
