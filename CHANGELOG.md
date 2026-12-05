@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.1 – 2026-12-05
+
+A patch release: the backlog sync has one name in both harnesses (#38, thanks @itrich).
 
 - **The backlog sync is `/backlog` in both harnesses.** Claude Code names a skill's command after the skill, so
   `/backlog-sync` – the name every hint, guide and error message used – did not exist there. The OpenCode command is
