@@ -38,9 +38,9 @@ is what to read when you are unsure where something belongs.
 | Backlog mirror (with a tracker) | `docs/stories/` | `/backlog-sync` |
 | Backlog (generated!) | `docs/stories/BACKLOG.md` | hook – never edit manually |
 | Open questions | `docs/stories/OPEN_QUESTIONS.md` | everyone |
-| Story metrics (append-only) | `docs/stories/metrics/ST-NNN.json`, `feature-<slug>.json` | `story-metrics.ts mark … end`, `review` and the session hooks – never by hand; `report` derives cost and spec share |
+| Story metrics (append-only) | `docs/stories/metrics/ST-NNN.json`, `feature-<slug>.json` | `story-metrics.ts mark … end`, `review` and the session hooks – never by hand; `report` derives cost and spec share; committed unless `artifacts.commitMetrics` is `false` |
 | Marathon run (not committed) | `.claude/state/marathon.json` | `marathon-state.ts` only – locked, atomic, validated; a hook blocks hand edits |
-| Reviews | `docs/reviews/` | spec linter and `acceptance-tester`/`code-reviewer` (domain lane only; findings, no stories) |
+| Reviews | `docs/reviews/` | spec linter and `acceptance-tester`/`code-reviewer` (domain lane only; findings, no stories); committed unless `artifacts.commitReviews` is `false` |
 | Engineering conventions, seam catalog | `docs/engineering/conventions.md` | written after the foundation, user approves |
 | Application code and tests | `repo.codeRoots` in `.claude/project.json` | `/implement` |
 

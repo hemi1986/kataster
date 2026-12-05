@@ -47,6 +47,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { parseArgs } from "../../../lib/args.ts";
+import { loadArtifactsConfig } from "../../../lib/config.ts";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
 import { gitRaw } from "../../../lib/git.ts";
@@ -528,7 +529,8 @@ try {
     if (suspects) say("CHECK", `${suspects} possible merge blocker(s) in merged stories – the summary lists them under 'Possible merge blockers – please check'; name them in your last message to the user`);
     if (out.stop!.pr) say("PR", out.stop!.pr);
     else {
-      say("NEXT", `node .claude/skills/metrics/scripts/story-metrics.ts collect --since ${out.startedAt} – the run's sessions, the open ones too; commit what it writes as 'metrics: collect'`);
+      const then = loadArtifactsConfig().commitMetrics ? "commit what it writes as 'metrics: collect'" : "metrics stay local – nothing to commit";
+      say("NEXT", `node .claude/skills/metrics/scripts/story-metrics.ts collect --since ${out.startedAt} – the run's sessions, the open ones too; ${then}`);
       say("THEN", `${SCRIPT} summary --out .claude/state/marathon-pr.md, push ${out.integrationBranch}, open the pull request, then \`${SCRIPT} finish --pr <url>\``);
     }
     process.exit(0);

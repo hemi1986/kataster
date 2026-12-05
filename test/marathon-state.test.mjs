@@ -839,6 +839,7 @@ test("the run stops with exit 3: the story limit, a red verify on the integratio
   const end = ok(ms(dir, ["finish"], { now: T2 }));
   assert.match(end.out, /FINISHED {5}2026-11-26 – the run has started 1 story \(limit 1\)/);
   assert.match(end.out, /NEXT {9}node \.claude\/skills\/metrics\/scripts\/story-metrics\.ts collect --since 2026-11-26T12:00:00\.000Z/);
+  assert.match(end.out, /; commit what it writes as 'metrics: collect'\n/);
   assert.match(end.out, /THEN {9}.* summary --out \.claude\/state\/marathon-pr\.md, push marathon\/2026-11-26, open the pull request/);
   assert.deepEqual(readState(dir).stop, { reason: "the run has started 1 story (limit 1)", at: T2, pr: null });
   assert.equal(ms(dir, ["claim", "ST-002"]).code, 1, "a finished run takes no story");
@@ -912,6 +913,39 @@ test("the budget is read from the story metrics – also from a story branch tha
   const out = ok(ms(dir, ["summary", "--out", ".claude/state/marathon-pr.md"]));
   assert.match(out.out, /WRITTEN {6}\.claude\/state\/marathon-pr\.md/);
   assert.equal(readFileSync(join(dir, ".claude/state/marathon-pr.md"), "utf8").trim(), summary.trim());
+});
+
+test("local metrics: the budget survives the branch switch, the file stays and counts once", () => {
+  const dir = repo();
+  write(dir, ".gitignore", `${readFileSync(join(dir, ".gitignore"), "utf8")}docs/stories/metrics/\n`);
+  git(dir, "commit", "-q", "-am", "metrics stay local");
+  ok(ms(dir, ["start-run", "--budget-tokens", "10k"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  workerPass(dir, "ST-001");
+  const entry = {
+    key: "claude-code|s1|main|ST-001|implementierung|1|m", target: "ST-001", phase: "implementierung", harness: "claude-code", run: "s1", session: "s1", agent: "main", agentType: "main",
+    model: "model-x", provider: "acme", start: T1, end: T2, messages: 3, tokens: { input: 2000, output: 3000, reasoning: 0, cacheRead: 6000, cacheWrite: 1000, cacheWrite1h: 0 },
+    harnessCostUsd: null, agentMs: 60_000, userWaitMs: 0, recorded: T2,
+  };
+  write(dir, "docs/stories/metrics/ST-001.json", `{"version":1,"target":"ST-001","entries":[\n${JSON.stringify(entry)}\n]}\n`);
+  assert.equal(git(dir, "status", "--porcelain"), "", "git ignores the metrics");
+  ok(ms(dir, ["escalate", "ST-001", "--reason", "blocked: a decision is missing"]));
+  git(dir, "switch", "-q", BRANCH);
+  assert.equal(existsSync(join(dir, "docs/stories/metrics/ST-001.json")), true);
+
+  const status = JSON.parse(ok(ms(dir, ["status", "--json"])).stdout);
+  assert.deepEqual(status.usage, { tokens: 12_000, costUsd: null, unpriced: ["acme/model-x"] });
+});
+
+test("finish: with local metrics there is nothing to commit", () => {
+  const dir = repo();
+  const profile = JSON.parse(readFileSync(join(dir, ".claude/project.json"), "utf8"));
+  write(dir, ".claude/project.json", JSON.stringify({ ...profile, artifacts: { commitReviews: true, commitMetrics: false } }));
+  git(dir, "commit", "-q", "-am", "metrics stay local");
+  ok(ms(dir, ["start-run"]));
+  const end = ok(ms(dir, ["finish", "--reason", "done for today"], { now: T2 }));
+  assert.match(end.out, /story-metrics\.ts collect --since .*; metrics stay local – nothing to commit/);
+  assert.doesNotMatch(end.out, /metrics: collect/);
 });
 
 test("the foundation gate ends the run between the foundation tasks and the first other story", () => {

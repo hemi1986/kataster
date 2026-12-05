@@ -314,6 +314,7 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
   },
   "commands": { "lint": "npm run lint", "typecheck": "npm run typecheck", "test": "npm test" },
   "review": { "preview": "vercel", "pullRequest": "gh" },
+  "artifacts": { "commitReviews": true, "commitMetrics": true },
   "backlog": {
     "provider": "local",
     "github": { "repo": "", "labelPrefix": "kataster" },
@@ -334,6 +335,14 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
 ```
 
 `verify.ts` runs exactly these commands. `/adopt` fills them from the code; edit them if the detection is wrong.
+
+`artifacts` says whether the review files (`docs/reviews/`) and the story metrics (`docs/stories/metrics/`) are
+committed. Both default to `true`. `false` keeps the directory local: git ignores it, nothing in the workflow commits
+it, and a pull request carries the review verdict and findings as text. Choose at install with `--local-reviews` /
+`--local-metrics`, or edit `project.json` and run `kataster upgrade`, which adds the `.gitignore` line and rewrites
+the block in `AGENTS.md`. Files git already tracks stay tracked until you run `git rm -r --cached <directory>`;
+`doctor` warns about both. Switching back means removing the `.gitignore` line yourself – the upgrade never removes
+one.
 
 `languages.artifacts` also sets the story sentence the linter expects. English (`As a <role>, I want <goal>, so that
 <benefit>`) is always accepted; `de` adds `Als <Rolle> möchte ich <Ziel>, damit <Nutzen>`. For another language, add
@@ -508,7 +517,7 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --story ST-012   # p
 node .claude/skills/metrics/scripts/story-metrics.ts report --feature order-photos --since 2026-11-01
 ```
 
-- **Stored** (append-only, committed): `docs/stories/metrics/ST-NNN.json` and `feature-<slug>.json` – one entry per
+- **Stored** (append-only, committed unless `artifacts.commitMetrics` is `false`): `docs/stories/metrics/ST-NNN.json` and `feature-<slug>.json` – one entry per
   phase pass, stream and model with raw tokens (input, output incl. reasoning, cache read, cache write), `harness`,
   `model`, agent time and user wait time. Tokens outside every phase go to an `unassigned` pot.
 - **Derived** by the report: cost from `metrics.prices` in `.claude/project.json` (USD per million tokens per model;
@@ -637,7 +646,8 @@ npx kataster doctor
 
 `upgrade` replaces workflow files, keeps project content (`CONTEXT.md`, `docs/`, `project.json`) and refuses to
 overwrite files you changed locally – it lists them instead. `--force` overwrites and writes a backup to
-`.kataster/backup/`. A file you deleted stays deleted – a docs skeleton `README.md` you do not want, or
+`.kataster/backup/`, and the list says which of them the new version changed (those need a merge by hand). The same
+holds for the Kataster block in `AGENTS.md`: an edit inside it is kept as a conflict. A file you deleted stays deleted – a docs skeleton `README.md` you do not want, or
 `.claude/package-lock.json` in a pnpm repository; `upgrade --restore` brings such files back, and `doctor` fails if
 another workflow file still uses one.
 

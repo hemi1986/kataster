@@ -43,7 +43,8 @@ each marker as its own command (the `metrics` skill explains it; the hooks add w
 (1.3–1.4), `testplan` (2),
 `characterization` (2a), `implementierung` (3), `verify` (4), `review-<agent>` per reviewer (5), `fixes` (6),
 `merge` (7, from the pull request to the user's merge). A marathon orchestrator marks `integration` instead of `merge`. A skipped step gets no marker; both lanes mark the steps they
-run. Commit `docs/stories/metrics/` with the step's commit – never edit those files.
+run. Commit `docs/stories/metrics/` with the step's commit, unless the project keeps it local (`metrics` skill,
+*Local artifacts*) – never edit those files.
 
 ## 1. Prepare
 1. Working tree clean, on the default branch (`repo.defaultBranch`), up to date (`git pull`). Otherwise stop and tell
@@ -253,7 +254,8 @@ the user only merges.
 
 **Both lanes – the pull request:**
 3. Title `ST-NNN: <story title>`, body = the scenarios as a checklist (domain) or the task checklist (fast lane),
-   links to the story and the review files (if any), the acceptance verdict (domain), the preview URL, the skipped
+   links to the story and the review files (if any; when reviews stay local – `metrics` skill, *Local artifacts* –
+   the verdict and the findings as text instead of a link), the acceptance verdict (domain), the preview URL, the skipped
    minors with their reason, the questions decided with a default (one line each), the open product or domain
    questions, and anything the user must approve (a conventions change). (No `gh` CLI, or it isn't
    authenticated: push and give the user the compare URL `git push` prints.)
@@ -422,7 +424,7 @@ it is an `openQuestions` entry as well, and the pass is `blocked`.
 
 **Every pass ends committed, on the story branch.** Close the phase you are in (`… end`), then commit: green work
 under its normal message, anything unfinished as `ST-NNN: wip <what is missing>`, `docs/stories/metrics/` after the
-last marker as `ST-NNN: metrics`. The story stays `in-progress` (or `review` when it went back); `done`, the push and
+last marker as `ST-NNN: metrics` (nothing to commit when metrics are local). The story stays `in-progress` (or `review` when it went back); `done`, the push and
 the pull request are the orchestrator's.
 
 ### W3. Report

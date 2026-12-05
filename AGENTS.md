@@ -24,7 +24,10 @@ Rules:
   only as written (`.claude/lib/permission-rules.ts`) – both harnesses judge the rewritten command. The order OpenCode
   merges its configs in was measured with `opencode debug agents` (2.4.1); check it again for a new major version.
 - A file the installer manages is tracked in `.claude/install.json`; project content (`CONTEXT.md`, `docs/`,
-  `project.json`, `AGENTS.md` block) is not. Never make an upgrade overwrite user content.
+  `project.json`, `AGENTS.md` block) is not. Never make an upgrade overwrite user content. The manifest does keep the
+  hash of the `AGENTS.md` block as last written (`blocks`): an edited block is a conflict, and one without a hash is
+  saved to `.kataster/backup/` before it is replaced. `offered` holds the shipped hash a conflict was reported for, so
+  the next upgrade says whether the template changed.
 - Run `npm test` and `npm run typecheck --prefix .claude` before committing.
 
 ## Workflow contract (0.5)
@@ -95,6 +98,11 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   `lib/metrics-opencode.ts`) that return the same `Stream` shape; entries store raw tokens only, the report prices
   them. Reviews (verdict, findings per severity) are records in the same file, written by `story-metrics.ts review`
   and `marathon-state.ts review`. A skill that marks a phase uses the phase names in `lib/metrics.ts` – one skill text serves both harnesses.
+- **Local artifacts:** `artifacts.commitReviews` / `artifacts.commitMetrics` in `project.json` (default `true`, only
+  an explicit `false` turns one off) keep `docs/reviews/` / `docs/stories/metrics/` local. The mechanism is the
+  `.gitignore` entry `updateGitignore` adds (it never removes a line): scripts see only what `git status` lists, so
+  they carry no switch beyond the `finish` hint. The rule for skill texts is *Local artifacts* in the `metrics` skill;
+  a skill line that says to commit one of the directories names the local case (`install.test.mjs` checks it).
 - **Run export:** `kataster export-run` (`metrics/export/export-run.ts`) writes one session – no story needed – as
   `kataster.run` JSON (`metrics/schema/run-export.schema.json`, a `version` field). It reads through the metric
   adapters (`Adapter.record` returns the streams with their `steps`); there is no second reader of a transcript.

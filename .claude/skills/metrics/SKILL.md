@@ -18,8 +18,12 @@ node .claude/skills/metrics/scripts/story-metrics.ts mark <ST-NNN|feature:<slug>
   (verify after a fix, a second review round) is marked twice – each start → end is one *pass*.
 - A failing marker never blocks the workflow: it prints a warning and the session hooks collect later. Do not retry
   or work around it.
-- Never edit `docs/stories/metrics/*.json` – they are append-only and the hooks block hand edits. Commit them with
-  the work they describe.
+- Never edit `docs/stories/metrics/*.json` – they are append-only and the hooks block hand edits.
+
+**Local artifacts.** `artifacts.commitMetrics` and `artifacts.commitReviews` in `.claude/project.json` say whether
+`docs/stories/metrics/` and `docs/reviews/` are committed (the default) or stay local. Local means git ignores the
+directory: `git status` never lists it, every "commit" in a workflow step leaves it out, and it is never added
+with `git add -f`.
 
 ## Phases and targets
 
@@ -110,7 +114,8 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --since 2026-11-01 -
 | Finalised | `SessionEnd` hook; `SessionStart` collects sessions that ended without it | `session.created` collects earlier sessions |
 
 Markers and wait events live in `.claude/state/metrics/` of the main checkout (shared by git worktrees, not
-committed); entries go to `docs/stories/metrics/` of the checkout the marker was set in.
+committed); entries go to `docs/stories/metrics/` of the checkout the marker was set in – with local metrics the
+entries of a git worktree stay in that worktree.
 
 ## Run export
 

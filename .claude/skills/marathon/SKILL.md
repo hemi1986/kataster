@@ -130,7 +130,8 @@ Per reviewer:
    `fix-blockers-first` (code reviewer). The same record goes into the story's metrics.
 
 The review files are yours and the reviewers' to write, never the worker's. When every reviewer of the round is
-recorded, commit `docs/reviews/` and `docs/stories/metrics/` on the story branch as `ST-NNN: review round <n>` and
+recorded, commit what git status lists under `docs/reviews/` and `docs/stories/metrics/` on the story branch as
+`ST-NNN: review round <n>` – nothing listed (both local, `metrics` skill, *Local artifacts*) means no commit – and
 follow the `NEXT` of the **last** `review` call:
 
 - **`merge`** → step 5. Nothing is left for a worker: no finding, only skipped ones, or the fix pass for minors has
@@ -225,7 +226,7 @@ foundation gate, a red verify on the integration branch – or when the user end
 1. `node .claude/skills/marathon/scripts/marathon-state.ts finish` (the reason is the `STOP` reason; when the user
    ended the run: `--reason "<why>"`).
 2. Run the `collect --since …` command `finish` printed: it adds what the run's sessions spent outside a phase –
-   this session is still open, so the hooks have not collected it yet. Commit what it wrote as `metrics: collect`.
+   this session is still open, so the hooks have not collected it yet. Commit what it wrote as `metrics: collect` (skip when metrics are local).
    Then `node .claude/skills/marathon/scripts/marathon-state.ts summary --out .claude/state/marathon-pr.md` – the
    summary, the escalations with their reasons, the open questions that need the user, the possible merge blockers,
    the decisions taken with a default (by a worker or by you) and the metrics of every story of the run.
