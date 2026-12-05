@@ -359,6 +359,7 @@ the tracker.
 - Only the backlog core syncs: story content, status, priority, size, risk, context, type, dependencies and labels.
   Reviews and `OPEN_QUESTIONS.md` stay local.
 - A story must be linked before it reaches `ready` – the validator refuses an unlinked mirror story.
+- A pull writes a story only when its content changed and keeps the frontmatter style of the file.
 - On a conflict the tracker wins; the local file is backed up to `.kataster/backup/backlog/` first. GitHub's `push`
   refuses a story whose remote side changed; the Jira plan cannot see Jira, so pull before planning a push.
 - GitHub issues are closed for `done`/`superseded`; Jira uses the configured status names and transitions.

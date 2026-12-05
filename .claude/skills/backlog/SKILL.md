@@ -62,6 +62,8 @@ The issue body is the story body plus a machine block:
 - GitHub: `<!-- kataster:story … -->` (hidden in the rendered issue)
 - Jira: a ```` ```kataster-story … ``` ```` code block (Jira Cloud drops HTML comments when it converts Markdown to ADF)
 
+A pull writes a story only when its content changed and keeps the frontmatter style of the file.
+
 The block restores the fields the tracker has no field for. The tracker wins for the fields it does have: status,
 priority and the `kataster-*` labels.
 

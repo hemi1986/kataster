@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { Document, isMap, isScalar, isSeq, parse as parseYaml, parseDocument, Scalar, stringify as stringifyYaml } from "yaml";
 import * as d from "./discovery.ts";
 import { isManagedLabel, labelPrefix, type BacklogConfig } from "./config.ts";
 
@@ -303,14 +303,96 @@ export function bumpStoryId(id: string): string {
   return `ST-${String((Number(id.slice(3)) || 0) + 1).padStart(3, "0")}`;
 }
 
+/** `flowCollectionPadding: false` writes `[a, b]`, not `[ a, b ]`. */
+const YAML_STYLE = { lineWidth: 0, flowCollectionPadding: false };
+
+const isScalarList = (value: unknown): boolean =>
+  Array.isArray(value) && value.every((item) => item === null || typeof item !== "object");
+
+/** A new story in the style of a hand-written one: scalar lists in flow style, the external reference as
+ * `setExternal` quotes it. A push followed by a pull then changes nothing. */
+function stringifyStory(meta: d.Obj, body: string): string {
+  const doc = new Document(meta);
+  if (isMap(doc.contents)) {
+    for (const { value } of doc.contents.items) {
+      if (isSeq(value) && value.items.every(isScalar)) value.flow = true;
+    }
+  }
+  for (const key of ["key", "url"]) {
+    const node = doc.getIn(["external", key], true);
+    if (isScalar(node)) node.type = Scalar.QUOTE_DOUBLE;
+  }
+  return `---\n${doc.toString(YAML_STYLE).trimEnd()}\n---\n\n${body.trimEnd()}\n`;
+}
+
+/** The same value for a pull. The tracker has no label order, so `labels` in another order are the same. */
+function sameValue(key: string, a: unknown, b: unknown): boolean {
+  const comparable = (v: unknown) =>
+    JSON.stringify(key === "labels" && Array.isArray(v) ? [...v].sort() : canonical(v));
+  return comparable(a) === comparable(b);
+}
+
+/**
+ * Changes only what differs in an existing story file. Quote style, flow or block lists, comments and key order of
+ * everything else stay as the file has them, and so do the line endings.
+ */
+function patchStory(path: string, meta: d.Obj, body: string): void {
+  const raw = readFileSync(path, "utf8");
+  const text = raw.replaceAll("\r\n", "\n");
+  const end = text.indexOf("\n---", 4);
+  const front = text.slice(4, end);
+  const rest = text.slice(end + 4);
+  const doc = parseDocument(front);
+
+  let next: string;
+  if (doc.errors.length) {
+    next = stringifyStory(meta, body);
+  } else {
+    const current: d.Obj = doc.toJS() ?? {};
+    let touched = false;
+    let added = false;
+    for (const key of Object.keys(current)) {
+      if (meta[key] === undefined) touched = doc.delete(key) || touched;
+    }
+    for (const [key, value] of Object.entries(meta)) {
+      if (value === undefined || (key in current && sameValue(key, current[key], value))) continue;
+      added ||= !(key in current);
+      touched = true;
+      if (isScalarList(value)) {
+        const replaced = doc.get(key, true);
+        const node = doc.createNode(value) as unknown as { flow?: boolean };
+        node.flow = isSeq(replaced) ? Boolean(replaced.flow) : true;
+        doc.set(key, node);
+      } else {
+        doc.set(key, value);
+      }
+    }
+    // The external reference stays the last key.
+    if (added && isMap(doc.contents)) {
+      const items = doc.contents.items;
+      const at = items.findIndex((pair) => String(pair.key) === "external");
+      if (at !== -1) items.push(...items.splice(at, 1));
+    }
+    // An untouched frontmatter is not re-serialized: the library normalises unusual indentation.
+    const nextFront = touched ? doc.toString(YAML_STYLE).trimEnd() : front;
+    const sameBody = normalizeBody(rest) === normalizeBody(body);
+    next = `---\n${nextFront}\n---${sameBody ? rest : `\n\n${body.trimEnd()}\n`}`;
+  }
+
+  if (next !== text) writeFileSync(path, raw.includes("\r\n") ? next.replaceAll("\n", "\r\n") : next, "utf8");
+}
+
 /** Writes a story file, reusing the existing path when the id is already mirrored. */
 export function writeStory(id: string, meta: d.Obj, body: string, existing?: d.Story): string {
   const { external, ...rest } = meta;
   const clean: d.Obj = { ...rest, id, ...(external ? { external } : {}) };
-  const text = `---\n${stringifyYaml(clean, { lineWidth: 0 }).trimEnd()}\n---\n\n${body.trimEnd()}\n`;
-  const path = existing?.path ?? join(d.STORIES_DIR, `${id}-${slugify(String(clean.title ?? "story"))}.md`);
+  if (existing) {
+    patchStory(existing.path, clean, body);
+    return existing.path;
+  }
+  const path = join(d.STORIES_DIR, `${id}-${slugify(String(clean.title ?? "story"))}.md`);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text, "utf8");
+  writeFileSync(path, stringifyStory(clean, body), "utf8");
   return path;
 }
 

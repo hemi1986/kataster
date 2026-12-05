@@ -234,6 +234,7 @@ export function jiraImport(cfg: BacklogConfig, rawIssues: d.Obj[]): { lines: str
   const contexts = knownContexts();
   const lines: string[] = [];
   let changed = false;
+  let unchanged = 0;
   let next = nextStoryId();
 
   for (const issue of issues) {
@@ -279,6 +280,12 @@ export function jiraImport(cfg: BacklogConfig, rawIssues: d.Obj[]): { lines: str
       continue;
     }
 
+    // Nothing changed on either side: the mirror stays as it is, byte for byte.
+    if (existing && remoteUnchanged && !localChanged) {
+      unchanged += 1;
+      continue;
+    }
+
     if (existing && remoteUnchanged && localChanged) {
       lines.push(`local     ${id}: local changes are not pushed yet – Jira did not change, left alone`);
       continue;
@@ -315,6 +322,7 @@ export function jiraImport(cfg: BacklogConfig, rawIssues: d.Obj[]): { lines: str
   state.provider = "jira";
   if (changed) writeSyncState(state);
   if (changed) d.writeBacklogMd();
+  if (unchanged) lines.push(`unchanged ${unchanged} ${unchanged === 1 ? "story" : "stories"}`);
   if (!lines.length) lines.push("nothing to import");
   return { lines, changed };
 }
