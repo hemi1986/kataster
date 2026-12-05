@@ -115,7 +115,7 @@ export const ARTIFACT_DIRS = [
 ];
 
 /**
- * Files earlier versions shipped and 0.4 removed. `upgrade` deletes them from an existing installation – but only
+ * Files earlier versions shipped and a later one removed. `upgrade` deletes them from an existing installation – but only
  * when the manifest tracks them and the local copy is unmodified, so a project that customised one keeps it.
  * Add a path here whenever a workflow file is retired; never prune by "not in the payload", because files from
  * optional extras and user-added agents are not the installer's to delete.
@@ -127,6 +127,7 @@ const OBSOLETE = [
   ".opencode/agents/product-owner.md",
   ".opencode/agents/requirements-engineer.md",
   ".opencode/agents/lead-dev.md",
+  ".opencode/commands/backlog-sync.md",
 ];
 
 /** The package managers the tooling in `.claude/` can be installed with. yarn is not tested and stays on npm. */
@@ -704,7 +705,7 @@ This repository runs the Kataster workflow. Discovery lives in \`.claude/skills/
 
 - **Profile:** \`.claude/project.json\` – name, stack, languages, commands, backlog backend. Read it before assuming anything.
 - **Backlog:** \`backlog.provider\` is \`local\` (default), \`github\` or \`jira\`. With a tracker, \`docs/stories/\` is the
-  local mirror and the tracker is the source of truth – sync with \`/backlog-sync\`; \`BACKLOG.md\` stays generated.
+  local mirror and the tracker is the source of truth – sync with \`/backlog\`; \`BACKLOG.md\` stays generated.
 - **Map:** \`docs/workflow.md\` – sources of truth, commands, phases, rules. Read it when unsure where something
   belongs.
 - **Research:** cross-cutting questions go through the read-only \`researcher\` (\`/research\`,

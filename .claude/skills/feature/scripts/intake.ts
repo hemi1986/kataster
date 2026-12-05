@@ -311,7 +311,7 @@ function main(): void {
   if (jiraType && /^bug$/i.test(jiraType)) signals.bug = true;
 
   if (linked && source.kind !== "story") {
-    warnings.push(`linked to ${d.storyId(linked)} – run /backlog-sync pull first so the mirror is current`);
+    warnings.push(`linked to ${d.storyId(linked)} – run /backlog pull first so the mirror is current`);
   }
   const broken = d.loadStories().failures.length;
   if (broken) warnings.push(`${broken} story file(s) have broken frontmatter – run the story validator`);

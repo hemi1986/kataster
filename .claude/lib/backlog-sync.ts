@@ -17,7 +17,7 @@ export function syncStatusAfterChange(story: d.Story, status: string): string | 
 
   const ext = externalOf(story);
   if (!ext) {
-    return `Backlog: ${cfg.provider} – ${d.storyId(story)} is not linked yet; run /backlog-sync push.`;
+    return `Backlog: ${cfg.provider} – ${d.storyId(story)} is not linked yet; run /backlog push.`;
   }
   if (ext.provider !== cfg.provider) {
     return `Backlog: ${d.storyId(story)} is linked to ${ext.provider} (${ext.key}), but the provider is ${cfg.provider} – fix .claude/project.json or the external ref.`;
@@ -26,13 +26,13 @@ export function syncStatusAfterChange(story: d.Story, status: string): string | 
     const target = cfg.jira.statusMap[status] ?? status;
     return (
       `Backlog: Jira ${ext.key} was not changed from here (MCP is agent-only). ` +
-      `Transition it to '${target}' with jira_get_transitions + jira_transition_issue, then /backlog-sync push.`
+      `Transition it to '${target}' with jira_get_transitions + jira_transition_issue, then /backlog push.`
     );
   }
   try {
     return githubSetStatus(story, status, cfg);
   } catch (error) {
-    return `Backlog: GitHub #${ext.key} could not be updated (${error instanceof Error ? error.message : String(error)}); run /backlog-sync push.`;
+    return `Backlog: GitHub #${ext.key} could not be updated (${error instanceof Error ? error.message : String(error)}); run /backlog push.`;
   }
 }
 

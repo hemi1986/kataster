@@ -69,7 +69,7 @@ test("installs the workflow into an existing repository", () => {
     ".claude/agents/repo-analyst.md",
     ".opencode/agents/repo-analyst.md",
     ".opencode/commands/adopt.md",
-    ".opencode/commands/backlog-sync.md",
+    ".opencode/commands/backlog.md",
     ".opencode/commands/shape.md",
     ".claude/skills/marathon/SKILL.md",
     ".claude/skills/marathon/scripts/marathon-state.ts",
@@ -512,6 +512,22 @@ test("upgrade prunes the retired agent files", () => {
   assert.match(result.out, /locally modified/);
   assert.ok(!(".claude/agents/product-owner.md" in json(dir, ".claude/install.json").files), "pruned file leaves the manifest");
   assert.ok(".claude/agents/lead-dev.md" in json(dir, ".claude/install.json").files, "kept file stays tracked");
+});
+
+test("upgrade replaces the OpenCode command /backlog-sync with /backlog", () => {
+  const dir = repo({ "package.json": "{}" });
+  assert.equal(run(["init", dir, "--yes", "--no-install"]).code, 0);
+
+  const old = "---\ndescription: Syncs the local story mirror.\n---\n\nLoad the `backlog` skill.\n";
+  writeFileSync(join(dir, ".opencode/commands/backlog-sync.md"), old, "utf8");
+  const manifest = json(dir, ".claude/install.json");
+  manifest.files[".opencode/commands/backlog-sync.md"] = sha(old);
+  writeFileSync(join(dir, ".claude", "install.json"), JSON.stringify(manifest, null, 2), "utf8");
+
+  const result = run(["upgrade", dir, "--yes", "--no-install"]);
+  assert.equal(result.code, 0, result.out);
+  assert.ok(!existsSync(join(dir, ".opencode/commands/backlog-sync.md")), "the old command is removed");
+  assert.ok(existsSync(join(dir, ".opencode/commands/backlog.md")), "the new command is installed");
 });
 
 test("upgrade keeps files the project deleted, and --restore brings them back", () => {

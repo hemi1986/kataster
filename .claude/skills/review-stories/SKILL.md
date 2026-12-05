@@ -16,7 +16,7 @@ agent does not approve on their behalf.
    selected story has the same `feature`, otherwise mark each story's own lint-and-fix round on its `ST-NNN` (one
    story after the other; the joint approval round then counts as unassigned on the last one).
 1. **Selection**: Stories from the invocation arguments, or all with `status: review` in `docs/stories/`. With a
-   tracker (`backlog.provider` ≠ `local`), pull first (`/backlog-sync pull`) so the review sees the tracker's state.
+   tracker (`backlog.provider` ≠ `local`), pull first (`/backlog pull`) so the review sees the tracker's state.
    None found → report and stop.
 2. **Lint first** – this is the gate, not a suggestion:
 
@@ -41,7 +41,7 @@ agent does not approve on their behalf.
    the transition; `story-status.ts` refuses it. Add the source or revise the risk/labels with the user. Expired
    files are advisory for the gate, but refresh them before approval: a story is not approved on stale evidence. A
    missing local file on a non-gated story is only a warning; on a gated story it is the blocking case above.
-5. **Tracker link**: with a tracker, push unlinked stories (`/backlog-sync push ST-001 …`) **before** setting
+5. **Tracker link**: with a tracker, push unlinked stories (`/backlog push ST-001 …`) **before** setting
    `ready` – the push creates the issue and writes `external`; without it the validator refuses `ready`.
 6. **Linter green → `ready-for-human-review`**:
 

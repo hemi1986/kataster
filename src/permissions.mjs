@@ -261,7 +261,7 @@ export function claudeShadowed(settings, allow) {
 // What it means for the user
 // --------------------------------------------------------------------------
 const CONSEQUENCES = [
-  [/skills\/backlog\//, "the backlog sync (/backlog-sync)"],
+  [/skills\/backlog\//, "the backlog sync (/backlog)"],
   [/skills\/implement\//, "/implement (context pack, story status, verify)"],
   [/skills\/marathon\//, "/marathon (plan and run state)"],
   [/skills\/metrics\//, "the story metrics markers"],

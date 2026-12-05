@@ -68,7 +68,7 @@ One story = one command on one aggregate, at most 4 scenarios; no implementation
 
 `/review-stories` – the spec linter checks frontmatter, aggregate/command/events, Gherkin and the scenario limit.
 Green → `ready-for-human-review`; you approve every `ready`. With a tracker, pull before the review and push the
-approved stories afterwards (`/backlog-sync`).
+approved stories afterwards (`/backlog`).
 
 ## Phase 7 – Build
 

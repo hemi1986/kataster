@@ -186,7 +186,7 @@ harness. Claude Code: `.mcp.json`; OpenCode: the `mcp` block in `opencode.jsonc`
 }
 ```
 
-Never put tokens in `.claude/project.json` or in a committed file. `/backlog-sync` reports a missing server, an empty
+Never put tokens in `.claude/project.json` or in a committed file. `/backlog` reports a missing server, an empty
 project or a missing `gh` login – tell the user, don't work around it.
 
 ## Rules

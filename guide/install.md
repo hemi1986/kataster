@@ -138,7 +138,7 @@ a real `backlog.jira.project`; the status and priority maps must match the proje
 }
 ```
 
-Then `/backlog-sync pull|push` (or the `backlog` skill) keeps `docs/stories/` in step with the tracker. The tracker is
+Then `/backlog pull|push` keeps `docs/stories/` in step with the tracker. The tracker is
 the source of truth; the local directory is the mirror that validation and test traceability run on. Reviews and open
 questions stay local.
 

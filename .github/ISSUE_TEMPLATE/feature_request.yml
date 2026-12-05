@@ -38,7 +38,7 @@ body:
       options:
         - Discovery (`/bootstrap`, `/adopt`, event storming, domain model)
         - Delivery (`/feature`, `/shape`, `/review-stories`, `/implement`)
-        - Backlog (`/backlog-sync`, `/groom-backlog`, local/GitHub/Jira)
+        - Backlog (`/backlog`, `/groom-backlog`, local/GitHub/Jira)
         - Installer (`init`, `upgrade`, `doctor`, stack and monorepo detection)
         - Hooks and guardrails
         - Docs

@@ -93,7 +93,7 @@ test("upgrade of a project with `shell * deny`: everything stays denied, doctor 
   const [warning, ...rest] = warnings(dir);
   assert.deepEqual(rest, [], "one warning per rule of the project");
   assert.match(warning, new RegExp(`! OpenCode: ${OPENCODE_ALLOW.length} Kataster rule\\(s\\) do not take effect because of your \`shell \\*\` deny`));
-  assert.match(warning, /the backlog sync \(\/backlog-sync\).*will be blocked/);
+  assert.match(warning, /the backlog sync \(\/backlog\).*will be blocked/);
   assert.match(run(["doctor", dir]).out, /1 warning\(s\)\./);
 });
 
@@ -108,7 +108,7 @@ test("upgrade of a project with `shell * ask`: only Kataster's own scripts run w
   assert.deepEqual(rest, []);
   assert.match(warning, /! OpenCode: 5 Kataster rule\(s\) do not take effect because of your `shell \*` ask/);
   assert.match(warning, /`gh issue` calls.*git status\/diff\/log.*will ask for approval \(an unattended run waits there\)/);
-  assert.doesNotMatch(warning, /backlog sync \(\/backlog-sync\)/);
+  assert.doesNotMatch(warning, /backlog sync \(\/backlog\)/);
 });
 
 test("upgrade of a project with a targeted deny on gh: it stays, the rest works", () => {
