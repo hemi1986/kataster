@@ -18,6 +18,8 @@ type Profile = {
   kind?: "greenfield" | "brownfield";
   languages?: { artifacts?: string; ui?: string };
   commands?: { install?: string };
+  stack?: { packageManager?: string };
+  repo?: { tooling?: { manager?: string } };
   review?: { preview?: string; pullRequest?: string };
   setup?: { envFile?: string; envHint?: string };
   backlog?: {
@@ -98,11 +100,19 @@ function mcpConfigured(server: string): boolean {
   return false;
 }
 
+/** The install of the tooling in .claude/ – keep it in step with `toolingInstall` of the installer. */
+function toolingInstall(p: Profile): string {
+  const manager = [p.stack?.packageManager, p.repo?.tooling?.manager].find((m) => m === "npm" || m === "pnpm" || m === "bun");
+  if (manager === "pnpm") return "pnpm install --dir .claude --ignore-workspace";
+  if (manager === "bun") return "bun install --cwd .claude";
+  return "npm install --prefix .claude --no-audit --no-fund";
+}
+
 function setupHints(p: Profile): string[] {
   const hints: string[] = [];
 
   if (!existsSync(join(root, ".claude/node_modules/yaml")))
-    hints.push("- Tooling dependencies are missing – the validators and scripts won't run: `npm install --prefix .claude`");
+    hints.push(`- Tooling dependencies are missing – the validators and scripts won't run: \`${toolingInstall(p)}\``);
 
   const install = p.commands?.install;
   if (install && existsSync(join(root, "package.json")) && !existsSync(join(root, "node_modules")))

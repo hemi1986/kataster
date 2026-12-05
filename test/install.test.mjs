@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { ALLOW, OPENCODE_ALLOW, PKG } from "../src/install.mjs";
+import { ALLOW, OPENCODE_ALLOW, PKG, toolingInstall, toolingManager } from "../src/install.mjs";
 import { isOwnRule } from "../src/permissions.mjs";
 import { parseJsonc, sha } from "../src/util.mjs";
 import { test } from "node:test";
@@ -744,4 +744,72 @@ test("no skill line says to commit an artifact directory without the local case"
     .flatMap((file) => readFileSync(join(skills, String(file)), "utf8").split("\n").map((line, i) => [`${file}:${i + 1}`, line]));
   const unconditional = lines.filter(([, line]) => /\bcommit\b/i.test(line) && /docs\/(reviews|stories\/metrics)\//.test(line) && !/local|git status lists|uncommitted|Changes only under/i.test(line));
   assert.deepEqual(unconditional, []);
+});
+
+test("toolingInstall returns one command line per package manager", () => {
+  assert.equal(toolingInstall("npm", { lockfile: true }).display, "npm install --prefix .claude --no-audit --no-fund");
+  assert.equal(toolingInstall("npm", { lockfile: false }).display, "npm install --prefix .claude --no-audit --no-fund --no-package-lock");
+  assert.equal(toolingInstall("pnpm", { lockfile: false }).display, "pnpm install --dir .claude --ignore-workspace");
+  assert.equal(toolingInstall("bun", { lockfile: false }).display, "bun install --cwd .claude");
+  for (const manager of ["npm", "pnpm", "bun"]) {
+    const { command, args, display } = toolingInstall(manager, { lockfile: true });
+    assert.equal([command, ...args].join(" "), display);
+  }
+});
+
+test("toolingManager takes the project's package manager and falls back to npm", () => {
+  assert.equal(toolingManager({ stack: { packageManager: "pnpm" } }), "pnpm");
+  assert.equal(toolingManager({ repo: { tooling: { manager: "pnpm" } } }), "pnpm");
+  assert.equal(toolingManager({ stack: { packageManager: "go" }, repo: { tooling: { manager: "bun" } } }), "bun");
+  assert.equal(toolingManager({ stack: { packageManager: "yarn" } }), "npm");
+  assert.equal(toolingManager({}), "npm");
+  assert.equal(toolingManager(undefined), "npm");
+});
+
+test("a pnpm repository gets no npm lock file, and doctor names the pnpm command", () => {
+  const dir = repo({ "package.json": "{}", "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" });
+  const result = run(["init", dir, "--yes", "--no-install"]);
+  assert.equal(result.code, 0, result.out);
+
+  const lock = ".claude/package-lock.json";
+  assert.ok(!existsSync(join(dir, lock)), "no npm lock file");
+  const manifest = json(dir, ".claude/install.json");
+  assert.ok(!(lock in manifest.files), "not tracked");
+  assert.ok(!manifest.deleted.includes(lock), "not counted as deleted");
+
+  assert.match(run(["doctor", dir]).out, /Tooling dependencies {2}\(pnpm install --dir \.claude --ignore-workspace\)/);
+  const hook = spawnSync(process.execPath, [join(dir, ".claude/hooks/session-start.ts")], {
+    cwd: dir, encoding: "utf8", env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+  });
+  assert.match(hook.stdout, /Tooling dependencies are missing.*`pnpm install --dir \.claude --ignore-workspace`/);
+});
+
+test("an upgrade removes the npm lock file once the project installs with pnpm", () => {
+  const lock = ".claude/package-lock.json";
+  const toPnpm = (dir) => {
+    writeFileSync(join(dir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n", "utf8");
+    const profile = json(dir, ".claude/project.json");
+    profile.stack.packageManager = "pnpm";
+    writeFileSync(join(dir, ".claude/project.json"), JSON.stringify(profile, null, 2), "utf8");
+  };
+
+  const dir = repo({ "package.json": "{}" });
+  assert.equal(run(["init", dir, "--yes", "--no-install"]).code, 0);
+  assert.ok(existsSync(join(dir, lock)));
+  toPnpm(dir);
+  const upgrade = run(["upgrade", dir, "--no-install"]);
+  assert.equal(upgrade.code, 0, upgrade.out);
+  assert.match(upgrade.out, /remove\s+\.claude\/package-lock\.json\s+npm lock file – this project installs with pnpm/);
+  assert.ok(!existsSync(join(dir, lock)));
+  assert.ok(!(lock in json(dir, ".claude/install.json").files));
+
+  // A modified one stays, without a conflict.
+  const kept = repo({ "package.json": "{}" });
+  assert.equal(run(["init", kept, "--yes", "--no-install"]).code, 0);
+  writeFileSync(join(kept, lock), "{}\n", "utf8");
+  toPnpm(kept);
+  const second = run(["upgrade", kept, "--no-install"]);
+  assert.equal(second.code, 0, second.out);
+  assert.equal(read(kept, lock), "{}\n");
+  assert.doesNotMatch(second.out, /(conflict|remove)\s+\.claude\/package-lock\.json/);
 });

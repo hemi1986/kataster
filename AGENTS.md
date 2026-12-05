@@ -102,6 +102,9 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   `lib/metrics-opencode.ts`) that return the same `Stream` shape; entries store raw tokens only, the report prices
   them. Reviews (verdict, findings per severity) are records in the same file, written by `story-metrics.ts review`
   and `marathon-state.ts review`. A skill that marks a phase uses the phase names in `lib/metrics.ts` – one skill text serves both harnesses.
+- **Tooling install:** `toolingManager` / `toolingInstall` (`src/install.mjs`) pick npm, pnpm or bun from the profile
+  (anything else is npm). The npm lock file ships to npm projects only; an upgrade removes an unmodified one elsewhere.
+  `hooks/session-start.ts` has a copy of the commands – change both.
 - **Local artifacts:** `artifacts.commitReviews` / `artifacts.commitMetrics` in `project.json` (default `true`, only
   an explicit `false` turns one off) keep `docs/reviews/` / `docs/stories/metrics/` local. The mechanism is the
   `.gitignore` entry `updateGitignore` adds (it never removes a line): scripts see only what `git status` lists, so
