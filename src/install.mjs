@@ -129,6 +129,29 @@ const OBSOLETE = [
   ".opencode/agents/lead-dev.md",
 ];
 
+/** The package managers the tooling in `.claude/` can be installed with. yarn is not tested and stays on npm. */
+const TOOLING_MANAGERS = ["npm", "pnpm", "bun"];
+/** Shipped for npm only: pnpm and bun write their own lock file into `.claude/`, which is the project's. */
+const NPM_LOCK = ".claude/package-lock.json";
+
+export function toolingManager(profile) {
+  const named = [profile?.stack?.packageManager, profile?.repo?.tooling?.manager];
+  return named.find((manager) => TOOLING_MANAGERS.includes(manager)) ?? "npm";
+}
+
+/** The command that installs the tooling dependencies; `display` is the line a user can paste. */
+export function toolingInstall(manager, { lockfile }) {
+  // Without `--ignore-workspace`, pnpm installs the workspace root and leaves `.claude/node_modules` empty.
+  const args = {
+    pnpm: ["install", "--dir", ".claude", "--ignore-workspace"],
+    bun: ["install", "--cwd", ".claude"],
+    // A project that deleted the lock file must not get it back from npm.
+    npm: ["install", "--prefix", ".claude", "--no-audit", "--no-fund", ...(lockfile ? [] : ["--no-package-lock"])],
+  };
+  const command = Object.hasOwn(args, manager) ? manager : "npm";
+  return { command, args: args[command], display: [command, ...args[command]].join(" ") };
+}
+
 export class Installer {
   constructor(root, { dryRun = false, force = false, restore = false, log = () => {} } = {}) {
     this.root = resolve(root);
@@ -270,7 +293,8 @@ export class Installer {
     return "updated";
   }
 
-  copyWorkflowDirs() {
+  copyWorkflowDirs(profile) {
+    const manager = toolingManager(profile);
     const present = new Set();
     for (const dir of WORKFLOW_DIRS) {
       const source = join(PKG, dir);
@@ -279,6 +303,10 @@ export class Installer {
         const name = toPosix(relative(source, file));
         if (name.split("/").some((part) => SKIP.has(part))) continue;
         const key = relPosix(this.root, join(this.root, dir, name));
+        if (key === NPM_LOCK && manager !== "npm") {
+          this.dropNpmLock(manager);
+          continue;
+        }
         present.add(key);
         // settings.json and opencode.jsonc are merged, not replaced
         if (file === join(source, "settings.json") || file === join(source, "opencode.jsonc")) continue;
@@ -286,6 +314,20 @@ export class Installer {
       }
     }
     this.pruneObsolete(present);
+  }
+
+  /** Removes the npm lock file an earlier run installed; one the project changed stays, and so does any other. */
+  dropNpmLock(manager) {
+    const known = this.manifest?.files?.[NPM_LOCK];
+    if (known === undefined) return;
+    const path = join(this.root, NPM_LOCK);
+    if (existsSync(path)) {
+      if (sha(read(path)) !== known) return;
+      if (!this.dryRun) rmSync(path, { force: true });
+      this.record("remove", path, `npm lock file – this project installs with ${manager}`);
+    }
+    delete this.files[NPM_LOCK];
+    delete this.offered[NPM_LOCK];
   }
 
   /**
@@ -612,16 +654,13 @@ export class Installer {
     });
   }
 
-  installToolingDependencies() {
+  installToolingDependencies(profile) {
     if (this.dryRun) return { ok: true, skipped: true };
     if (!existsSync(join(this.root, ".claude", "package.json"))) return { ok: true, skipped: true };
-    // A project that deleted the lockfile (e.g. a pnpm repository) must not get it back from npm either.
-    const lockfile = existsSync(join(this.root, ".claude", "package-lock.json")) ? [] : ["--no-package-lock"];
-    const r = spawnSync("npm", ["install", "--prefix", ".claude", "--no-audit", "--no-fund", ...lockfile], {
-      cwd: this.root,
-      stdio: "ignore",
-    });
-    return { ok: r.status === 0, skipped: false };
+    const { command, args } = toolingInstall(toolingManager(profile), { lockfile: existsSync(join(this.root, NPM_LOCK)) });
+    const r = spawnSync(command, args, { cwd: this.root, stdio: "ignore" });
+    // `error`: the package manager is not installed.
+    return { ok: !r.error && r.status === 0, skipped: false };
   }
 
   summary() {

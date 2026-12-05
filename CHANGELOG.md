@@ -2,6 +2,12 @@
 
 ## 0.10.0 – unreleased
 
+- **The tooling is installed with the project's package manager.** A pnpm project (`stack.packageManager`, else
+  `repo.tooling.manager`) runs `pnpm install --dir .claude --ignore-workspace`, a bun project
+  `bun install --cwd .claude`; everything else, yarn included, stays on npm. `.claude/package-lock.json` is not
+  shipped to a pnpm or bun project, and `upgrade` removes an unmodified one it had installed. The lock file the
+  manager writes into `.claude/` is yours to commit. The hints of `init`, `upgrade`, `doctor` and the session start
+  name the matching command, and `upgrade` now says when the install failed.
 - **The story branch name is configurable.** `repo.storyBranch` in `.claude/project.json` is a template with
   `{story}` – the story's file name in lower case – for example `"feature/{story}"`. `/implement`, the worker mode and
   `/marathon` use it, the context pack names the branch under `## Branch`, and `doctor` fails on an invalid pattern

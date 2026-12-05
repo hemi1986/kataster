@@ -16,7 +16,7 @@ npx kataster init [dir]
 | `--jira-project <key>` | Jira project key (with `--backlog jira`) |
 | `--github-repo <repo>` | `owner/name` for a GitHub backlog (default: the current repository) |
 | `--yes`, `-y` | Non-interactive: accept the detected defaults |
-| `--no-install` | Skip `npm install --prefix .claude` |
+| `--no-install` | Skip the [tooling install](#tooling-dependencies) |
 | `--dry-run` | Show what would happen, write nothing |
 
 The installer:
@@ -34,6 +34,20 @@ The installer:
 - records every managed file with a hash in `.claude/install.json`.
 
 Existing `CONTEXT.md` and `docs/` are never overwritten.
+
+## Tooling dependencies
+
+The tooling in `.claude/` is installed with the project's package manager (`stack.packageManager`, else
+`repo.tooling.manager` in `project.json`):
+
+| Manager | Install command | Lock file |
+|---|---|---|
+| npm, and everything not listed here (yarn included) | `npm install --prefix .claude --no-audit --no-fund` | `.claude/package-lock.json`, shipped |
+| pnpm | `pnpm install --dir .claude --ignore-workspace` | `.claude/pnpm-lock.yaml`, written by pnpm |
+| bun | `bun install --cwd .claude` | `.claude/bun.lock`, written by bun |
+
+A pnpm or bun project gets no npm lock file, and `upgrade` removes an unmodified one. The lock file your manager writes
+into `.claude/` is yours to commit.
 
 ## Verify the installation
 
@@ -66,7 +80,7 @@ npx kataster upgrade
 - Project content (`CONTEXT.md`, `docs/`, `.claude/project.json`) is never touched.
 - A file you deleted stays deleted – a workflow file or a docs skeleton file such as `docs/research/README.md`. The
   manifest (`.claude/install.json`, key `deleted`) remembers it; `upgrade --restore` re-creates it. If you delete
-  `.claude/package-lock.json` (e.g. in a pnpm repository), the tooling install runs with `--no-package-lock`, so npm
+  `.claude/package-lock.json` in an npm project, the tooling install runs with `--no-package-lock`, so npm
   does not write it back either. `doctor` fails when a deleted file is still used by another workflow file, such as a
   hook listed in `.claude/settings.json`.
 - An installation made under the old name (La Guardia) is migrated in place: `.laguardia/` becomes `.kataster/`, the
@@ -134,7 +148,8 @@ questions stay local.
 check `.claude/`, `.opencode/`, the managed `AGENTS.md`/`CLAUDE.md` blocks and the generated files. `init` prints the
 entries to add and never edits your configs; `doctor` lists what is still missing.
 
-**"Tooling dependencies are missing"** – run `npm install --prefix .claude`. The validators and hooks need `yaml`.
+**"Tooling dependencies are missing"** – run the [tooling install](#tooling-dependencies) of your package manager; the
+message names it. The validators and hooks need `yaml`.
 
 **Hooks don't run in OpenCode** – the plugin spawns the project's `node`. If Node is not on `PATH`, set
 `KATASTER_NODE` to the binary.

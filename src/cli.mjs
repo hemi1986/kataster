@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, VERSION } from "./install.mjs";
+import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, toolingInstall, toolingManager, VERSION } from "./install.mjs";
 import { buildProfile, detectProject } from "./detect.mjs";
 import { readJson, write } from "./util.mjs";
 import { formatToolIgnoreHint, toolIgnoreGaps } from "./tool-ignores.mjs";
@@ -36,7 +36,8 @@ Options:
   --local-metrics       init: keep docs/stories/metrics/ local (git ignores it)
   --force               Overwrite locally modified workflow files (backup is kept)
   --restore             upgrade: re-create files the project deleted (default: they stay deleted)
-  --no-install          Do not run "npm install --prefix .claude"
+  --no-install          Do not run "${toolingInstall("npm", { lockfile: true }).display}"
+                        (in a pnpm or bun project: that manager's install)
   --yes, -y             Non-interactive: accept the detected defaults
   --dry-run             Show what would happen, write nothing
 `;
@@ -117,6 +118,17 @@ Useful commands afterwards:
 `);
 }
 
+/** The tooling install of this project, as a line the user can paste. */
+function toolingCommand(root, profile) {
+  const lockfile = existsSync(join(root, ".claude", "package-lock.json"));
+  return toolingInstall(toolingManager(profile), { lockfile }).display;
+}
+
+function installTooling(installer, profile) {
+  if (installer.installToolingDependencies(profile).ok) return;
+  console.log(`\nTooling dependencies could not be installed – run: ${toolingCommand(installer.root, profile)}`);
+}
+
 function printSummary(installer) {
   const { created, updated, conflicts, staleConflicts, keptDeleted } = installer.summary();
   console.log(`\nDone: ${created} created, ${updated} updated.`);
@@ -194,7 +206,9 @@ async function init(options) {
 
   const installer = new Installer(root, { dryRun: options.dryRun, force: options.force, log: (line) => console.log(`  ${line}`) });
   installer.migrateLegacy();
-  installer.copyWorkflowDirs();
+  // A project.json that is already there stays, so it says how this project installs.
+  const effective = readJson(join(root, ".claude", "project.json")) ?? profile;
+  installer.copyWorkflowDirs(effective);
   installer.mergeSettings();
   installer.mergeOpencodeConfig();
   installer.mergeAgentsFile(profile);
@@ -212,10 +226,7 @@ async function init(options) {
     return;
   }
 
-  if (!options.noInstall) {
-    const result = installer.installToolingDependencies();
-    if (!result.ok) console.log("\nTooling dependencies could not be installed – run: npm install --prefix .claude");
-  }
+  if (!options.noInstall) installTooling(installer, effective);
 
   printSummary(installer);
   const ignoreHint = formatToolIgnoreHint(toolIgnoreGaps(root));
@@ -240,7 +251,7 @@ async function upgrade(options) {
 
   console.log(`Upgrading ${root} from ${installer.manifest.version ?? "?"} to ${VERSION}\n`);
   installer.migrateLegacy();
-  installer.copyWorkflowDirs();
+  installer.copyWorkflowDirs(profile);
   installer.mergeSettings();
   installer.mergeOpencodeConfig();
   if (profile.name) installer.mergeAgentsFile(profile);
@@ -262,7 +273,7 @@ async function upgrade(options) {
     console.log("\nDry run – nothing was written.");
     return;
   }
-  if (!options.noInstall) installer.installToolingDependencies();
+  if (!options.noInstall) installTooling(installer, profile);
   printSummary(installer);
   console.log("\nUpgrade complete. Project content (CONTEXT.md, docs/domain, docs/stories, ADRs) was not touched.");
 }
@@ -510,7 +521,7 @@ function doctor(options) {
     }
     add("Backlog: GitHub repo", true, backlog.github?.repo || "current repository");
   }
-  add("Tooling dependencies", existsSync(join(root, ".claude", "node_modules", "yaml")), "npm install --prefix .claude");
+  add("Tooling dependencies", existsSync(join(root, ".claude", "node_modules", "yaml")), toolingCommand(root, profile));
   for (const file of ["CONTEXT.md", "docs/domain/events.yaml", "docs/product/vision.md", "docs/stories"]) {
     add(file, existsSync(join(root, file)), "");
   }

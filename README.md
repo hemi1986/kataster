@@ -657,9 +657,20 @@ npx kataster doctor
 `upgrade` replaces workflow files, keeps project content (`CONTEXT.md`, `docs/`, `project.json`) and refuses to
 overwrite files you changed locally – it lists them instead. `--force` overwrites and writes a backup to
 `.kataster/backup/`, and the list says which of them the new version changed (those need a merge by hand). The same
-holds for the Kataster block in `AGENTS.md`: an edit inside it is kept as a conflict. A file you deleted stays deleted – a docs skeleton `README.md` you do not want, or
-`.claude/package-lock.json` in a pnpm repository; `upgrade --restore` brings such files back, and `doctor` fails if
+holds for the Kataster block in `AGENTS.md`: an edit inside it is kept as a conflict. A file you deleted stays deleted – a docs skeleton `README.md` you do not want, for example; `upgrade --restore` brings such files back, and `doctor` fails if
 another workflow file still uses one.
+
+The tooling in `.claude/` is installed with the project's package manager (`stack.packageManager`, else
+`repo.tooling.manager` in `project.json`):
+
+| Manager | Install command | Lock file |
+|---|---|---|
+| npm, and everything not listed here (yarn included) | `npm install --prefix .claude --no-audit --no-fund` | `.claude/package-lock.json`, shipped |
+| pnpm | `pnpm install --dir .claude --ignore-workspace` | `.claude/pnpm-lock.yaml`, written by pnpm |
+| bun | `bun install --cwd .claude` | `.claude/bun.lock`, written by bun |
+
+A pnpm or bun project gets no npm lock file, and `upgrade` removes an unmodified one. The lock file your manager writes
+into `.claude/` is yours to commit.
 
 **An upgrade never loosens your permissions.** Your `deny` rules always win, and your `ask` rules yield only to
 Kataster's own scripts. In OpenCode, where the last matching rule wins, a Kataster rule that would override one of
