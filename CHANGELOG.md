@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.10.0 – unreleased
+## 0.10.0 – 2026-12-05
+
+A minor release that takes five local deviations of a project off its hands (#28). `kataster upgrade` changes two
+things by itself: a pnpm or bun project installs the tooling with its own package manager and loses the unmodified
+npm lock file, and the first upgrade to this version replaces the `AGENTS.md` block once more, saving the previous one
+to `.kataster/backup/`. The new settings keep their previous behaviour by default.
 
 - **The tooling is installed with the project's package manager.** A pnpm project (`stack.packageManager`, else
   `repo.tooling.manager`) runs `pnpm install --dir .claude --ignore-workspace`, a bun project
