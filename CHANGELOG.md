@@ -2,6 +2,17 @@
 
 ## 0.10.0 – unreleased
 
+- **Reviews and metrics can stay local.** `artifacts.commitReviews` and `artifacts.commitMetrics` in
+  `.claude/project.json` (both `true` by default, so nothing changes by itself) keep `docs/reviews/` and
+  `docs/stories/metrics/` out of git: `upgrade` adds the `.gitignore` lines and writes the `AGENTS.md` block to match,
+  the skills commit only what git lists, a pull request carries verdict and findings as text, and `doctor` warns about
+  a directory that is not ignored or still has tracked files. `init --local-reviews --local-metrics` starts that way.
+- **An edit in the `AGENTS.md` block is no longer reverted silently.** The upgrade keeps an edited block and lists it
+  as a conflict (`--force` replaces it). **On the first upgrade to this version** the block is replaced as before –
+  there is no record yet to tell an edit from the old template – and the previous one is saved to
+  `.kataster/backup/<timestamp>/AGENTS.block.md`; compare the two if you had changed it.
+- **A conflict says whether it needs a merge.** `upgrade` lists the locally modified files in two groups: first those
+  whose shipped version changed since the last upgrade, then the rest.
 - **A backlog pull leaves an unchanged story alone.** `backlog-pull` (GitHub and Jira) rewrote every mirrored story,
   turning flow lists into block lists and dropping quotes, even when nothing had changed on either side. Such a story
   now keeps its bytes and is counted as `unchanged`. A story that did change gets only its changed frontmatter keys

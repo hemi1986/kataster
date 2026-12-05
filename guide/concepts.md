@@ -155,7 +155,7 @@ so that you can look at the foundation before the domain stories build on it.
 Every workflow step is a marked phase: `story-metrics.ts mark <ST-NNN|feature:<slug>> <phase> start|end`. The
 marker is all the agent does – tokens come from where the harness keeps them (Claude Code transcripts, the OpenCode
 database), and the hooks add who set the marker, so subagents and parallel workers are told apart. Each pass is
-appended to `docs/stories/metrics/<target>.json`: tokens (input, output incl. reasoning, cache read/write), model,
+appended to `docs/stories/metrics/<target>.json` (committed, or local with `artifacts.commitMetrics: false`): tokens (input, output incl. reasoning, cache read/write), model,
 harness, agent time and the time spent waiting for the user. Anything outside a phase lands in an `unassigned` pot
 that the report shows.
 

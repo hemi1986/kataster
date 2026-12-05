@@ -157,7 +157,7 @@ export function detectProject(root) {
   };
 }
 
-export function buildProfile(root, { name, kind, uiLanguage, artifactLanguage, detection, backlog = "local", jiraProject = "", githubRepo = "" }) {
+export function buildProfile(root, { name, kind, uiLanguage, artifactLanguage, detection, backlog = "local", jiraProject = "", githubRepo = "", localReviews = false, localMetrics = false }) {
   const stackSummary = [
     ...detection.languages,
     ...detection.frameworks,
@@ -190,6 +190,8 @@ export function buildProfile(root, { name, kind, uiLanguage, artifactLanguage, d
       tooling: detection.repoTooling ?? { kind: "none", config: "", workspaces: [], manager: "", monorepo: false },
     },
     commands: detection.commands,
+    // `false` keeps docs/reviews/ or docs/stories/metrics/ local: git ignores it (`upgrade` writes .gitignore).
+    artifacts: { commitReviews: !localReviews, commitMetrics: !localMetrics },
     review: {
       preview: "none",
       pullRequest: existsSync(join(root, ".git")) ? "gh" : "none",

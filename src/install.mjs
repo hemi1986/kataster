@@ -108,6 +108,12 @@ export function opencodeRule(entry) {
 /** `ALLOW` for OpenCode – `.opencode/opencode.jsonc` ships exactly these rules (checked by the install test). */
 const OPENCODE_ALLOW = ALLOW.map(opencodeRule).filter(Boolean);
 
+/** The directories a project can keep local, with the `artifacts` key of the profile that says so. */
+export const ARTIFACT_DIRS = [
+  { key: "commitReviews", dir: "docs/reviews" },
+  { key: "commitMetrics", dir: "docs/stories/metrics" },
+];
+
 /**
  * Files earlier versions shipped and 0.4 removed. `upgrade` deletes them from an existing installation – but only
  * when the manifest tracks them and the local copy is unmodified, so a project that customised one keeps it.
@@ -134,12 +140,20 @@ export class Installer {
     this.manifestPath = join(this.root, ".claude", "install.json");
     this.manifest = readJson(this.manifestPath);
     this.files = { ...(this.manifest?.files ?? {}) };
+    // Per managed block, the hash of the block as last written: an edit inside it is told from an older template.
+    this.blocks = { ...(this.manifest?.blocks ?? {}) };
+    // Per file kept as a conflict, the hash of the shipped file the upgrade offered then.
+    this.offered = { ...(this.manifest?.offered ?? {}) };
     this.conflicts = [];
+    /** The conflicts whose shipped file changed since the last upgrade – the ones that need a merge. */
+    this.staleConflicts = [];
     this.created = [];
     this.updated = [];
     this.skipped = [];
     /** What the user has to know about this run – held-back permission rules, a file that could not be merged. */
     this.notes = [];
+    /** Content of the project that this run replaced, and where the previous text is. */
+    this.replaced = [];
     // A file the project deleted on purpose stays deleted on upgrade, like a removed conffile in dpkg: the manifest
     // remembers it, and only `upgrade --restore` brings it back. `seeded` lists the docs skeleton files the installer
     // has created; they are project content, so their hashes are not tracked, but a missing one was deleted.
@@ -156,6 +170,7 @@ export class Installer {
   keepDeleted(path) {
     const key = relPosix(this.root, path);
     delete this.files[key];
+    delete this.offered[key];
     this.deleted.add(key);
     this.keptDeleted.push(key);
     this.record("deleted", path, "deleted in the project – not re-created (upgrade --restore brings it back)");
@@ -215,6 +230,7 @@ export class Installer {
     if (wasDeleted) this.deleted.delete(key);
 
     if (existing === content) {
+      delete this.offered[key];
       if (track) this.files[key] = hash;
       return "unchanged";
     }
@@ -225,8 +241,13 @@ export class Installer {
       const modifiedLocally = (known !== undefined && local !== known) || wasDeleted;
       if (modifiedLocally) {
         if (!this.force) {
+          const changed = (this.manifest?.offered?.[key] ?? known) !== hash;
+          this.offered[key] = hash;
           this.conflicts.push(key);
-          this.record("conflict", path, "locally modified – kept (use --force to overwrite)");
+          if (changed) this.staleConflicts.push(key);
+          this.record("conflict", path, changed
+            ? "locally modified – kept; the shipped file changed since the last upgrade – merge it by hand or use --force"
+            : "locally modified – kept; the shipped file did not change");
           return "conflict";
         }
         this.backup(path);
@@ -237,6 +258,7 @@ export class Installer {
     }
 
     if (!this.dryRun) write(path, content);
+    delete this.offered[key];
     if (track) this.files[key] = hash;
     if (existing === undefined) {
       this.created.push(path);
@@ -295,6 +317,7 @@ export class Installer {
       if (this.force) this.backup(path);
       if (!this.dryRun) rmSync(path, { force: true });
       delete this.files[key];
+      delete this.offered[key];
       this.record("remove", path, "retired workflow file");
     }
   }
@@ -440,12 +463,44 @@ export class Installer {
     }
   }
 
+  /**
+   * Writes the managed block of AGENTS.md, but never silently over an edit inside it: the manifest keeps the hash of
+   * the block as last written. A manifest without one (before 0.10) cannot tell an edit from an older template, so
+   * the previous block is saved before it is replaced.
+   */
   mergeAgentsFile(profile) {
     const path = join(this.root, "AGENTS.md");
     const block = agentsBlock(profile);
     const existing = existsSync(path) ? read(path) : "";
+    const start = existing.indexOf(AGENTS_BEGIN);
+    const stop = existing.indexOf(AGENTS_END);
+    // Line endings are git's business (autocrlf), not an edit.
+    const current = start !== -1 && stop > start
+      ? existing.slice(start, stop + AGENTS_END.length).replaceAll("\r\n", "\n")
+      : null;
+    if (current !== null && current !== block) {
+      const known = this.blocks["AGENTS.md"];
+      if (known === undefined) this.saveBlock(current);
+      else if (sha(current) !== known && !this.force) {
+        this.conflicts.push("AGENTS.md (Kataster block)");
+        this.record("conflict", path, "Kataster block edited locally – kept (use --force to overwrite)");
+        return;
+      }
+    }
     const next = upsertBlock(existing, block, { begin: AGENTS_BEGIN, end: AGENTS_END });
     this.put(path, next, { merge: true });
+    this.blocks["AGENTS.md"] = sha(block);
+  }
+
+  /** Copies a block that is about to be replaced – `backup()` would move the whole file away. */
+  saveBlock(text) {
+    if (this.dryRun) {
+      this.replaced.push("the Kataster block in AGENTS.md would be replaced; the previous block would be saved in .kataster/backup/");
+      return;
+    }
+    const target = join(this.root, ".kataster", "backup", timestamp(), "AGENTS.block.md");
+    write(target, `${text}\n`);
+    this.replaced.push(`the Kataster block in AGENTS.md was replaced; the previous block is in ${relPosix(this.root, target)}`);
   }
 
   copyDocsSkeleton(profile) {
@@ -526,9 +581,11 @@ export class Installer {
     this.seed(path, () => render(read(join(PKG, "templates", "conventions.md")), profile));
   }
 
-  updateGitignore() {
+  /** Adds the entries Kataster needs; it never removes a line. */
+  updateGitignore(profile = {}) {
     const path = join(this.root, ".gitignore");
     const entries = [".claude/node_modules/", ".claude/state/", ".kataster/"];
+    for (const { key, dir } of ARTIFACT_DIRS) if (profile.artifacts?.[key] === false) entries.push(`${dir}/`);
     const original = existsSync(path) ? read(path) : "";
     // An installation from before the rename still lists the old state directory.
     const existing = original.replace(/^\.laguardia\/$/m, ".kataster/");
@@ -547,6 +604,8 @@ export class Installer {
       version: VERSION,
       installedAt: new Date().toISOString(),
       files: Object.fromEntries(Object.entries(this.files).sort(([a], [b]) => a.localeCompare(b))),
+      blocks: this.blocks,
+      offered: Object.fromEntries(Object.entries(this.offered).sort(([a], [b]) => a.localeCompare(b))),
       seeded: [...this.seeded].sort(),
       // Only paths the payload still ships: a file the toolkit retired is no longer the installer's to remember.
       deleted: [...this.deleted].filter((key) => this.shipped.has(key)).sort(),
@@ -571,6 +630,8 @@ export class Installer {
       created: this.created.length,
       updated: this.updated.length,
       conflicts: this.conflicts,
+      staleConflicts: this.staleConflicts,
+      replaced: this.replaced,
       notes: this.notes,
       keptDeleted: this.keptDeleted,
       actions: this.actions,
@@ -589,6 +650,13 @@ export function walk(dir, out = []) {
 
 export function agentsBlock(profile) {
   const name = profile.name;
+  const metrics = profile.artifacts?.commitMetrics === false
+    ? "`docs/stories/metrics/`; it stays local (git ignores it) – never commit it, never git add -f."
+    : "`docs/stories/metrics/`, commit it with the work.";
+  const reviews = profile.artifacts?.commitReviews === false
+    ? `Review files in \`docs/reviews/\` stay local (git ignores them) – never commit them, never git add -f; a
+  pull request carries the verdict and the findings as text.`
+    : "Review files in `docs/reviews/` are committed with the story.";
   return `${AGENTS_BEGIN}
 ## ${name} – agent workflow (Kataster)
 
@@ -623,6 +691,7 @@ This repository runs the Kataster workflow. Discovery lives in \`.claude/skills/
 - **ADRs:** new ones are \`proposed\`; only the user sets \`accepted\`. A \`done\` story is never reopened.
 - **Reviews:** \`/implement\` scales review to the diff. \`code-reviewer\` and \`acceptance-tester\` report findings and
   never create stories; fast-lane stories skip the formal review pass.
+  ${reviews}
 - **Worker:** \`/implement --worker ST-NNN --base <branch>\` (agent \`story-worker\`) builds one given story and
   returns a JSON report instead of asking; an open decision is \`blocked\`, never code. It starts no subagent.
 - **Marathon:** \`/marathon\` makes the main session the orchestrator of a run: story after story it claims the
@@ -630,7 +699,7 @@ This repository runs the Kataster workflow. Discovery lives in \`.claude/skills/
   the end. \`.claude/state/marathon.json\` changes only through \`marathon-state.ts\`; \`/marathon resume\` goes on.
 - **Gate:** \`node .claude/skills/implement/scripts/verify.ts\`.
 - **Metrics:** workflow skills mark their phases with \`story-metrics.ts mark\` (the \`metrics\` skill); never edit
-  \`docs/stories/metrics/\`, commit it with the work.
+  ${metrics}
 
 Keep this block short: it is loaded into every session. Put rules into the skill that owns them, not here.
 ${AGENTS_END}`;

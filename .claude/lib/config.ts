@@ -138,6 +138,19 @@ export function loadResearchConfig(): ResearchConfig {
   };
 }
 
+export interface ArtifactsConfig {
+  /** `docs/reviews/` is committed; `false`: it stays local, git ignores it. */
+  commitReviews: boolean;
+  /** `docs/stories/metrics/` is committed; `false`: it stays local, git ignores it. */
+  commitMetrics: boolean;
+}
+
+/** Reads `.claude/project.json` → `artifacts`. Only an explicit `false` turns committing off. */
+export function loadArtifactsConfig(): ArtifactsConfig {
+  const raw = (loadProfile().artifacts ?? {}) as Obj;
+  return { commitReviews: raw.commitReviews !== false, commitMetrics: raw.commitMetrics !== false };
+}
+
 /** A story sentence form: the pattern the linter checks and the form it names in an error. */
 export interface SentenceForm {
   pattern: RegExp;

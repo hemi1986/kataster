@@ -54,7 +54,15 @@ npx kataster upgrade
 
 - Workflow files that you did not change are replaced.
 - Workflow files you **did** change are kept and listed as conflicts; `--force` overwrites them and writes a backup
-  to `.kataster/backup/<timestamp>/`.
+  to `.kataster/backup/<timestamp>/`. The conflicts come in two groups: first the files whose shipped version changed
+  since the last upgrade – merge those by hand or overwrite them – then the ones where it did not, which need nothing.
+- The Kataster block in `AGENTS.md` is handled the same way: an edit between its markers is kept and listed as
+  `AGENTS.md (Kataster block)`; `--force` replaces the block. An installation from before 0.10 has no record of the
+  block, so the first upgrade replaces it and saves the previous one to
+  `.kataster/backup/<timestamp>/AGENTS.block.md`.
+- Review files and story metrics can stay local: set `artifacts.commitReviews` or `artifacts.commitMetrics` to
+  `false` in `.claude/project.json` and run `upgrade`. It adds the directory to `.gitignore`; `doctor` warns about
+  files git still tracks there.
 - Project content (`CONTEXT.md`, `docs/`, `.claude/project.json`) is never touched.
 - A file you deleted stays deleted – a workflow file or a docs skeleton file such as `docs/research/README.md`. The
   manifest (`.claude/install.json`, key `deleted`) remembers it; `upgrade --restore` re-creates it. If you delete

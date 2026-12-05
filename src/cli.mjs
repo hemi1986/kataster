@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { ALLOW, Installer, OPENCODE_ALLOW, VERSION } from "./install.mjs";
+import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, VERSION } from "./install.mjs";
 import { buildProfile, detectProject } from "./detect.mjs";
 import { readJson, write } from "./util.mjs";
 import { formatToolIgnoreHint, toolIgnoreGaps } from "./tool-ignores.mjs";
@@ -32,6 +32,8 @@ Options:
   --backlog <provider>  Where stories live: local (default), github, jira
   --jira-project <key>  Jira project key (with --backlog jira)
   --github-repo <repo>  GitHub repository owner/name (with --backlog github; default: this repo)
+  --local-reviews       init: keep docs/reviews/ local (git ignores it)
+  --local-metrics       init: keep docs/stories/metrics/ local (git ignores it)
   --force               Overwrite locally modified workflow files (backup is kept)
   --restore             upgrade: re-create files the project deleted (default: they stay deleted)
   --no-install          Do not run "npm install --prefix .claude"
@@ -116,23 +118,33 @@ Useful commands afterwards:
 }
 
 function printSummary(installer) {
-  const { created, updated, conflicts, keptDeleted } = installer.summary();
+  const { created, updated, conflicts, staleConflicts, keptDeleted } = installer.summary();
   console.log(`\nDone: ${created} created, ${updated} updated.`);
   if (keptDeleted.length) {
     console.log(`\n${keptDeleted.length} file(s) not re-created because the project deleted them:`);
     for (const k of keptDeleted) console.log(`  - ${k}`);
     console.log("  Run `kataster upgrade --restore` to bring them back.");
   }
-  if (conflicts.length) {
-    console.log(`\n${conflicts.length} file(s) kept because they were modified locally:`);
-    for (const c of conflicts) console.log(`  - ${c}`);
-    console.log("  Run with --force to overwrite them (a backup is written to .kataster/backup/).");
+  // The ones that need a merge come first.
+  const groups = [
+    [staleConflicts, " and the shipped file changed"],
+    [conflicts.filter((c) => !staleConflicts.includes(c)), ""],
+  ];
+  for (const [files, why] of groups) {
+    if (!files.length) continue;
+    console.log(`\n${files.length} file(s) kept because they were modified locally${why}:`);
+    for (const c of files) console.log(`  - ${c}`);
   }
+  if (conflicts.length) console.log("  Run with --force to overwrite them (a backup is written to .kataster/backup/).");
   printNotes(installer);
 }
 
 function printNotes(installer) {
-  const { notes } = installer.summary();
+  const { notes, replaced } = installer.summary();
+  if (replaced.length) {
+    console.log("\nReplaced – please check:");
+    for (const line of replaced) console.log(`  - ${line}`);
+  }
   if (!notes.length) return;
   console.log("\nPermissions – please check:");
   for (const note of notes) console.log(`  - ${note}`);
@@ -176,6 +188,7 @@ async function init(options) {
   const profile = buildProfile(root, {
     name, kind, uiLanguage, artifactLanguage, detection,
     backlog, jiraProject, githubRepo,
+    localReviews: options.localReviews, localMetrics: options.localMetrics,
   });
   profile.workflow.version = VERSION;
 
@@ -190,7 +203,7 @@ async function init(options) {
   installer.putClaudeMd(profile);
   installer.putProfile(profile);
   installer.putConventions(profile);
-  installer.updateGitignore();
+  installer.updateGitignore(profile);
   installer.writeManifest();
 
   if (options.dryRun) {
@@ -235,7 +248,7 @@ async function upgrade(options) {
   installer.putContext(profile);
   installer.putClaudeMd(profile);
   installer.putConventions(profile);
-  installer.updateGitignore();
+  installer.updateGitignore(profile);
   installer.writeManifest();
 
   if (profile.name && !options.dryRun) {
@@ -362,6 +375,27 @@ function permissionFindings(root) {
   return out;
 }
 
+/**
+ * A directory the profile keeps local has to be ignored by git and hold no tracked file – the workflow relies on
+ * `git status` not listing it. Only a git work tree can be asked.
+ */
+function localArtifactFindings(root, profile) {
+  const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const local = ARTIFACT_DIRS.filter(({ key }) => profile?.artifacts?.[key] === false);
+  if (!local.length || git("rev-parse", "--is-inside-work-tree").stdout?.trim() !== "true") return [];
+  const out = [];
+  for (const { key, dir } of local) {
+    if (git("check-ignore", "-q", `${dir}/probe`).status !== 0) {
+      out.push({ name: `\`artifacts.${key}\` is false but git does not ignore \`${dir}/\``, detail: "run `kataster upgrade`" });
+    }
+    const tracked = git("ls-files", "--", dir).stdout.split("\n").filter(Boolean).length;
+    if (tracked) {
+      out.push({ name: `${tracked} tracked file(s) in \`${dir}/\``, detail: `\`git rm -r --cached ${dir}\` stops tracking them` });
+    }
+  }
+  return out;
+}
+
 /** ADRs in docs/adr/ without a `status:` key in their YAML frontmatter – the accepted-ADR guard cannot see them. */
 function adrsWithoutStatus(root) {
   const dir = join(root, "docs", "adr");
@@ -483,6 +517,8 @@ function doctor(options) {
   } else if (existsSync(events)) {
     add("events.yaml valid", true, "skipped – tooling dependencies missing");
   }
+
+  for (const finding of localArtifactFindings(root, profile)) add(finding.name, false, finding.detail, { warn: true });
 
   for (const finding of permissionFindings(root)) add(finding.name, false, finding.detail, { warn: finding.warn });
 

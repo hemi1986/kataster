@@ -24,7 +24,8 @@ Workflow: `draft → review → ready-for-human-review → ready → in-progress
 
 `metrics/` holds one append-only file per story (`ST-NNN.json`) and per feature (`feature-<slug>.json`): tokens,
 model, harness and time of every marked phase, written by `story-metrics.ts mark … end` and the session hooks –
-never by hand. Commit them with the work. `node .claude/skills/metrics/scripts/story-metrics.ts report` shows cost
+never by hand. Commit them with the work, unless `artifacts.commitMetrics` in `.claude/project.json` is `false`
+(then git ignores the directory). `node .claude/skills/metrics/scripts/story-metrics.ts report` shows cost
 (from `metrics.prices` in `.claude/project.json`), the features' spec cost shared across their stories, and size
 vs. actual. Details: `.claude/skills/metrics/SKILL.md`.
 

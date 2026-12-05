@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ALLOW, OPENCODE_ALLOW, PKG } from "../src/install.mjs";
@@ -559,4 +559,167 @@ test("doctor fails when a deleted workflow file is still referenced", () => {
   const doctor = run(["doctor", dir]);
   assert.equal(doctor.code, 1);
   assert.match(doctor.out, /✗ Deleted workflow files still referenced\s+\(\.claude\/hooks\/session-start\.ts \(used by [^)]*\.claude\/settings\.json/);
+});
+
+// --------------------------------------------------------------------------
+// Local artifacts (reviews and metrics) and the Kataster block in AGENTS.md
+// --------------------------------------------------------------------------
+const IGNORED = ["docs/reviews/", "docs/stories/metrics/"];
+const ignoreLines = (dir, line) => read(dir, ".gitignore").split("\n").filter((l) => l === line).length;
+const block = (dir) => /<!-- kataster:begin[\s\S]*<!-- kataster:end -->/.exec(read(dir, "AGENTS.md"))[0];
+const edit = (dir, path, change) => writeFileSync(join(dir, path), change(read(dir, path)), "utf8");
+const editJson = (dir, path, change) => {
+  const value = json(dir, path);
+  change(value);
+  writeFileSync(join(dir, path), `${JSON.stringify(value, null, 2)}\n`, "utf8");
+};
+function installed(files = { "package.json": "{}" }, flags = []) {
+  const dir = repo(files);
+  const result = run(["init", dir, "--yes", "--no-install", ...flags]);
+  assert.equal(result.code, 0, result.out);
+  return dir;
+}
+const upgraded = (dir, ...flags) => {
+  const result = run(["upgrade", dir, "--no-install", ...flags]);
+  assert.equal(result.code, 0, result.out);
+  return result.out;
+};
+
+test("local artifacts go into .gitignore and the AGENTS.md block", () => {
+  const dir = installed();
+  editJson(dir, ".claude/project.json", (p) => { p.artifacts = { commitReviews: false, commitMetrics: false }; });
+  upgraded(dir);
+  for (const line of IGNORED) assert.equal(ignoreLines(dir, line), 1, line);
+  assert.match(block(dir), /it stays local \(git ignores it\) – never commit it, never git add -f\./);
+  assert.match(block(dir), /Review files in `docs\/reviews\/` stay local \(git ignores them\)/);
+  assert.doesNotMatch(block(dir), /commit it with the work|are committed with the story/);
+
+  assert.match(upgraded(dir), /Done: 0 created, 0 updated\./);
+  for (const line of IGNORED) assert.equal(ignoreLines(dir, line), 1, line);
+});
+
+test("init --local-reviews --local-metrics writes the setting, the ignore lines and the local block", () => {
+  const dir = installed({ "package.json": "{}" }, ["--local-reviews", "--local-metrics"]);
+  assert.deepEqual(json(dir, ".claude/project.json").artifacts, { commitReviews: false, commitMetrics: false });
+  for (const line of IGNORED) assert.equal(ignoreLines(dir, line), 1, line);
+  assert.match(block(dir), /it stays local \(git ignores it\)/);
+  assert.match(block(dir), /stay local \(git ignores them\)/);
+
+  // One of the two alone.
+  const one = installed({ "package.json": "{}" }, ["--local-metrics"]);
+  assert.deepEqual(json(one, ".claude/project.json").artifacts, { commitReviews: true, commitMetrics: false });
+  assert.equal(ignoreLines(one, "docs/reviews/"), 0);
+  assert.equal(ignoreLines(one, "docs/stories/metrics/"), 1);
+  assert.match(block(one), /are committed with the story/);
+});
+
+test("by default reviews and metrics are committed", () => {
+  const dir = installed();
+  assert.deepEqual(json(dir, ".claude/project.json").artifacts, { commitReviews: true, commitMetrics: true });
+  for (const line of IGNORED) assert.equal(ignoreLines(dir, line), 0, line);
+  assert.match(block(dir), /commit it with the work\./);
+  assert.match(block(dir), /Review files in `docs\/reviews\/` are committed with the story\./);
+
+  // A profile from before the setting stays as it was.
+  editJson(dir, ".claude/project.json", (p) => { delete p.artifacts; });
+  upgraded(dir);
+  for (const line of IGNORED) assert.equal(ignoreLines(dir, line), 0, line);
+  assert.match(block(dir), /commit it with the work\./);
+});
+
+test("an edited Kataster block is a conflict, not an update", () => {
+  const dir = installed();
+  edit(dir, "AGENTS.md", (text) => text.replace("**Never guess:**", "**Never ever guess:**"));
+  const edited = read(dir, "AGENTS.md");
+
+  for (let i = 0; i < 2; i += 1) {
+    const out = upgraded(dir);
+    assert.match(out, /conflict\s+AGENTS\.md\s+Kataster block edited locally/);
+    assert.match(out, /- AGENTS\.md \(Kataster block\)/);
+    assert.equal(read(dir, "AGENTS.md"), edited);
+  }
+
+  const forced = upgraded(dir, "--force");
+  assert.doesNotMatch(forced, /conflict/);
+  assert.doesNotMatch(read(dir, "AGENTS.md"), /Never ever guess/);
+  assert.match(upgraded(dir), /Done: 0 created, 0 updated\./);
+
+  // Text around the block is the project's: it is no conflict.
+  edit(dir, "AGENTS.md", (text) => `${text}\n## House rules\n`);
+  assert.doesNotMatch(upgraded(dir), /conflict/);
+  assert.match(read(dir, "AGENTS.md"), /## House rules/);
+});
+
+test("a block from before the block hash is replaced with a backup", () => {
+  const dir = installed();
+  editJson(dir, ".claude/install.json", (m) => { delete m.blocks; });
+  edit(dir, "AGENTS.md", (text) => text.replace("**Never guess:**", "**Never ever guess:**"));
+  const edited = block(dir);
+  const backups = () => (existsSync(join(dir, ".kataster/backup"))
+    ? readdirSync(join(dir, ".kataster/backup")).map((d) => `.kataster/backup/${d}/AGENTS.block.md`).filter((f) => existsSync(join(dir, f)))
+    : []);
+
+  const dry = upgraded(dir, "--dry-run");
+  assert.equal(backups().length, 0, "a dry run writes no backup");
+  assert.match(dry, /Dry run/);
+
+  const out = upgraded(dir);
+  assert.doesNotMatch(block(dir), /Never ever guess/);
+  const [backup] = backups();
+  assert.equal(read(dir, backup), `${edited}\n`);
+  assert.ok(out.includes(`the Kataster block in AGENTS.md was replaced; the previous block is in ${backup}`), out);
+  assert.ok(json(dir, ".claude/install.json").blocks["AGENTS.md"]);
+});
+
+test("a conflict says whether the shipped file changed", () => {
+  const dir = installed();
+  const key = ".claude/skills/grilling/SKILL.md";
+  edit(dir, key, (text) => `${text}\nLocal note.\n`);
+  // As if an older version had installed another text.
+  editJson(dir, ".claude/install.json", (m) => { m.files[key] = sha("an older version\n"); });
+
+  const first = upgraded(dir);
+  assert.match(first, /conflict\s+\.claude\/skills\/grilling\/SKILL\.md\s+locally modified – kept; the shipped file changed since the last upgrade – merge it by hand or use --force/);
+  assert.match(first, /1 file\(s\) kept because they were modified locally and the shipped file changed:\n {2}- \.claude\/skills\/grilling\/SKILL\.md/);
+
+  const second = upgraded(dir);
+  assert.match(second, /conflict\s+\.claude\/skills\/grilling\/SKILL\.md\s+locally modified – kept; the shipped file did not change/);
+  assert.match(second, /1 file\(s\) kept because they were modified locally:\n {2}- \.claude\/skills\/grilling\/SKILL\.md/);
+  assert.doesNotMatch(second, /the shipped file changed/);
+
+  // Written again, nothing is remembered about it.
+  upgraded(dir, "--force");
+  assert.deepEqual(json(dir, ".claude/install.json").offered, {});
+});
+
+test("doctor warns when a local artifact directory is not ignored or still tracked", () => {
+  const dir = installed({ "package.json": "{}", "docs/reviews/ST-001-code-review.md": "No findings.\n" });
+  const git = (...args) => assert.equal(spawnSync("git", args, { cwd: dir, encoding: "utf8" }).status, 0, args.join(" "));
+  git("init", "-q");
+  git("add", "docs/reviews/ST-001-code-review.md");
+  editJson(dir, ".claude/project.json", (p) => { p.artifacts = { commitReviews: false, commitMetrics: false }; });
+
+  const before = run(["doctor", dir]).out;
+  assert.match(before, /! `artifacts\.commitReviews` is false but git does not ignore `docs\/reviews\/` {2}\(run `kataster upgrade`\)/);
+  assert.match(before, /! `artifacts\.commitMetrics` is false but git does not ignore `docs\/stories\/metrics\/`/);
+  assert.match(before, /! 1 tracked file\(s\) in `docs\/reviews\/` {2}\(`git rm -r --cached docs\/reviews` stops tracking them\)/);
+  assert.doesNotMatch(before, /✗ (`artifacts|\d+ tracked)/);
+
+  upgraded(dir);
+  const after = run(["doctor", dir]).out;
+  assert.doesNotMatch(after, /git does not ignore/);
+  assert.match(after, /1 tracked file\(s\) in `docs\/reviews\/`/);
+
+  git("rm", "-r", "-q", "--cached", "docs/reviews");
+  assert.doesNotMatch(run(["doctor", dir]).out, /tracked file\(s\)/);
+});
+
+// A new unconditional "commit docs/reviews/" in a skill would fail in a project that keeps the artifacts local.
+test("no skill line says to commit an artifact directory without the local case", () => {
+  const skills = join(PKG, ".claude", "skills");
+  const lines = readdirSync(skills, { recursive: true })
+    .filter((file) => String(file).endsWith("SKILL.md"))
+    .flatMap((file) => readFileSync(join(skills, String(file)), "utf8").split("\n").map((line, i) => [`${file}:${i + 1}`, line]));
+  const unconditional = lines.filter(([, line]) => /\bcommit\b/i.test(line) && /docs\/(reviews|stories\/metrics)\//.test(line) && !/local|git status lists|uncommitted|Changes only under/i.test(line));
+  assert.deepEqual(unconditional, []);
 });
