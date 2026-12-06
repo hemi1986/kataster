@@ -7,6 +7,7 @@
  *   - `masked`: the words without heredoc bodies and without quoted text that contains whitespace – what the command
  *     itself says (a quoted single token such as `"--prod"` stays),
  *   - `raw`: the words with quotes removed plus heredoc bodies – everything the command receives,
+ *   - `words`: the same words, not joined and without the heredoc bodies – where a word ends matters (`-m <message>`),
  *   - `head`: the executable, after env assignments and wrappers such as `sudo` or `npx`.
  * Code that does run is a segment of its own: `$(…)` and backticks (outside single quotes), the script of
  * `sh|bash|zsh -c "…"` and the arguments of `eval`.
@@ -16,6 +17,8 @@ export interface Segment {
   masked: string;
   raw: string;
   head: string;
+  /** The words of the command with quotes removed – `raw` without the heredoc bodies, and not joined. */
+  words: string[];
 }
 
 interface Word {
@@ -206,6 +209,7 @@ export function segments(cmd: string, depth = 0): Segment[] {
       head,
       masked: words.map((w) => w.masked).filter(Boolean).join(" "),
       raw: [...words.map((w) => w.value), ...heredocs].join(" "),
+      words: words.map((w) => w.value),
     });
     // Scripts that run: `bash -c "<script>"` (also `-lc`, `-ec`, …) and `eval <args>`.
     for (let i = h; i < words.length; i++) {

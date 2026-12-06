@@ -7,8 +7,9 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { schemaErrors } from "../.claude/lib/json-schema.ts";
-import { leaks, redactor } from "../.claude/lib/redact.ts";
-import { check, RunExportError, writeRun } from "../.claude/lib/run-export.ts";
+import { harnessFiles, leaks, redactor } from "../.claude/lib/redact.ts";
+import { commitCalls, commitsOf, repoLookup } from "../.claude/lib/run-commits.ts";
+import { check, clipCommand, RunExportError, writeRun } from "../.claude/lib/run-export.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, "..", "bin", "kataster.mjs");
@@ -75,6 +76,57 @@ const tokens = (input, output, reasoning, cacheRead, cacheWrite, cacheWrite1h) =
 const types = (doc) => doc.events.map((e) => e.type);
 const only = (doc, type) => doc.events.filter((e) => e.type === type);
 
+
+/** A git repository with fixed commit times – its own HOME, so no configuration of the machine reaches it. */
+function git(dir, args, date) {
+  const env = { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Alex", GIT_AUTHOR_EMAIL: "alex@example.com", GIT_COMMITTER_NAME: "Alex", GIT_COMMITTER_EMAIL: "alex@example.com", ...(date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}) };
+  const r = spawnSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8", env });
+  assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stdout}${r.stderr}`);
+  return r.stdout.trim();
+}
+
+/** A Claude Code transcript with one tool call per entry – call n runs from 10:0n:10 to 10:0n:20, the session ends 10:09:00. */
+function callTranscript(dir, calls, name = "sess-calls") {
+  const base = { sessionId: name, cwd: "/home/alex/work/shop", version: "2.1.332", gitBranch: "main" };
+  const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const lines = [{ ...base, type: "user", timestamp: "2026-11-20T10:00:00.000Z", uuid: "c-0", message: { role: "user", content: "Commit the discount." }, origin: { kind: "human" } }];
+  calls.forEach((call, n) => {
+    const at = (seconds) => `2026-11-20T10:0${n}:${seconds}.000Z`;
+    lines.push({ ...base, type: "assistant", timestamp: at("10"), uuid: `c-${n}a`, message: { id: `msg_c${n}`, model: "claude-opus-5-5", role: "assistant", type: "message", content: [{ type: "tool_use", id: `t_c${n}`, name: call.tool ?? "Bash", input: call.input }], usage } });
+    lines.push({ ...base, type: "user", timestamp: at("20"), uuid: `c-${n}b`, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `t_c${n}`, content: call.output ?? "", ...(call.error ? { is_error: true } : {}) }] }, ...(call.result ? { toolUseResult: call.result } : {}) });
+  });
+  lines.push({ ...base, type: "assistant", timestamp: "2026-11-20T10:09:00.000Z", uuid: "c-end", message: { id: "msg_end", model: "claude-opus-5-5", role: "assistant", type: "message", content: [{ type: "text", text: "Done." }], usage } });
+  const file = join(dir, `${name}.jsonl`);
+  writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`, "utf8");
+  return file;
+}
+
+/** `feature` holds the commit the session made at 10:00:19; `main` its squash from 10:03:00 with the same subject. */
+function discountRepo(dir) {
+  const repo = join(dir, "repo");
+  mkdirSync(join(repo, "src"), { recursive: true });
+  git(repo, ["init", "-q", "-b", "main", "."]);
+  writeFileSync(join(repo, "old name.txt"), "a\nb\n");
+  writeFileSync(join(repo, "gone.txt"), "x\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-q", "-m", "Initial"], "2026-11-20T09:00:00Z");
+  git(repo, ["checkout", "-q", "-b", "feature"]);
+  writeFileSync(join(repo, "old name.txt"), "a\nb\nc\n");
+  git(repo, ["mv", "old name.txt", "new name.txt"]);
+  git(repo, ["rm", "-q", "gone.txt"]);
+  writeFileSync(join(repo, "img.bin"), Buffer.from([0, 1, 98, 105, 110]));
+  writeFileSync(join(repo, "src", "order.ts"), `const DISCOUNT = 0.1;\n// ask alex@example.com, token ${SECRETS["github-token"]}\n`);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-q", "-m", "Add discount", "-m", "Ten percent on the order total."], "2026-11-20T10:00:19Z");
+  const branch = git(repo, ["rev-parse", "--short", "HEAD"]);
+  git(repo, ["checkout", "-q", "main"]);
+  git(repo, ["merge", "-q", "--squash", "feature"]);
+  git(repo, ["commit", "-q", "-m", "Add discount"], "2026-11-20T10:03:00Z");
+  const squash = git(repo, ["rev-parse", "--short", "HEAD"]);
+  git(repo, ["branch", "-q", "-D", "feature"]); // the branch commit lives on in the reflog only
+  return { repo, branch, squash };
+}
+
 /** What holds for every export: the schema, the order, and tokens that add up. */
 function assertWellFormed(doc) {
   assert.deepEqual(schemaErrors(doc, schema), []);
@@ -97,7 +149,7 @@ test("claude: a session without any story becomes an ordered, schema-valid event
   assert.match(out, /Run exported to .*run\.json/);
 
   assert.equal(doc.format, "kataster.run");
-  assert.equal(doc.version, 1);
+  assert.equal(doc.version, 2);
   assert.deepEqual(doc.generator, { name: "kataster", version });
   assert.deepEqual(doc.run, {
     harness: "claude-code",
@@ -396,7 +448,7 @@ test("a known secret pattern left after the redaction aborts the export – noth
   const broken = structuredClone(doc);
   delete broken.events[4].status;
   broken.events[5].type = "video-cut";
-  assert.throws(() => writeRun(join(dir, "published", "broken.json"), broken), (e) => e instanceof RunExportError && /events\/4: required field 'status' is missing/.test(e.message) && /events\/5: matches none of the 8 alternatives/.test(e.message));
+  assert.throws(() => writeRun(join(dir, "published", "broken.json"), broken), (e) => e instanceof RunExportError && /events\/4: required field 'status' is missing/.test(e.message) && /events\/5: matches none of the 10 alternatives/.test(e.message));
   assert.equal(existsSync(join(dir, "published", "broken.json")), false);
 });
 
@@ -457,4 +509,281 @@ test("the session is found by id; a missing one, a legacy one and a wrong call s
   const outside = exportRun(dir, ["--session", "sess-export", "--out", "x.json"], { cwd: dir, env });
   assert.equal(outside.code, 1);
   assert.match(outside.out, /No Kataster installation with the run export found here/);
+});
+
+// ---------------------------------------------------------------------------
+// Commits, long commands, session ids, private harness files (version 2)
+// ---------------------------------------------------------------------------
+const UID = "3f0c2a1b-9d4e-4f6a-8b7c-0123456789ab";
+const ADD_AND_COMMIT = 'git add -A && git commit -m "Add discount"';
+
+test("commit: with --repo and the hash git printed, the event carries the real diff", () => {
+  const dir = work();
+  const { repo: gitDir, branch } = discountRepo(dir);
+  const transcript = callTranscript(dir, [{ input: { command: ADD_AND_COMMIT }, output: `[feature ${branch}] Add discount\n 4 files changed, 3 insertions(+), 1 deletion(-)\n` }]);
+  const { doc, text, out } = exported(dir, ["--session", transcript, "--repo", gitDir]);
+  assertWellFormed(doc);
+  assert.deepEqual(types(doc), ["prompt", "tool", "commit", "text"]);
+  const [tool] = only(doc, "tool");
+  const [commit] = only(doc, "commit");
+  assert.equal(commit.step, tool.step);
+  assert.ok(tool.tokens && !commit.tokens && !commit.model);
+  assert.equal(commit.at, "2026-11-20T10:00:20.000Z");
+  assert.equal(commit.durationMs, 0);
+  assert.equal(commit.match, "hash");
+  assert.equal(commit.hash, branch);
+  assert.equal(commit.subject, "Add discount");
+  assert.equal(commit.message, "Add discount\n\nTen percent on the order total.");
+  assert.deepEqual(commit.stats, { files: 4, additions: 3, deletions: 1 });
+  assert.deepEqual(commit.files.map((f) => [f.status, f.path, f.additions, f.deletions]), [
+    ["deleted", "gone.txt", 0, 1],
+    ["added", "img.bin", 0, 0],
+    ["renamed", "new name.txt", 1, 0],
+    ["added", "src/order.ts", 2, 0],
+  ]);
+  assert.deepEqual(commit.files.map((f) => f.previousPath), [undefined, undefined, "old name.txt", undefined]);
+  const bin = commit.files[1];
+  assert.equal(bin.binary, true);
+  assert.equal(bin.diff, "");
+  const source = commit.files[3];
+  assert.ok(source.diff.startsWith("--- /dev/null\n+++ b/src/order.ts\n@@ -0,0 +1,2 @@"), source.diff);
+  assert.ok(!text.includes(SECRETS["github-token"]) && !text.includes("alex@example.com"));
+  assert.ok(source.diff.includes("<secret:github-token>") && source.diff.includes("<email>"));
+  assert.match(out, /commits: 1 · 1 with diff, 0 not found in the repository/);
+
+  const short = exported(dir, ["--session", transcript, "--repo", gitDir, "--max-diff", "2"]).doc;
+  for (const file of only(short, "commit")[0].files) {
+    const lines = file.diff === "" ? 0 : file.diff.split("\n").length;
+    assert.equal(file.truncated, file.diff !== "" && lines >= 2 && file.additions + file.deletions + 3 > 2);
+    assert.ok(lines <= 2);
+  }
+  assert.deepEqual(only(short, "commit")[0].files.map((f) => [f.additions, f.deletions]), commit.files.map((f) => [f.additions, f.deletions]));
+});
+
+test("commit -q: no hash in the output – matched by subject and time, the branch commit before its squash", () => {
+  const dir = work();
+  const { repo: gitDir, branch } = discountRepo(dir);
+  const transcript = callTranscript(dir, [{ input: { command: 'git commit -q -m "Add discount"' }, output: "" }]);
+  const { doc } = exported(dir, ["--session", transcript, "--repo", gitDir]);
+  assertWellFormed(doc);
+  const [commit] = only(doc, "commit");
+  assert.equal(commit.match, "subject");
+  assert.equal(commit.hash, branch);
+  assert.equal(commit.files.length, 4);
+});
+
+test("commit: without --repo, and with a repository that does not hold it", () => {
+  const dir = work();
+  const transcript = callTranscript(dir, [{ input: { command: ADD_AND_COMMIT }, output: "[feature 1a2b3c4] Add discount\n 4 files changed, 3 insertions(+), 1 deletion(-)\n" }]);
+  const plain = exported(dir, ["--session", transcript]);
+  assertWellFormed(plain.doc);
+  const [commit] = only(plain.doc, "commit");
+  assert.equal(commit.match, "no-repo");
+  assert.equal(commit.hash, "1a2b3c4");
+  assert.deepEqual(commit.stats, { files: 4, additions: 3, deletions: 1 });
+  assert.equal(commit.message, "Add discount");
+  assert.equal(commit.files, undefined);
+  assert.match(plain.out, /no --repo/);
+
+  const empty = join(dir, "empty");
+  mkdirSync(empty);
+  git(empty, ["init", "-q", "-b", "main", "."]);
+  const quiet = callTranscript(dir, [{ input: { command: 'git commit -q -m "Add discount"' }, output: "" }], "sess-quiet");
+  const missing = exported(dir, ["--session", quiet, "--repo", empty]);
+  assert.equal(only(missing.doc, "commit")[0].match, "not-found");
+  assert.equal(only(missing.doc, "commit")[0].files, undefined);
+
+  const notGit = join(dir, "not-git");
+  mkdirSync(notGit);
+  const bad = exportRun(dir, ["--session", transcript, "--repo", notGit, "--out", join(dir, "x.json")]);
+  assert.equal(bad.code, 2);
+  assert.match(bad.out, /--repo is not a git repository/);
+});
+
+test("a shell call that only talks about a commit, or fails, is no commit", () => {
+  const dir = work();
+  const transcript = callTranscript(dir, [
+    { input: { command: 'echo "git commit -m nope"' }, output: "git commit -m nope\n" },
+    { input: { command: 'git commit -m "A"' }, output: "error: pre-commit hook failed", error: true },
+    { input: { command: 'git commit -m "A"' }, output: "On branch main\nnothing to commit, working tree clean\n" },
+    { input: { command: "git commit --dry-run -m x" }, output: "On branch main\n" },
+  ]);
+  const { doc } = exported(dir, ["--session", transcript]);
+  assertWellFormed(doc);
+  assert.equal(only(doc, "commit").length, 0);
+  assert.equal(only(doc, "tool").length, 4);
+});
+
+test("commitCalls and commitsOf: what a command line and its output say about a commit", () => {
+  const heredoc = (extra = "") => `git commit -m "$(cat <<'EOF'\nAdd run export commits\n\nBody with \`code\` and $(x).\nEOF\n)"${extra}`;
+  assert.deepEqual(commitCalls('git commit -m "Fix the thing"'), [{ subject: "Fix the thing", message: "Fix the thing" }]);
+  assert.equal(commitCalls("git add -A && git commit -q -m 'Add discount' -m \"Body line one\"")[0].message, "Add discount\n\nBody line one");
+  assert.equal(commitCalls('cd /x && git -C /repo -c user.name=x commit -am "Subject here"')[0].subject, "Subject here");
+  assert.deepEqual(commitCalls(heredoc()), [{ subject: "Add run export commits", message: "Add run export commits\n\nBody with `code` and $(x)." }]);
+  assert.equal(commitCalls(`git commit -m "$(cat <<'EOF'\nDon't break (part 1\n\nmore\nEOF\n)" && git push`)[0].subject, "Don't break (part 1");
+  assert.equal(commitCalls(`bash -c 'git commit -qm "From bash -c"'`)[0].subject, "From bash -c");
+  assert.equal(commitCalls('git commit --message="Equals form" --quiet; git commit -m second').length, 2);
+  for (const unknown of ["git commit --amend --no-edit -q", "git commit -F msg.txt", 'git commit -m "$MSG"']) assert.deepEqual(commitCalls(unknown), [{}], unknown);
+  for (const none of ['echo "git commit -m nope"', "cat <<'EOF'\ngit commit -m x\nEOF", "git commit --dry-run -m x", "git commit-tree abc", "git log --oneline | head"]) assert.deepEqual(commitCalls(none), [], none);
+
+  assert.deepEqual(commitsOf('git commit -m "A" && git commit -q -m "B"', "[main 1234567] A\n 1 file changed, 1 insertion(+)\n"), [
+    { subject: "A", message: "A", hash: "1234567", stats: { files: 1, additions: 1, deletions: 0 } },
+    { subject: "B", message: "B" },
+  ]);
+  assert.deepEqual(commitsOf('git commit -m "A"', "On branch main\nnothing to commit, working tree clean\n"), []);
+  assert.deepEqual(commitsOf("git commit --amend --no-edit", "[main 89abcde] Amended subject\n Date: x\n 2 files changed, 3 insertions(+), 1 deletion(-)\n"), [
+    { subject: "Amended subject", hash: "89abcde", stats: { files: 2, additions: 3, deletions: 1 } },
+  ]);
+});
+
+test("repoLookup: the commit of the call, else the earliest, and none twice", () => {
+  const dir = work();
+  const { repo: gitDir, branch, squash } = discountRepo(dir);
+  const at = (hms) => Date.parse(`2026-11-20T${hms}Z`);
+  const window = [at("10:00:00"), at("10:05:00")];
+  const call = [at("10:00:10"), at("10:00:20")];
+  const lookup = repoLookup(gitDir);
+  const first = lookup({ subject: "Add discount", call, window });
+  assert.deepEqual([first.by, first.hash], ["subject", branch]);
+  assert.equal(lookup({ subject: "Add discount", call, window }).hash, squash);
+  assert.equal(lookup({ subject: "Add discount", call, window }), null);
+  // no candidate within the call: the earliest one
+  assert.equal(repoLookup(gitDir)({ subject: "Add discount", call: [0, 1], window }).hash, branch);
+  const again = repoLookup(gitDir);
+  assert.equal(again({ hash: "deadbee", subject: "Nope", call, window }), null);
+  assert.equal(again({ hash: branch, subject: "anything", call, window }).by, "hash");
+  const root = again({ subject: "Initial", call, window: [at("08:59:00"), at("10:05:00")] });
+  assert.deepEqual(root.files.map((f) => f.status), ["added", "added"]);
+  const plain = join(dir, "plain");
+  mkdirSync(plain);
+  assert.equal(repoLookup(plain), null);
+});
+
+test("a long command is cut – a heredoc body first, the first line stays", () => {
+  const dir = work();
+  const body = Array.from({ length: 60 }, (_v, i) => `print("line ${i}")`).join("\n");
+  const long = `cat > src/a.py <<'PY'\n${body}\nPY\npython3 src/a.py && echo done`;
+  const transcript = callTranscript(dir, [{ input: { command: long } }, { input: { command: "npm test" } }]);
+  const { doc } = exported(dir, ["--session", transcript, "--max-command", "300"]);
+  assertWellFormed(doc);
+  const [a, b] = only(doc, "tool");
+  assert.equal(a.commandTruncated, true);
+  assert.equal(a.commandChars, long.length);
+  assert.ok(a.command.startsWith("cat > src/a.py <<'PY'\n"));
+  assert.ok(a.command.includes("\n…\n"));
+  assert.ok(a.command.endsWith("\nPY\npython3 src/a.py && echo done"));
+  assert.equal(b.commandTruncated, undefined);
+  assert.equal(b.commandChars, undefined);
+  const nine = callTranscript(dir, [{ input: { command: `echo ${"x".repeat(895)}` } }], "sess-nine");
+  assert.equal(only(exported(dir, ["--session", nine]).doc, "tool")[0].commandTruncated, undefined);
+  const zero = exportRun(dir, ["--session", transcript, "--max-command", "0", "--out", join(dir, "x.json")]);
+  assert.equal(zero.code, 2);
+
+  // clipCommand directly
+  const script = clipCommand(long, 300);
+  assert.equal(script.truncated, true);
+  const lines = script.text.split("\n");
+  assert.equal(lines[0], "cat > src/a.py <<'PY'");
+  assert.equal(lines.filter((l) => l === "…").length, 1);
+  assert.deepEqual(lines.slice(-2), ["PY", "python3 src/a.py && echo done"]);
+  const inline = clipCommand(`python3 -c "\n${body}\n" && echo ok`, 200);
+  assert.equal(inline.text.split("\n")[0], 'python3 -c "');
+  assert.ok(inline.text.endsWith('\n" && echo ok'));
+  const oneLine = clipCommand(`echo ${"y".repeat(533)}`, 120);
+  assert.ok(oneLine.truncated && oneLine.text.includes(" … ") && !oneLine.text.includes("\n") && oneLine.chars === 538);
+  const wide = clipCommand(`${"z".repeat(500)}\nsecond`, 100);
+  assert.ok(wide.text.endsWith("\n…") && wide.text.split("\n")[0].length <= 105);
+  assert.deepEqual(clipCommand("npm test", 100), { text: "npm test", truncated: false, chars: 8 });
+});
+
+test("a foreign session id in a file's content is redacted", () => {
+  const dir = work();
+  const transcript = callTranscript(dir, [{ tool: "Read", input: { file_path: "/home/alex/work/shop/docs/notes.md" }, output: `---\noriginSessionId: ${UID}\n---\norder 9b2d6c1e-1111-4222-8333-444455556666` }]);
+  const { doc, out } = exported(dir, ["--session", transcript]);
+  assertWellFormed(doc);
+  const text = only(doc, "tool")[0].output.text;
+  assert.ok(text.includes("originSessionId: <session>") && !text.includes(UID));
+  assert.ok(text.includes("9b2d6c1e-1111-4222-8333-444455556666"));
+  assert.match(out, /session ids \d+/);
+
+  const r = redactor({ directories: [], home: null, tmp: null, users: [], extra: [], env: {}, sessions: ["11111111-2222-4333-8444-555555555555"] });
+  const cases = [
+    [`originSessionId: ${UID}`, "originSessionId: <session>"],
+    [`{"originSessionId":"${UID}","other":"${UID}"}`, `{"originSessionId":"<session>","other":"${UID}"}`],
+    [`{\\"sessionId\\": \\"${UID}\\"}`, '{\\"sessionId\\": \\"<session>\\"}'],
+    [`claude --resume ${UID} and --session-id=${UID} and --session ${UID}`, "claude --resume <session> and --session-id=<session> and --session <session>"],
+    [`SESSION_ID=${UID} run`, "SESSION_ID=<session> run"],
+    [`~/.claude/projects/-home-x/${UID}.jsonl and ${UID}/subagents/agent-a.jsonl`, "~/.claude/projects/-home-x/<session>.jsonl and <session>/subagents/agent-a.jsonl"],
+    ["opencode run -s ses_6f8a1b2c3d4e5f6a7b8c9d0e and ses_root stays", "opencode run -s <session> and ses_root stays"],
+    [`order id ${UID} in a test fixture stays`, `order id ${UID} in a test fixture stays`],
+    ["sessions: 12, session timeout: 30, resume later", "sessions: 12, session timeout: 30, resume later"],
+    ["known 11111111-2222-4333-8444-555555555555 goes", "known <session> goes"],
+  ];
+  for (const [input, expected] of cases) {
+    const once = r.text(input);
+    assert.equal(once, expected);
+    assert.equal(r.text(once), once, `a second pass changes: ${input}`);
+    assert.deepEqual(leaks(once), [], `a redacted text reads as a leak: ${once}`);
+  }
+  // the gate: a session id that got through is reported
+  const leaking = structuredClone(doc);
+  leaking.events[0].text = `resume --session ${UID}`;
+  assert.throws(() => check(leaking), /session-key in events\[0\]\.text/);
+});
+
+test("calls on the harness's private files keep their place, not their content", () => {
+  const dir = work();
+  const memory = "/home/alex/.claude/projects/-home-alex-work-shop/memory/MEMORY.md";
+  const transcript = callTranscript(dir, [
+    { tool: "Read", input: { file_path: memory }, output: "- prefers tabs" },
+    { tool: "Edit", input: { file_path: memory }, output: "ok", result: { filePath: memory, structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-a", "+b"] }] } },
+    { input: { command: "cat ~/.claude/CLAUDE.md" }, output: "private rules" },
+    { tool: "Read", input: { file_path: "/home/alex/work/shop/.claude/settings.json" }, output: "{}" },
+  ]);
+  const { doc, text, out } = exported(dir, ["--session", transcript]);
+  assertWellFormed(doc);
+  const [read, change, shell, project] = doc.events.filter((e) => e.type !== "prompt" && e.type !== "text");
+  assert.equal(read.type, "tool");
+  assert.deepEqual(read.input, { file_path: "<harness-file>" });
+  assert.equal(read.output, undefined);
+  assert.equal(read.withheld, "harness-file");
+  assert.equal(change.type, "file-change");
+  assert.equal(change.path, "<harness-file>");
+  assert.equal(change.diff, undefined);
+  assert.equal(shell.command, "<harness-file>");
+  assert.ok(shell.output === undefined && shell.input === undefined);
+  assert.equal(project.output.text, "{}");
+  assert.ok(!text.includes("prefers tabs") && !text.includes("private rules") && !text.includes("MEMORY.md"));
+  assert.match(out, /withheld: 3 event\(s\)/);
+
+  const all = exported(dir, ["--session", transcript, "--include-harness-files"]);
+  assertWellFormed(all.doc);
+  assert.ok(all.text.includes("prefers tabs") && all.text.includes("private rules"));
+  assert.ok(only(all.doc, "file-change")[0].diff.includes("+b"));
+  assert.ok(!all.text.includes('"withheld"'));
+  assert.ok(!all.out.includes("withheld:"));
+  const path = only(all.doc, "tool")[0].input.file_path;
+  assert.ok(path.endsWith("memory/MEMORY.md") && !path.includes("alex"), path);
+
+  const h = harnessFiles(["/data/claude-config"]);
+  const table = [
+    ["/home/alex/.claude/projects/-home-alex-work-shop/memory/MEMORY.md", true, true],
+    ["cat ~/.claude/CLAUDE.md", false, true],
+    ["~/.claude.json", true, true],
+    ["C:\\Users\\Lee\\.claude\\projects\\x.jsonl", true, true],
+    ["sqlite3 $HOME/.local/share/opencode/opencode.db .tables", false, true],
+    ["/data/claude-config/projects/a/b.jsonl", true, true],
+    ["/home/alex/work/shop/.claude/settings.json", false, false],
+    ["node .claude/skills/metrics/scripts/story-metrics.ts mark", false, false],
+    ["/home/alex/.claude-backup/x", false, false],
+  ];
+  for (const [input, is, mentions] of table) {
+    assert.equal(h.is(input), is, `is: ${input}`);
+    assert.equal(h.mentions(input), mentions, `mentions: ${input}`);
+  }
+});
+
+test("the usage names the options of the second version", () => {
+  const help = exportRun(work(), ["--help"]).out;
+  for (const option of ["--repo", "--max-command", "--include-harness-files"]) assert.ok(help.includes(option), option);
 });

@@ -36,10 +36,11 @@ function deref(sch: Obj, root: Obj): Obj {
   return node;
 }
 
-/** An alternative is the one that was meant when the instance carries every constant it names (`type: "tool"`). */
+/** An alternative is the one that was meant when the instance carries every constant it has a field for (`type: "tool"`). */
 function meant(inst: unknown, alt: Obj, root: Obj): boolean {
   if (!isType(inst, "object")) return false;
-  const consts = Object.entries((deref(alt, root).properties ?? {}) as Obj).filter(([, p]) => "const" in deref(p, root));
+  // only the fixed values the instance has: an optional `const` flag (`partial`, `commandTruncated`) is no discriminator
+  const consts = Object.entries((deref(alt, root).properties ?? {}) as Obj).filter(([k, p]) => k in (inst as Obj) && "const" in deref(p, root));
   return consts.length > 0 && consts.every(([k, p]) => (inst as Obj)[k] === deref(p, root).const);
 }
 

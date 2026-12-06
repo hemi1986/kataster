@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **The run export carries commits (`kataster.run` version 2).** A `git commit` in a shell call is a `commit` event
+  next to the call's `tool` event; with `--repo <dir>` it brings the files of the commit and their diffs from git,
+  matched by the printed hash or else by subject and time (also in the reflog, so the commit of the call comes
+  before its later squash). Shell commands are cut to `--max-command` characters (default 1000), the body of a
+  heredoc first. The ids of other sessions (`ses_…`, a UUID behind `sessionId`/`--resume`, transcript names and the
+  sessions of this machine) are redacted. Calls on the harness's private files (`~/.claude`, OpenCode's
+  directories) stay in the run without content; `--include-harness-files` exports them. A reader of version 1
+  rejects the new file by its version.
+
 ## 0.10.1 – 2026-12-05
 
 A patch release: the backlog sync has one name in both harnesses (#38, thanks @itrich).
