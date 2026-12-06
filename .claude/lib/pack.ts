@@ -56,6 +56,20 @@ export interface AdrInfo {
 }
 
 export const adrNumber = (file: string): string => file.slice(0, 4);
+
+/** The ADR of a file: title, `status:` of the frontmatter and the text below the title (frontmatter cut off). */
+export function parseAdr(file: string, raw: string): AdrInfo & { body: string } {
+  const text = raw.replaceAll("\r\n", "\n");
+  const hasFront = text.startsWith("---\n") && text.indexOf("\n---", 4) !== -1;
+  const front = hasFront ? text.slice(4, text.indexOf("\n---", 4)) : "";
+  const rest = hasFront ? text.slice(text.indexOf("\n---", 4) + 4).replace(/^\n/, "") : text;
+  return {
+    file,
+    title: /^# (.+)$/m.exec(text)?.[1] ?? file,
+    status: /^status:\s*(.+)$/m.exec(front)?.[1].trim().replace(/^["']|["']$/g, "") ?? "",
+    body: rest.trim().replace(/^# .*\n/, "").trim(),
+  };
+}
 export const isRetiredAdr = (a: AdrInfo): boolean => RETIRED_ADR_STATUS.test(a.status.trim());
 
 /** `- 0042 Title`, then `(status)` unless it is `accepted`, then ` – full text below` for an ADR the story names. */

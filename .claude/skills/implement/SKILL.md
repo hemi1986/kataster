@@ -39,8 +39,8 @@ seam is missing from the catalog (step 2), or the user asked for a prototype (st
 If a "chore" turns out to touch a command, a migration or authorization, stop and say so – risk decides the lane,
 not the label.
 
-Engineering conventions: `docs/engineering/conventions.md` – read it if it exists (module layout, how commands and read
-models are built, the **seam catalog**). Project profile: `.claude/project.json` – default branch, code roots, commands,
+Engineering conventions: `docs/engineering/conventions.md` – `node .claude/skills/domain-model/scripts/q.ts conventions` lists its sections;
+read those for what the story builds (module layout, commands and read models, the **seam catalog**). Project profile: `.claude/project.json` – default branch, code roots, commands,
 preview provider, pull-request tool; read it instead of assuming `main`, `npm` or GitHub.
 
 **Metrics.** Mark each step with `node .claude/skills/metrics/scripts/story-metrics.ts mark ST-NNN <phase> start|end`,

@@ -30,7 +30,7 @@ node .claude/skills/groom-backlog/scripts/backlog-health.ts <scope>
 Dependency cycles, stories waiting for dropped or non-existent ones, priority inversions, `ready` stories blocked
 by `draft`, references to IDs `events.yaml` no longer has, stories that already have tests, parked `[OPEN]`
 decisions and open questions older than 30 days. These are **findings, not errors** – they say where to look, the
-judgement comes next. Read `docs/stories/BACKLOG.md` and `docs/stories/OPEN_QUESTIONS.md` as well.
+judgement comes next. List the stories with `node .claude/skills/domain-model/scripts/q.ts stories` (`--status`, `--context`, `--feature` narrow it) and read `docs/stories/OPEN_QUESTIONS.md` as well.
 
 ## 2. What changed since the backlog was written
 

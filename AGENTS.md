@@ -135,6 +135,13 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   is the block of the story's aggregate, found by the ID in a `##`–`####` heading (both layouts of the templates). The
   glossary files are `glossary` in `project.json` (`glossaryPaths` in `lib/config.ts`, default `["CONTEXT.md"]`; the
   pack and `check-language.ts` read them all); `doctor` has a copy of the path rule in `src/cli.mjs` – change both.
+- **Query:** `q` (`domain-model/scripts/q.ts`, `kataster q …`) answers from the discovery files; `lib/query.ts` holds the pure
+  parts (a `QueryData` in, text and the same content as data out) and the script is the only reader of files. Read-only
+  and index-free: every call parses the files again, so there is nothing to invalidate. One renderer per kind of element –
+  `story-context.ts` shares `yamlBlock` and `pack.parseAdr`. A linked element is `ID – Name`, what is left out says so; an
+  unknown ID or section is exit 2 with the three nearest. `feature-pack` opens the three best contexts and names the rest.
+  A skill says *ask, read a whole file only to edit it*; an agent without a shell (`researcher`, `domain-architect`) gets
+  no shell for it. `ALLOW` carries `domain-model/scripts/*`; the script must stay read-only (`query.test.mjs`).
 - **Skill size:** `implement` and `marathon` keep the normal path in `SKILL.md` and a case that not every session meets
   in its own file, named in `SKILL.md` where the case starts (`WORKER.md`, `REVIEW.md`, `FINISH.md`, `PROTOTYPE.md`,
   `SPIKE.md`, `FOUNDATION.md`; `RESUME.md`, `HARNESS.md`, `END.md`). `test/skill-size.test.mjs` holds the sizes, that every

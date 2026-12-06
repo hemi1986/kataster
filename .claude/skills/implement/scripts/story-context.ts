@@ -17,10 +17,10 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { stringify } from "yaml";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
 import * as pack from "../../../lib/pack.ts";
+import { yamlBlock } from "../../../lib/query.ts";
 import * as research from "../../../lib/research.ts";
 import { storyBranch } from "../../../lib/worker.ts";
 
@@ -123,7 +123,7 @@ if (model) {
     .filter((x) => !hidden.has(x.id))
     .sort((a, b) => order.indexOf(a.id.split("-")[0]) - order.indexOf(b.id.split("-")[0]) || a.id.localeCompare(b.id));
   out.push("## Event storming model (`docs/domain/events.yaml`)", "");
-  if (sorted.length) out.push("```yaml", stringify(sorted, { lineWidth: 0 }).trimEnd(), "```", "");
+  if (sorted.length) out.push(yamlBlock(sorted), "");
   if (resolvedHotspots.length) {
     out.push(
       "### Resolved hotspots (decisions)",
@@ -181,18 +181,10 @@ if (existsSync(adrDir)) {
   const mentioned = new Set(
     files.filter((f) => storyText.includes(f) || new RegExp(`\\bADR[ -]?${pack.adrNumber(f)}\\b`).test(storyText)),
   );
-  const info = (f: string): pack.AdrInfo => {
-    const text = read(join(adrDir, f)).replaceAll("\r\n", "\n");
-    const front = text.startsWith("---\n") ? text.slice(4, text.indexOf("\n---", 4)) : "";
-    return {
-      file: f,
-      title: /^# (.+)$/m.exec(text)?.[1] ?? f,
-      status: /^status:\s*(.+)$/m.exec(front)?.[1].trim().replace(/^["']|["']$/g, "") ?? "",
-    };
-  };
+  const info = (f: string): pack.AdrInfo => pack.parseAdr(f, read(join(adrDir, f)));
   out.push("## ADRs (`docs/adr/`)", "", ...pack.adrListLines(files.map(info), mentioned), "");
   for (const f of files.filter((x) => mentioned.has(x))) {
-    out.push(`### ${f}`, "", read(join(adrDir, f)).replace(/^---[\s\S]*?---\n/, "").trim().replace(/^# .*\n/, ""), "");
+    out.push(`### ${f}`, "", pack.parseAdr(f, read(join(adrDir, f))).body, "");
   }
 }
 

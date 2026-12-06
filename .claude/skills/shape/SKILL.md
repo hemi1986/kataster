@@ -47,11 +47,12 @@ write **nothing**. Without it, write the artifact only after the user confirms t
 
 ## 1. Read and scan
 
-Read `docs/product/vision.md`, `CONTEXT.md`, `docs/domain/events.yaml`, `docs/domain/context-map.md` (target),
-`docs/domain/context-map.as-is.md` (as-is), `docs/domain/gap-register.md`, `docs/architecture/data-model.md`,
-`docs/architecture/repo-map.md`/`.json`, `docs/engineering/conventions.md`, `docs/adr/`, `docs/stories/BACKLOG.md`,
-`docs/product/ux-guidelines.md`. The target map is where the idea belongs; the as-is map and the gap register
-say what the code does today. Do not treat the as-is map as the target.
+Read `docs/product/vision.md`, `CONTEXT.md`, `docs/architecture/repo-map.md`/`.json` and
+`docs/product/ux-guidelines.md` whole. For the rest ask `node .claude/skills/domain-model/scripts/q.ts feature-pack
+--find "<key words of the idea>"` (add `--context BC-x`): matches, the context with its target and as-is map blocks,
+hotspots, gaps, stories, ADR list, glossary terms. Then `q <ID>`, `q aggregate`, `q adr NNNN`, `q conventions "<section>"`
+as needed; read a whole file only to edit it. The target map is where the idea belongs; the as-is map and the gap
+register say what the code does today. Do not treat the as-is map as the target.
 
 Also scan the **configuration and integration points** for systems that already own the data the idea is about:
 `.env.example`, `configuration.ts`, config DTOs, API clients, external ids in entities. A name that appears only

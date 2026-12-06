@@ -120,6 +120,9 @@ is what to read when you are unsure where something belongs.
   separately (`ST-NNN: characterize <area>`), then start the story tests. If the current behaviour contradicts the
   story, the story goes back to `review` – the test is not adapted to the story. The fast lane skips this except
   for an explicit refactoring.
+- **Ask, don't read.** `node .claude/skills/domain-model/scripts/q.ts` (or `kataster q`) answers from `events.yaml`, the
+  context maps, the gap register, the data model, ADRs, glossary, stories and conventions: `q <ID>`, `q context BC-x`,
+  `q aggregate AGG-x`, `q find <words>`, `q feature-pack --find "<idea>"`. Read a whole file only to edit it.
 - **The spec linter is the gate.** `node .claude/skills/user-stories/scripts/lint-story.ts <file>` (or
   `kataster lint-story`) checks frontmatter, required fields, aggregate/command/event references, Gherkin and the
   scenario limit – deterministically, without an LLM. Green → `ready-for-human-review`; the user approves `ready`.

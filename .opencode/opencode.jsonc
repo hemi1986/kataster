@@ -24,6 +24,7 @@
   "permissions": [
     { "action": "shell", "resource": "node .claude/skills/event-storming/scripts/validate-events.ts", "effect": "allow" },
     { "action": "shell", "resource": "node .claude/skills/event-storming/scripts/render-event-storming.ts", "effect": "allow" },
+    { "action": "shell", "resource": "node .claude/skills/domain-model/scripts/*", "effect": "allow" },
     { "action": "shell", "resource": "node .claude/skills/user-stories/scripts/*", "effect": "allow" },
     { "action": "shell", "resource": "node .claude/skills/research/scripts/*", "effect": "allow" },
     { "action": "shell", "resource": "node .claude/skills/adopt/scripts/*", "effect": "allow" },

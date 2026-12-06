@@ -79,6 +79,7 @@ npx kataster init . --yes --name "Acme" --ui-language de --artifacts en
   skills/adopt/scripts/ repository map and per-package docs for brownfield adoption
   skills/feature/scripts/ read-only intake: story, GitHub/Jira ticket or URL → route
   skills/research/      research workflow, template and the deterministic research check
+  skills/domain-model/scripts/ q.ts – ask events.yaml, ADRs, glossary, gaps, stories and conventions (read-only)
   skills/metrics/       phase markers and the cost/time report per story (scripts/story-metrics.ts),
                         the run export of one session (export/export-run.ts) and its JSON schema
   agents/               review agents, the read-only researcher and the on-demand UX utility (Claude Code)
@@ -158,6 +159,29 @@ node .claude/skills/user-stories/scripts/lint-story.ts docs/stories/ST-012-*.md
 Frontmatter and required fields, aggregate/command/event references, Gherkin `Given/When/Then`, the scenario limit
 and unique titles. Green → `ready-for-human-review`; only you approve `ready`. The same rules run in the PostToolUse
 hook and in `verify.ts`.
+
+### Asking the model: `q`
+
+`q` answers a question from `events.yaml`, the context maps, the gap register, the data model, the ADRs, the glossary,
+the stories and the conventions without reading the files whole. It is read-only, parses the files on every call (no
+index to go stale) and is pre-approved like the other read-only scripts.
+
+```bash
+kataster q CMD-PlaceOrder                      # one element; linked ones as "ID – Name"
+kataster q aggregate AGG-Order                 # invariants, its commands and events, hotspots, data model block
+kataster q context BC-Order                    # aggregates, commands, events, open hotspots, target and as-is map
+kataster q hotspots [BC-x] [--all]             # open ones; --all adds the decided ones as one line
+kataster q term invoice                        # glossary entries whose term contains the word
+kataster q adr list [--all] | adr 0007 [--full]
+kataster q gaps BC-Order                       # gap register rows of the context (manual rows marked "matched by text")
+kataster q stories --status ready --context BC-Order
+kataster q conventions ["Module layout"]       # the headings, or one section
+kataster q find cancel refund                  # hits in names, descriptions, rules, invariants, titles, terms
+kataster q feature-pack --find "refund an order"   # what /feature and /shape read first, in one answer
+```
+
+`--json` prints data for scripts; an unknown ID or section is exit 2 and names the three nearest. Inside a session the
+skills call `node .claude/skills/domain-model/scripts/q.ts` directly; a whole file is read only to edit it.
 
 Non-domain work takes the **fast lane**: `type: chore` (UI tweak, refactor, dependency) or `type: task` (setup).
 `/implement` detects it (or takes `--fast`) and does branch → implement → lint/typecheck/unit tests → PR, without

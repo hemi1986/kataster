@@ -82,6 +82,7 @@ const HOOK_EVENTS = {
 const ALLOW = [
   "Bash(node .claude/skills/event-storming/scripts/validate-events.ts)",
   "Bash(node .claude/skills/event-storming/scripts/render-event-storming.ts)",
+  "Bash(node .claude/skills/domain-model/scripts/*)",
   "Bash(node .claude/skills/user-stories/scripts/*)",
   "Bash(node .claude/skills/research/scripts/*)",
   "Bash(node .claude/skills/adopt/scripts/*)",
@@ -723,8 +724,7 @@ Skills live in \`.claude/skills/\`, the OpenCode wiring in \`.opencode/\`.
 
 - **Profile:** \`.claude/project.json\` – stack, languages, commands, backlog backend (with a tracker \`docs/stories/\` is the mirror, \`/backlog\` syncs). Read it before assuming anything.
 - **Map:** \`docs/workflow.md\` – sources of truth, commands, phases, rules. Read it when unsure where something belongs.
-- **Repo map (brownfield):** \`docs/architecture/repo-map.md\` – packages, edges, adopted slices. A package's
-  \`AGENTS.md\` is loaded only when you work there.
+- **Repo map (brownfield):** \`docs/architecture/repo-map.md\` – packages, edges, adopted slices.
 - **Start:** greenfield → \`/bootstrap\`, existing code → \`/adopt\`.
 - **Never guess:** unclear → a hotspot (\`HS-n\`) or \`[OPEN]\` plus a row in \`OPEN_QUESTIONS.md\`.
 - **Checks:** \`docs/engineering/checks.yaml\`, \`docs/architecture/boundaries.yaml\` (only new violations fail).
@@ -742,6 +742,7 @@ Skills live in \`.claude/skills/\`, the OpenCode wiring in \`.opencode/\`.
   ${reviews}
 - **Workflows:** \`/implement\` (\`--worker\`: \`story-worker\`), \`/marathon\`, \`/research\`, \`/feature\` – the skill of that
   name holds the rules. \`marathon.json\` changes only through \`marathon-state.ts\`.
+- **Query:** \`node .claude/skills/domain-model/scripts/q.ts <ID|command>\` – read a file whole only to edit it.
 - **Gate:** \`node .claude/skills/implement/scripts/verify.ts\`.
 - **Metrics:** skills mark phases with \`story-metrics.ts mark\` (skill \`metrics\`); never edit
   ${metrics}

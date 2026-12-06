@@ -17,6 +17,9 @@ Usage:
   kataster upgrade [dir]   Update the workflow, keep project content and local changes
   kataster lint-story [ST-NNN|file]
                            Deterministic spec linter for stories (no LLM); empty = all stories
+  kataster q <ID|command> [--json]
+                           Ask the discovery files a question instead of reading them (read-only);
+                           \`kataster q --help\` lists the commands
   kataster export-run --session <id|file> --out <file>
                            Write one agent session (Claude Code or OpenCode) as a redacted JSON file;
                            \`kataster export-run --help\` lists its options
@@ -281,6 +284,7 @@ async function upgrade(options) {
 
 const LINT_STORY = join(".claude", "skills", "user-stories", "scripts", "lint-story.ts");
 const EXPORT_RUN = join(".claude", "skills", "metrics", "export", "export-run.ts");
+const QUERY = join(".claude", "skills", "domain-model", "scripts", "q.ts");
 
 /** Nearest directory that has the given script installed (the repository of the given file, or an ancestor). */
 function findInstallRoot(start, script = LINT_STORY) {
@@ -305,6 +309,20 @@ function exportRun(args) {
     throw new Error(`No Kataster installation with the run export found here (missing ${EXPORT_RUN}) – run \`kataster init\` or \`kataster upgrade\` in this repository first. The session itself may come from any project.`);
   }
   const r = spawnSync(process.execPath, [join(root, EXPORT_RUN), ...args], { stdio: "inherit" });
+  process.exitCode = r.status ?? 1;
+}
+
+/**
+ * `kataster q …` – delegates to the installed query script with the arguments as they are (read-only). Like the
+ * exporter it runs the installed copy, in the repository that holds it, so a relative path in an argument never
+ * matters: `q` takes IDs and words only.
+ */
+function query(args) {
+  const root = findInstallRoot(process.cwd(), QUERY);
+  if (!root) {
+    throw new Error(`No Kataster installation with \`q\` found here (missing ${QUERY}) – run \`kataster init\` or \`kataster upgrade\` in this repository first.`);
+  }
+  const r = spawnSync(process.execPath, [join(root, QUERY), ...args], { cwd: root, stdio: "inherit" });
   process.exitCode = r.status ?? 1;
 }
 
@@ -664,6 +682,8 @@ function doctor(options) {
 export async function main(argv) {
   // The exporter parses its own arguments (`--session <id>` is no option of the installer).
   if (argv[0] === "export-run") return exportRun(argv.slice(1));
+  // `q` parses its own arguments (`--status` and `--find` are no installer options).
+  if (argv[0] === "q") return query(argv.slice(1));
   const options = parse(argv);
   if (options.help || argv.length === 0) {
     console.log(HELP);
