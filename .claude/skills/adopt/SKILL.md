@@ -20,9 +20,9 @@ kebab-case slug for the adoption (`adoption-<scope>`) for the report file.
 1. Read `.claude/project.json`. If it is missing, tell the user to run `npx kataster init` first and stop.
 2. If the repository has no code yet, this is the wrong command: use `/bootstrap`.
 3. Read what already exists, before analysing anything: `CONTEXT.md`, `docs/product/vision.md`,
-   `docs/domain/events.yaml`, `docs/domain/context-map.md` (**target**), `docs/domain/context-map.as-is.md`
-   (**as-is**), `docs/architecture/data-model.md`, `docs/architecture/repo-map.md`,
-   `docs/engineering/conventions.md`, `docs/adr/`, `README*`, existing `docs/` and any `AGENTS.md`/`CLAUDE.md`.
+   `docs/architecture/repo-map.md`, `README*`, existing `docs/` and any `AGENTS.md`/`CLAUDE.md`. An existing model
+   is asked, not read: `node .claude/skills/domain-model/scripts/q.ts find "<scope words>"`, then `q context BC-x`
+   (target and **as-is** map blocks included), `q adr list`, `q conventions`; a whole file only to edit it.
    Existing documentation is **primary evidence** – it outranks your inference from code. The target map is
    read-only here: it says where the project wants to go, not what the code does. Contradictions between docs and
    code are findings, not something to resolve silently.

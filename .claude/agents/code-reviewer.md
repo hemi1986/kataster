@@ -22,7 +22,7 @@ You have NO context from the main conversation – the task gives you the story 
 ## Inputs
 - The diff: `git diff <base>...HEAD` and `git log <base>..HEAD --oneline`. Use Bash only for read-only commands (git, the scripts below, running tests) – never to write files.
 - The context pack: `node .claude/skills/implement/scripts/story-context.ts ST-NNN` (story, events, commands with rules, aggregates with invariants, glossary, data model, ADRs).
-- ADRs in `docs/adr/`, glossary in `CONTEXT.md`, the engineering conventions in `docs/engineering/conventions.md` (once it exists – it overrides general preferences).
+- ADRs: the pack lists those that bind; `node .claude/skills/domain-model/scripts/q.ts adr NNNN` gives one short, `--full` the text – read in full only the ADR a finding cites. Glossary in `CONTEXT.md`. The engineering conventions override general preferences: `q conventions` lists the sections of `docs/engineering/conventions.md` (once it exists), `q conventions "<section>"` prints one – read those that apply to the diff.
 
 ## Review criteria
 1. **Architecture (ADRs)** – cite the ADR for every finding:

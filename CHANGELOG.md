@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+**`q` asks the discovery files instead of reading them.** A skill that wanted to know what exists for an idea read
+`events.yaml`, the context maps, the gap register, the data model, every ADR and the backlog whole – in the project the
+numbers were measured on 136,000 words (about 190,000 tokens) before the first question. `q` answers from the same files
+(`docs/analysis/kontext-ansatz-b4.md`); there is no index, every call parses the files again (0.3–0.6 s), so nothing can
+go stale. It is read-only.
+
+```bash
+node .claude/skills/domain-model/scripts/q.ts <ID>                  # one element, linked elements as "ID – Name"
+node .claude/skills/domain-model/scripts/q.ts aggregate AGG-x       # + its commands, events, hotspots, data model block
+node .claude/skills/domain-model/scripts/q.ts context BC-x          # aggregates, commands, events, hotspots, context maps
+node .claude/skills/domain-model/scripts/q.ts hotspots | term | adr list | adr NNNN | gaps BC-x | stories | conventions | find
+node .claude/skills/domain-model/scripts/q.ts feature-pack --find "<words>"   # what /feature and /shape read first
+kataster q …                                                        # the same, from a terminal
+```
+
+- `feature-pack` is the counterpart of the context pack for `/feature` and `/shape`: the matches, the best three contexts the
+  matches point to (the others in one line each) with open hotspots whole, gaps and stories, the ADR list, the glossary terms
+  of the words, the research files. No ADR text and no data model; both are one `q` away.
+- `--json` prints the data; an unknown ID or section is exit 2 and names the three nearest. `story-context.ts` uses the same
+  renderers (`lib/query.ts`, `lib/pack.ts`).
+- Skills and agents say it: `feature`, `shape`, `event-storming`, `adopt`, `groom-backlog`, `implement`, `architect`,
+  `domain-model`, `user-stories`, and `code-reviewer` / `acceptance-tester` in both harnesses (ADRs, conventions by section).
+  `researcher` and `domain-architect` have no shell and stay as they are; giving them one would loosen them.
+- Pre-approved like the other read-only scripts: `node .claude/skills/domain-model/scripts/*` in both harnesses. The
+  `AGENTS.md` block has one line for it and stays at 350 words by dropping a sentence about package `AGENTS.md` files.
+
+**Upgrade.** Nothing to migrate. The upgrade adds the script, `lib/query.ts` and the `ALLOW` rule (a project `deny` or
+`ask` still wins) and replaces the managed skill and agent texts you did not edit; an edited `AGENTS.md` block stays a conflict.
+
 **A story's metrics hold its own work.** Until now every message and every minute outside a phase went to the story that was
 marked last. In the project the numbers were measured on (`docs/analysis/kontext-ansatz-b6.md`) that was about 511 million tokens,
 41 % of the story totals, that belonged to other stories or to no story. It saves no context; it makes the cost per story reliable.

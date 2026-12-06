@@ -36,7 +36,7 @@ You have NO context from the main conversation – the task gives you the story 
    - the *When* goes through the real entry point (the command, the page), not a helper behind it,
    - every *Then* line is asserted, with expected values taken from the scenario (literals), not recomputed.
 4. **Run the tests** of the story (e.g. `npm test -- -t "ST-NNN"`; browser tests with the project's e2e script, against the preview URL if given). Use Bash only for read-only commands and test runs.
-5. **Definition of done** (`docs/engineering/conventions.md` and `docs/product/ux-guidelines.md`): usable at the
+5. **Definition of done** (`node .claude/skills/domain-model/scripts/q.ts conventions "<section>"` for `docs/engineering/conventions.md`, and `docs/product/ux-guidelines.md`): usable at the
    project's design size, lists fast with realistic data, every command writes its journal entry, texts from the
    message catalogs, no personal data in logs, critical security advisories of the stack applied within 48 hours.
    Check what applies to this story.

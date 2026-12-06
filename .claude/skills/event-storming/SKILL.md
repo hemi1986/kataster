@@ -12,8 +12,9 @@ Focus of this session: the arguments from the invocation (empty = big picture ac
 
 ## Preparation
 1. Call the `skill` tool for `grilling` and `domain-model`. Grilling sets how you ask questions; domain-model sets how you guard the language in `CONTEXT.md`.
-2. Read `docs/product/vision.md`, `CONTEXT.md`, `docs/domain/events.yaml`, `docs/domain/context-map.md` (target),
-   `docs/domain/context-map.as-is.md` and `docs/domain/gap-register.md` when they exist.
+2. Read `docs/product/vision.md` and `CONTEXT.md` when they exist. Ask the model instead of reading it: `node .claude/skills/domain-model/scripts/q.ts feature-pack --find "<focus>"`
+   (context maps and gap register included; `q context BC-x`, `q <ID>` for more). The big picture (empty focus)
+   reads `docs/domain/events.yaml` whole – you are about to edit it.
 3. Format reference: `templates/events.example.yaml` in this skill folder (unrelated example domain – copy the format only, no content).
 
 ## Facilitation Rules

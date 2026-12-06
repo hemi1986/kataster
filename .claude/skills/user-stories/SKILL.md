@@ -55,7 +55,7 @@ story merges commands, restates a UX guideline pattern, or should be split.
 | Hotspot | Spike (question + timebox) or `[OPEN]` in the story |
 | External system | Story or task for the integration |
 
-Every domain story links the affected events (`events: [EVT-…]`). Commands without a story = gap → report it.
+Every domain story links the affected events (`events: [EVT-…]`). Commands without a story = gap → report it. `node .claude/skills/domain-model/scripts/q.ts aggregate AGG-x` shows an aggregate with its commands, events and open hotspots; `q stories --context BC-x` the stories already there.
 
 ## File & Frontmatter
 File: `docs/stories/ST-NNN-short-title.md` (three-digit number, consecutive, never reused).

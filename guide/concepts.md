@@ -81,6 +81,15 @@ model are findings, and the source is recorded in the story (`Source: …`). A b
 label `bug`; if the documented rule itself is wrong, it is a feature, because the rule changes. The intake is
 read-only – it never writes stories, `external` links or sync state.
 
+## Asking instead of reading
+
+The discovery files grow with the project: in a mature one `events.yaml` alone is more than 50,000 words. A skill that only
+wants to know what exists for an idea does not read them; it asks `q` (`kataster q --help`): one element, one aggregate with
+its commands, events and open hotspots, one context, the ADR list, the conventions of one section, or – for `/feature` and
+`/shape` – a **feature pack** that gathers the matches, the best three contexts, their gaps and stories, the ADR list and the
+glossary terms in one answer. A linked element is only `ID – Name`; what is left out says so and names the call that gives it.
+The files remain the only source – nothing is indexed – and a file that is about to be edited is still read whole.
+
 ## Initiatives
 
 An **initiative** is a proposal for an idea larger than one feature: a new service, a new bounded context, a

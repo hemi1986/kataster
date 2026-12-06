@@ -20,6 +20,8 @@ Architecture decisions (ADRs, tech stack) belong to the `architect` skill. The d
 | Gap register | `docs/domain/gap-register.md` – links as-is and target, generated rows + user decisions |
 | Logical data model | `docs/architecture/data-model.md` – template: `templates/data-model.md` |
 
+Ask the files instead of reading them whole: `node .claude/skills/domain-model/scripts/q.ts <ID>`, `context BC-x`, `aggregate AGG-x`, `hotspots`, `term <word>`, `adr list`, `gaps BC-x`, `stories`, `conventions`, `find <words>`, `feature-pack` (`--help` lists them; `--json` for scripts). It is read-only; read a whole file only to edit it.
+
 ## 1. Language (during every session)
 
 ### Challenge against the glossary
