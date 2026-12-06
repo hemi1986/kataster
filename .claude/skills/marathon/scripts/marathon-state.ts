@@ -53,7 +53,7 @@ import * as e from "../../../lib/engineering.ts";
 import { gitRaw } from "../../../lib/git.ts";
 import * as m from "../../../lib/marathon.ts";
 import type { ReviewVerdict } from "../../../lib/metrics.ts";
-import { appendReview, REVIEW_VERDICTS } from "../../../lib/metrics.ts";
+import { appendMarker, appendReview, callerMarker, collectPass, REVIEW_VERDICTS, stateDir } from "../../../lib/metrics.ts";
 import { emptyLease, leaseOf, readLease, readReport, reportFile, orchestratorError, supersedeWorker, takeOrchestrator, type Lease } from "../../../lib/lease.ts";
 import { countTagged, untaggedFindings } from "../../../lib/merge-blockers.ts";
 import { storyBranch, workerFacts } from "../../../lib/worker.ts";
@@ -141,6 +141,28 @@ const now = (): Date => (process.env.KATASTER_MARATHON_NOW ? new Date(process.en
 const iso = (): string => now().toISOString();
 /** The calling session, as the hooks append it; null when a person runs the script. */
 const caller = args.values.get("--caller") || null;
+
+/**
+ * The orchestrator's own work on a story is a phase of its own: `orchestration` is open from `claim` to `result`,
+ * `escalate` or `release`, so the main session's messages between its passes count for the story and everything else
+ * goes to the session's pot. Marked for the calling session; a person in a terminal marks nothing. A failure here
+ * never blocks the run – `collect` writes what is missing.
+ */
+async function orchestration(id: string, edge: "start" | "end"): Promise<void> {
+  // KATASTER_METRICS_NOW pins the clock – for tests only, as in `story-metrics.ts mark`.
+  const marker = callerMarker(caller, id, "orchestration", edge, process.env.KATASTER_METRICS_NOW ?? new Date().toISOString());
+  if (!marker) return;
+  try {
+    const dir = stateDir();
+    appendMarker(marker, dir);
+    if (edge === "start") return;
+    const { collector } = await import("../../../lib/metrics-adapters.ts");
+    const result = collectPass(marker, await collector(dir));
+    for (const w of result.warnings.filter((x) => !x.includes("without a start"))) console.error(`⚠ ${w}`);
+  } catch (err) {
+    console.error(`⚠ the ${id} orchestration phase was not written to the metrics: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
 
 function storyArg(): string {
   if (args.ids.length !== 1) usage(`${command} needs exactly one story ID.`);
@@ -333,6 +355,7 @@ try {
       const next = m.applyClaim(state, { id, branch: storyBranch(planned.path), type: String(planned.meta.type ?? "") }, iso());
       return { state: next, out: `${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts}` };
     });
+    await orchestration(id, "start");
     say("CLAIMED", out);
     process.exit(0);
   }
@@ -426,6 +449,7 @@ try {
       }
       return { state: m.applyMerged(state, id, details, iso()), out: `${id} merged into ${state.integrationBranch}` };
     });
+    await orchestration(id, "end");
     say("RESULT", out);
     process.exit(0);
   }
@@ -440,6 +464,7 @@ try {
       const next = m.applyEscalate(state, id, reason, details, iso(), !!state.claims[id] && m.branchExists(state.claims[id].branch));
       return { state: next, out: `${next.consecutiveFailures} of ${next.limits.maxFailures}` };
     });
+    await orchestration(id, "end");
     say("ESCALATED", `${id} – ${reason}`);
     say("FAILURES", `${failures} in a row`);
     process.exit(0);
@@ -449,6 +474,7 @@ try {
     noWords();
     const id = storyArg();
     await update((state) => ({ state: m.applyRelease(state, id), out: null }));
+    await orchestration(id, "end");
     say("RELEASED", `${id} – back in the plan`);
     process.exit(0);
   }
@@ -616,7 +642,7 @@ try {
   let metrics = "No metrics were collected for the stories of this run.";
   if (used?.report.stories.length) {
     const { storiesTable } = await import("../../../lib/metrics-report.ts");
-    const total = `**Run:** ${Math.round(used.tokens)} tokens · ${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`} (own phases and unassigned, without spec share)`;
+    const total = `**Run:** ${Math.round(used.tokens)} tokens · ${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`} (the stories' phases, without spec share and without the sessions' unassigned pots)`;
     metrics = [storiesTable(used.report.stories), "", total, ...used.report.warnings.map((w) => `- ⚠ ${w}`)].join("\n");
   }
   const text = m.renderSummary(state, titles, metrics);

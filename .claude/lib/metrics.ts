@@ -13,7 +13,9 @@
  * one start → end of a phase on one stream. Every assistant message belongs to at most one pass (the most recently
  * started one that is open at the message's time); a stream without markers of its own inherits the passes of its
  * parent, preferring `review-<agentType>` so parallel reviewers are kept apart. A message that matches no pass is
- * written to the `unassigned` pot when the session is finalised. Each message is counted once.
+ * written to the `unassigned` entries when the session is finalised: the session's own pot (`unassigned.json`) – a
+ * story's numbers hold only what was marked for it – except what a worker does between its phases, which stays on its
+ * story. Each message is counted once.
  *
  * Entries store raw tokens and the harness's own cost (`harnessCostUsd`) only. The price table and the split of
  * feature-level spec cost across stories are applied by the report, so both can change later.
@@ -47,10 +49,17 @@ export const PHASES = [
   "fixes",
   "integration",
   "merge",
+  "orchestration",
 ] as const;
 const REVIEW_PHASE_RE = /^review-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** The pot for tokens outside every phase. Never a valid marker phase. */
 export const UNASSIGNED = "unassigned";
+/**
+ * Before this day the unassigned entries of every stream went to the story marked last (`phase: unassigned` in
+ * `ST-NNN.json`); from here on only a worker's do, the rest goes to the session's pot in `unassigned.json`. Old files
+ * keep their entries; the report names the change.
+ */
+export const UNASSIGNED_POT_SINCE = "2026-12-06";
 /** Phases that may legitimately span sessions (a gate): finalising a session leaves them open. */
 const CROSS_SESSION_PHASES = new Set(["merge"]);
 
@@ -286,6 +295,20 @@ function readJsonl<T>(path: string): T[] {
 function appendJsonl(path: string, record: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   appendFileSync(path, `${JSON.stringify(record)}\n`, "utf8");
+}
+
+/**
+ * The marker of a script that marks on behalf of its caller (`marathon-state.ts` – the orchestrator's phase): the
+ * caller is the `--caller <harness>:<session>` the hooks append. A person in a terminal has none: then null, and
+ * nothing is marked.
+ */
+export function callerMarker(caller: string | null, target: string, phase: string, edge: Marker["edge"], ts: string, root = ROOT): Marker | null {
+  const at = caller ? caller.indexOf(":") : -1;
+  if (!caller || at < 1 || at === caller.length - 1) return null;
+  const harness = caller.slice(0, at);
+  if (harness !== "claude-code" && harness !== "opencode") return null;
+  if (!normalizeTarget(target) || !isPhase(phase)) return null;
+  return { ts, target, phase, edge, harness, session: caller.slice(at + 1), agent: "main", agentType: "main", root };
 }
 
 export const readMarkers = (dir = stateDir()): Marker[] => readJsonl<Marker>(markersFile(dir));
@@ -738,9 +761,13 @@ export function passEntries(pass: Pass, ctx: Context, endOverride?: number): Ent
 }
 
 /**
- * The `unassigned` pot of one run since `since` (ms): messages that match no pass, and the time outside every pass.
- * A stream's pot goes to the target of its deciding stream's most recent marker before the message (or its first
- * marker); a run whose streams carry no markers at all goes to `unassigned.json`.
+ * The `unassigned` entries of one run since `since` (ms): messages that match no pass, and the time outside every pass.
+ *
+ * - A **subagent that marks exactly one story** (a marathon worker) works for it: what it does between its phases
+ *   stays on that story, as phase `unassigned`.
+ * - Everything else – the main session, reviewers that inherit its passes, a stream that marked nothing or several
+ *   stories – goes to the **session's pot** (`unassigned.json`), never to the story that was marked last. Until
+ *   2026-12-06 that was the rule for every stream (`UNASSIGNED_POT_SINCE`).
  */
 export function unassignedEntries(
   runStreams: Stream[],
@@ -756,41 +783,33 @@ export function unassignedEntries(
     byTarget.set(target, s);
     return s;
   };
-  const markersOf = (key: string) => markers.filter((m) => m.key === key).sort((a, b) => Date.parse(a.marker.ts) - Date.parse(b.marker.ts));
-  const targetAt = (stream: Stream, t: number): { target: string; root: string } => {
-    const d = deciding(stream, ctx.passesOf, ctx.streams);
-    const list = d ? markersOf(d.key) : [];
-    if (!list.length) return { target: UNASSIGNED, root: ROOT };
-    const before = list.filter((m) => Date.parse(m.marker.ts) <= t);
-    const m = (before[before.length - 1] ?? list[0]).marker;
-    return { target: m.target, root: m.root };
+  /** The story a subagent works for: all its own markers name it. */
+  const ownStory = (stream: Stream): { target: string; root: string } | null => {
+    if (!stream.parent) return null;
+    const own = markers.filter((m) => m.key === stream.key).sort((a, b) => Date.parse(a.marker.ts) - Date.parse(b.marker.ts));
+    if (!own.length || own.some((m) => m.marker.target !== own[0].marker.target) || !isStoryTarget(own[0].marker.target)) return null;
+    return { target: own[0].marker.target, root: own[own.length - 1].marker.root };
   };
 
   for (const s of runStreams) {
+    const owner = ownStory(s);
+    const { target, root } = owner ?? { target: UNASSIGNED, root: ROOT };
     for (const m of s.messages) {
       if (m.ts <= since || m.ts > until) continue;
       if (assignPass(s, m.ts, ctx.passesOf, ctx.streams)) continue;
-      const { target, root } = targetAt(s, m.ts);
       slot(target, root).rows.push({ stream: s, message: m });
     }
-    // Time outside every pass that covers this stream, split at the markers that change the target.
+    // Time outside every pass that covers this stream.
     const d = deciding(s, ctx.passesOf, ctx.streams);
     const covering = d ? ctx.passesOf(d.key).map((p): Interval => [p.start, p.end ?? Number.POSITIVE_INFINITY]) : [];
     const lo = Math.max(since, s.first);
     const hi = Math.min(until, s.last);
     if (hi <= lo) continue;
-    const free = subtract([[lo, hi]], covering);
-    const cuts = d ? markersOf(d.key).map((m) => Date.parse(m.marker.ts)) : [];
-    for (const [a, b] of free) {
-      const points = [a, ...cuts.filter((c) => c > a && c < b), b];
-      for (let i = 0; i + 1 < points.length; i++) {
-        const seg: Interval = [points[i], points[i + 1]];
-        const { target, root } = targetAt(s, seg[0]);
-        const t = activeTime(s, seg);
-        const sl = slot(target, root);
-        const prev = sl.time.get(s.key) ?? { agentMs: 0, userWaitMs: 0 };
-        sl.time.set(s.key, { agentMs: prev.agentMs + t.agentMs, userWaitMs: prev.userWaitMs + t.waitMs });
-      }
+    for (const seg of subtract([[lo, hi]], covering)) {
+      const t = activeTime(s, seg);
+      const sl = slot(target, root);
+      const prev = sl.time.get(s.key) ?? { agentMs: 0, userWaitMs: 0 };
+      sl.time.set(s.key, { agentMs: prev.agentMs + t.agentMs, userWaitMs: prev.userWaitMs + t.waitMs });
     }
   }
 

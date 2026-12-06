@@ -666,6 +666,32 @@ test("claim: the planned story only, on the integration branch, one at a time", 
   assert.deepEqual(readState(dir).claims, {});
 });
 
+test("orchestration: claim opens the phase for the calling session, release/result/escalate close it – a person in a terminal marks nothing", () => {
+  const dir = repo();
+  const markers = () => {
+    try {
+      return readFileSync(join(dir, ".claude", "state", "metrics", "markers.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    } catch {
+      return [];
+    }
+  };
+  const caller = ["--caller", "claude-code:sess-9"];
+  ok(ms(dir, ["start-run"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  ok(ms(dir, ["release", "ST-001"]));
+  assert.deepEqual(markers(), [], "without --caller nothing is marked");
+
+  ok(ms(dir, ["claim", "ST-001", ...caller], { now: T1 }));
+  ok(ms(dir, ["release", "ST-001", ...caller], { now: T2 }));
+  const [start, end] = markers();
+  assert.deepEqual(
+    [start.target, start.phase, start.edge, start.harness, start.session, start.agent, start.ts],
+    ["ST-001", "orchestration", "start", "claude-code", "sess-9", "main", T1],
+  );
+  assert.deepEqual([end.phase, end.edge, end.ts], ["orchestration", "end", T2]);
+  assert.equal(markers().length, 2);
+});
+
 test("claim: the claim stores the branch in the pattern repo.storyBranch", () => {
   const dir = repo();
   const path = join(dir, ".claude", "project.json");

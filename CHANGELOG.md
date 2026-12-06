@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+**A story's metrics hold its own work.** Until now every message and every minute outside a phase went to the story that was
+marked last. In the project the numbers were measured on (`docs/analysis/kontext-ansatz-b6.md`) that was about 511 million tokens,
+41 % of the story totals, that belonged to other stories or to no story. It saves no context; it makes the cost per story reliable.
+
+- A session's work between its phases is the **session's own pot** (`docs/stories/metrics/unassigned.json`), listed per session in
+  `report`. What stays on a story is a **worker's** work between its phases – a subagent that marks exactly one story.
+- A worker marks `kontext start` as its first action, before it reads the skill (both harnesses).
+- New phase `orchestration`: `marathon-state.ts` opens it at `claim` and closes it at `result`, `escalate` and `release`, for the session
+  that calls it, so the orchestrator's work on a story is counted for the story. A person in a terminal marks nothing.
+- The report names the change: entries recorded before 2026-12-06 stay where they are and are counted in a warning; the *Unassigned* column
+  of the story table shows only where there is something to show.
+- A marathon budget counts the stories' phases (now with `orchestration`), not the sessions' pots.
+
+**Upgrade.** Nothing to migrate; new entries follow the new rule. The agent files are managed and replaced if you did not edit them.
+
 **The base load is shorter.** Three texts are in every turn of every session: the descriptions of the skills the model can
 call, the descriptions of the agents and the managed block in `AGENTS.md`. Together they lose about 710 tokens
 (`docs/analysis/kontext-ansatz-b3.md`); no rule is dropped, only the place it is said in.
