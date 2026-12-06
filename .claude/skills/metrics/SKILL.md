@@ -124,17 +124,20 @@ script is not pre-approved like the ones in `scripts/`: it reads any session of 
 told, so the harness asks the user first. That is intended – do not look for a way around the prompt.
 
 ```bash
-node .claude/skills/metrics/export/export-run.ts --session <id|transcript.jsonl> --out <file> [--harness claude-code|opencode] [--db <opencode.db>] [--redact <text>]… [--max-output <chars>] [--max-diff <lines>]
+node .claude/skills/metrics/export/export-run.ts --session <id|transcript.jsonl> --out <file> [--harness claude-code|opencode] [--db <opencode.db>] [--redact <text>]… [--max-output <chars>] [--max-diff <lines>] [--max-command <chars>] [--repo <dir>] [--include-harness-files]
 ```
 
 It writes one session – with or without a story – as `kataster.run` JSON: the ordered events (prompt, text,
-thinking without its text, tool call with command and cut output, file change as a unified diff, subagent start and
-end, waits) with start and duration, tokens per step and in total, working time apart from the time waiting for the
+thinking without its text, tool call with command and cut output, file change as a unified diff, commit, subagent
+start and end, waits) with start and duration, tokens per step and in total, working time apart from the time waiting for the
 user, the models and the harness version. The same adapters as above read the session (`Adapter.record`).
 
-- The format is `schema/run-export.schema.json` (version 1); it holds nothing about how a run is shown. The README
+- The format is `schema/run-export.schema.json` (version 2); it holds nothing about how a run is shown. The README
   section *Run export* explains every field.
-- Secrets, environment values, absolute paths, user names, e-mail addresses and the session's ids are redacted
+- Diffs of a session that committed come from git: pass `--repo <dir>` (the repository it committed to), else a
+  `commit` event has no files. Calls on the harness's private files (`~/.claude`, OpenCode's directories) stay in
+  the run without content; `--include-harness-files` exports them, only when the user asks.
+- Secrets, environment values, absolute paths, user names, e-mail addresses and session ids are redacted
   before the file is written (`lib/redact.ts`). When a known secret pattern is still in the finished document, the
   script exits 1, names pattern and place and writes nothing. Do not work around that – pass what the redaction
   missed with `--redact <text>` and tell the user what it was.

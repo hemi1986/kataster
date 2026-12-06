@@ -7,7 +7,7 @@
   "required": ["format", "version", "generator", "run", "streams", "events"],
   "properties": {
     "format": { "const": "kataster.run" },
-    "version": { "const": 1, "description": "Raised when a reader of the previous version would misread the file. New optional fields do not raise it." },
+    "version": { "const": 2, "description": "Raised when a reader of the previous version would misread the file. New optional fields do not raise it. Version 2 added the `commit` event, cut shell commands (`commandTruncated`) and events without content (`withheld`)." },
     "generator": {
       "type": "object",
       "additionalProperties": false,
@@ -65,6 +65,8 @@
           { "$ref": "#/$defs/text" },
           { "$ref": "#/$defs/tool" },
           { "$ref": "#/$defs/fileChange" },
+          { "$ref": "#/$defs/fileChangeWithheld" },
+          { "$ref": "#/$defs/commit" },
           { "$ref": "#/$defs/subagentStart" },
           { "$ref": "#/$defs/subagentEnd" },
           { "$ref": "#/$defs/wait" }
@@ -157,7 +159,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["seq", "stream", "at", "durationMs", "type", "tool", "kind", "status"],
-      "description": "A tool call, from the call to its result. An edit that succeeded is a `file-change` instead, a started subagent a `subagent-start`.",
+      "description": "A tool call, from the call to its result. An edit that succeeded is a `file-change` instead, a started subagent a `subagent-start`. A `git commit` in the command is a `commit` event as well.",
       "properties": {
         "seq": { "$ref": "#/$defs/seq" },
         "stream": { "$ref": "#/$defs/streamId" },
@@ -169,17 +171,20 @@
         "tokens": { "$ref": "#/$defs/tokens" },
         "tool": { "type": "string", "description": "The tool's name in its harness (`Bash`, `shell`, `Grep`, …)." },
         "kind": { "enum": ["shell", "read", "search", "edit", "write", "web", "subagent", "question", "other"], "description": "What the tool does, whatever its harness calls it." },
-        "command": { "type": "string", "description": "`kind: shell` only: the command line." },
+        "command": { "type": "string", "description": "`kind: shell` only: the command line – cut when `commandTruncated` is set." },
+        "commandTruncated": { "const": true, "description": "`command` was cut to `--max-command` characters: in a heredoc or an inline script the body first, the first line stays." },
+        "commandChars": { "$ref": "#/$defs/count", "description": "Characters of the whole command. Only with `commandTruncated`." },
         "input": { "type": "object", "description": "The tool's other arguments as the harness recorded them; long strings are cut." },
         "status": { "enum": ["ok", "error", "unfinished"], "description": "`unfinished`: the session has no result for the call." },
-        "output": { "$ref": "#/$defs/clipped", "description": "What the model got back." }
+        "output": { "$ref": "#/$defs/clipped", "description": "What the model got back." },
+        "withheld": { "enum": ["harness-file"], "description": "The call was on a private file of the harness (`~/.claude`, OpenCode's directories): `output` is left out; a shell `command` is the placeholder `<harness-file>`, any other tool keeps only its path arguments in `input`, with that placeholder as their value." }
       }
     },
     "fileChange": {
       "type": "object",
       "additionalProperties": false,
       "required": ["seq", "stream", "at", "durationMs", "type", "tool", "path", "operation", "diff", "truncated", "additions", "deletions"],
-      "description": "One file an edit tool changed. A change made through the shell (a formatter, `sed`) is a `tool` event – no harness records its diff.",
+      "description": "One file an edit tool changed. A change made through the shell (a formatter, `sed`) is a `tool` event – no harness records its diff; once it is committed, the `commit` event brings it.",
       "properties": {
         "seq": { "$ref": "#/$defs/seq" },
         "stream": { "$ref": "#/$defs/streamId" },
@@ -197,6 +202,72 @@
         "additions": { "$ref": "#/$defs/count", "description": "Added lines of the whole diff." },
         "deletions": { "$ref": "#/$defs/count", "description": "Removed lines of the whole diff." },
         "partial": { "const": true, "description": "The harness did not record what the file held before: the diff lists the new content as additions." }
+      }
+    },
+    "fileChangeWithheld": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "stream", "at", "durationMs", "type", "tool", "path", "operation", "withheld"],
+      "description": "A `file-change` on a private file of the harness: the event stays, its content does not. No `diff` and no counts.",
+      "properties": {
+        "seq": { "$ref": "#/$defs/seq" },
+        "stream": { "$ref": "#/$defs/streamId" },
+        "at": { "$ref": "#/$defs/time" },
+        "durationMs": { "$ref": "#/$defs/ms" },
+        "type": { "const": "file-change" },
+        "step": { "$ref": "#/$defs/step" },
+        "model": { "$ref": "#/$defs/model" },
+        "tokens": { "$ref": "#/$defs/tokens" },
+        "tool": { "type": "string" },
+        "path": { "const": "<harness-file>", "description": "A placeholder – the real path is not exported." },
+        "operation": { "enum": ["create", "edit", "write"] },
+        "withheld": { "enum": ["harness-file"], "description": "Why the content is left out." }
+      }
+    },
+    "commit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "stream", "at", "durationMs", "type", "match"],
+      "description": "A `git commit` a shell command made – a point in time at the end of the call, in addition to the call's `tool` event. With `--repo` the commit is looked up in the repository and brings its files and diffs.",
+      "properties": {
+        "seq": { "$ref": "#/$defs/seq" },
+        "stream": { "$ref": "#/$defs/streamId" },
+        "at": { "$ref": "#/$defs/time" },
+        "durationMs": { "$ref": "#/$defs/ms" },
+        "type": { "const": "commit" },
+        "step": { "$ref": "#/$defs/step" },
+        "subject": { "type": "string", "description": "First line of the message: from the repository, else from the line git printed, else from the command. Left out when none of them says it." },
+        "message": { "type": "string", "description": "The whole message, subject included: from the repository, else from the command (`-m`, a heredoc). Left out when the command does not hold it literally (`-F`, a variable, `--amend --no-edit`)." },
+        "hash": { "type": "string", "pattern": "^[0-9a-f]{7,40}$", "description": "Abbreviated commit hash: from the repository, else from the line git printed (`[main 1a2b3c4] …`). Left out for a quiet commit without `--repo`." },
+        "stats": { "$ref": "#/$defs/commitStats", "description": "From the repository, else from the line git printed. Left out when neither says it." },
+        "match": { "enum": ["hash", "subject", "not-found", "no-repo"], "description": "How the event was matched to a commit in the repository. `hash`: by the hash git printed. `subject`: by the subject and a commit time within the session, searched in every ref and in the reflog – the commit made by the call before a later squash or copy of it. `not-found`: the repository holds no such commit. `no-repo`: the export ran without `--repo`. Only `hash` and `subject` have `files`." },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/commitFile" }, "description": "The files of the commit against its first parent." }
+      }
+    },
+    "commitStats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "additions", "deletions"],
+      "properties": {
+        "files": { "$ref": "#/$defs/count", "description": "Changed files." },
+        "additions": { "$ref": "#/$defs/count", "description": "Added lines." },
+        "deletions": { "$ref": "#/$defs/count", "description": "Removed lines." }
+      }
+    },
+    "commitFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "status", "additions", "deletions", "diff", "truncated"],
+      "description": "One file of a commit.",
+      "properties": {
+        "path": { "type": "string", "description": "Path in the repository." },
+        "previousPath": { "type": "string", "description": "`status: renamed` only: the path before." },
+        "status": { "enum": ["added", "modified", "deleted", "renamed"] },
+        "additions": { "$ref": "#/$defs/count", "description": "Added lines of the whole diff; 0 for a binary file." },
+        "deletions": { "$ref": "#/$defs/count", "description": "Removed lines of the whole diff; 0 for a binary file." },
+        "binary": { "const": true, "description": "A binary file – `diff` is empty." },
+        "diff": { "type": "string", "description": "Unified diff like a `file-change`: `--- a/<path>` (or `/dev/null`), `+++ b/<path>` (or `/dev/null`), then the hunks. Empty for a binary file and for a rename without a change." },
+        "truncated": { "type": "boolean", "description": "`diff` holds only its first `--max-diff` lines." }
       }
     },
     "subagentStart": {

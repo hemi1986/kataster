@@ -549,12 +549,14 @@ kataster export-run --session 3f0c…e1 --out run.json                    # a se
 kataster export-run --session ~/.claude/projects/-work-shop/3f0c…e1.jsonl --out run.json   # a transcript file
 kataster export-run --session ses_… --harness opencode --db ./opencode.db --out run.json
 kataster export-run --session 3f0c…e1 --out run.json --redact "Contoso" --redact my-handle
+kataster export-run --session 3f0c…e1 --out run.json --repo .           # commits get their files and diffs from git
+kataster export-run --session 3f0c…e1 --out run.json --include-harness-files   # keep the content of ~/.claude calls
 ```
 
 The same adapters as the story metrics read the session: the Claude Code transcript with its `subagents/`, or the
 OpenCode database with its child sessions (the storage of OpenCode 2.2 and later; a session of 1.x is refused).
 
-### The format (`kataster.run`, version 1)
+### The format (`kataster.run`, version 2)
 
 The schema is [`.claude/skills/metrics/schema/run-export.schema.json`](.claude/skills/metrics/schema/run-export.schema.json)
 – standard JSON Schema, every field described. The format knows no consumer: it holds nothing about how a run is
@@ -562,7 +564,7 @@ shown.
 
 ```jsonc
 {
-  "format": "kataster.run", "version": 1,
+  "format": "kataster.run", "version": 2,
   "generator": { "name": "kataster", "version": "0.9.0" },
   "run": {
     "harness": "claude-code", "harnessVersion": "2.1.332", "models": ["claude-opus-5-5"],
@@ -582,6 +584,13 @@ shown.
     { "seq": 4, "stream": "main", "at": "…", "durationMs": 10000, "type": "tool", "step": 2, "model": "…", "tokens": { },
       "tool": "Bash", "kind": "shell", "command": "NODE_ENV=<redacted> npm test", "status": "ok",
       "output": { "text": "> shop@1.0.0 test\n…\nℹ fail 0\n", "truncated": true, "lines": 69, "chars": 2551 } },
+    { "seq": 4, "stream": "main", "at": "…", "durationMs": 3000, "type": "tool", "step": 4, "tool": "Bash", "kind": "shell",
+      "command": "cat > src/a.py <<'PY'\n…\nPY\npython3 src/a.py", "commandTruncated": true, "commandChars": 4210, "status": "ok" },
+    { "seq": 6, "stream": "main", "at": "…", "durationMs": 0, "type": "commit", "step": 4, "subject": "Add discount",
+      "message": "Add discount\n\nTen percent on the order total.", "hash": "1a2b3c4", "match": "hash",
+      "stats": { "files": 1, "additions": 2, "deletions": 1 },
+      "files": [ { "path": "src/order.ts", "status": "modified", "additions": 2, "deletions": 1, "truncated": false,
+                   "diff": "--- a/src/order.ts\n+++ b/src/order.ts\n@@ -1,1 +1,2 @@\n…" } ] },
     { "seq": 5, "stream": "main", "at": "…", "durationMs": 1000, "type": "file-change", "step": 3, "tool": "Edit",
       "path": "src/order.ts", "operation": "edit", "diff": "--- a/src/order.ts\n+++ b/src/order.ts\n@@ -1,1 +1,2 @@\n…",
       "truncated": false, "additions": 2, "deletions": 1 },
@@ -600,8 +609,21 @@ shown.
 - **Types:** `prompt` (what the user typed), `text` (what the agent said), `thinking` (model time without output –
   the reasoning text is never exported), `tool` (a call with its command or arguments and its output, cut to
   `--max-output` characters: the beginning and the end), `file-change` (one file an edit tool changed, as a unified
-  diff, cut to `--max-diff` lines), `subagent-start`, `subagent-end`, and `wait` (`prompt`, `question` or
-  `permission`).
+  diff, cut to `--max-diff` lines), `commit` (a `git commit` of a shell call), `subagent-start`, `subagent-end`, and
+  `wait` (`prompt`, `question` or `permission`).
+- **Commits:** a `git commit` in a shell command is a `commit` event at the end of the call, next to the call's
+  `tool` event. Subject, message, hash and statistics come from the repository when `--repo` is given, else from
+  what git printed (`[main 1a2b3c4] Subject`, the `3 files changed` line) and from the command (`-m`, a heredoc);
+  a field no source names is left out. `--repo <dir>` adds `files`: each file of the commit against its first
+  parent with status, line counts and a unified diff, cut per file to `--max-diff` lines. `match` says how the
+  event was assigned to a commit: `hash` (the hash git printed), `subject` (exact subject, commit time within the
+  session, searched in every ref and in the reflog – several candidates: the one made during the call, else the
+  earliest, so the commit of the call comes before a later squash of it; each commit is used once), `not-found`, or
+  `no-repo` (no `--repo`). Failed, `--dry-run` and "nothing to commit" calls are no commit. Author, committer and
+  the repository's path are not exported.
+- **Long commands:** a shell `command` is cut to `--max-command` characters (default 1000): the body of a heredoc or
+  an inline script goes first, the first line stays. `commandTruncated` and `commandChars` (the length of the whole
+  command) say so.
 - **Tokens per step:** a *step* is one model response – the harnesses count tokens per response, not per block.
   Every event of a response carries its `step`; the first of them carries the `tokens` and the `model`. The tokens
   of the events add up to `run.tokens`. The token fields mean the same as in the story metrics.
@@ -612,9 +634,12 @@ shown.
 - **A tool is named twice:** `tool` is its name in the harness (`Bash`, `shell`), `kind` what it does (`shell`,
   `read`, `search`, `edit`, `write`, `web`, `subagent`, `question`, `other`) – the same for both harnesses.
 - **Limits of the sources:** only an edit tool leaves a diff; a change made through the shell (a formatter, `sed`)
-  is a `tool` event. OpenCode's `write` keeps no previous content: its diff lists the new content as additions and
+  is a `tool` event – once it is committed, the `commit` event brings it. OpenCode's `write` keeps no previous content: its diff lists the new content as additions and
   is marked `partial`. In Claude Code the duration of a `text` or `thinking` event is the time since the previous
   line of the transcript; tool durations are measured in both harnesses.
+- **What changed against version 1:** a new event type (`commit`), shell commands cut by default, and events
+  without content (`withheld`). No field of version 1 changes its type or meaning; a reader of version 1 rejects
+  the new file because of the version alone.
 - **Nothing else is exported:** no field carries an id of the harness (session, account, tool call) – streams are
   called `main`, `sub-1`, ….
 
@@ -631,10 +656,17 @@ arguments included:
 | The session's working directories | a path below becomes relative, the directory itself `<workdir>` |
 | Home and temp directories | `~`, `/home/<user>`, `C:\Users\<user>`, `<tmp>` |
 | The user name of the machine and of the session's paths, as a whole word (also with digits behind it), and e-mail addresses | `<user>`, `<email>` |
-| The session's own ids, where a tool printed them | `<session>` |
+| The session's own ids, where a tool printed them, and the ids of other sessions: OpenCode ids (`ses_…`), a UUID behind a key or flag that names a session (`sessionId`, `--resume`), a UUID that names a transcript (`<id>.jsonl`, `<id>/subagents`) and every id of a Claude Code session on this machine. Not every UUID – ids in a project's test data stay | `<session>` |
 | Whatever you pass with `--redact <text>` (repeatable) – a customer, a host, an organisation, a handle | `<redacted>` |
 
 An absolute path outside these roots stays (`/usr/bin/env`, a route such as `/api/orders`): it identifies nobody.
+
+**Private harness files.** A call on a file in `~/.claude` (memory, settings, the transcripts of every project),
+`~/.claude.json` or OpenCode's data, config, state and cache directories keeps its place in the run and loses its
+content: the output is left out, the path becomes `<harness-file>`, and the event says `"withheld": "harness-file"`.
+A shell command that names such a path is withheld as a whole, because what it writes stands in the command. The
+`.claude/` of the project is project content and is not affected. `--include-harness-files` exports these calls
+with their content; the redaction above still runs over it.
 
 Then the finished document is read once more. **If a known secret pattern is still there, the export stops with
 exit 1, names the pattern and the place – never the secret – and writes no file.** There is no option to turn

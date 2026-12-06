@@ -13,13 +13,18 @@
  *                             `/usr/bin/env` or a route like `/api/orders` identifies nobody.
  *        user names           the given names as whole words – also with digits behind them, the usual shape of
  *                             the same person's handle elsewhere (`kim`, `kim84`) – and e-mail addresses
- *        ids                  the run's own session and subagent ids, wherever a tool printed them (→ `<session>`)
+ *        ids                  the run's own session and subagent ids, wherever a tool printed them (→ `<session>`) –
+ *                             and the ids of other sessions: by pattern (`ses_…`, a UUID behind a `session`/`resume`
+ *                             key or flag, a UUID that names a transcript) and those this machine holds
  *        extra                whatever the caller names (`--redact`)
  *   2. `leaks()` reads the finished document once more and reports every known secret pattern that is still there.
  *      The export refuses to write then. It is not a second redactor: a hit means the first layer missed a string.
  *
  * A replacement never looks like a secret again (`<secret:kind>`, `<redacted>`, `<env:NAME>`), so redacting twice
  * changes nothing and `leaks()` stays quiet on a redacted text.
+ *
+ * `harnessFiles()` does not redact. It tells the export which events are on a harness's private files (`~/.claude`,
+ * OpenCode's directories) – those stay in the run without their content.
  *
  * No imports – the callers hand in the directories, the home directory, the names and the environment.
  */
@@ -52,6 +57,23 @@ export const SECRET_PATTERNS: readonly SecretPattern[] = [
   },
 ];
 
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f-])";
+
+/**
+ * Session ids of the harnesses that are no ids of this run – in the content of a file, in another tool's output.
+ * Not every UUID: that would hit the ids in a project's test data. A first capture group is a prefix that stays.
+ * The same list replaces and, afterwards, checks.
+ */
+export const SESSION_PATTERNS: readonly SecretPattern[] = [
+  // OpenCode: the prefix says what it is
+  { kind: "opencode-session", re: /\bses_[0-9A-Za-z]{16,}/g },
+  // a UUID behind a key or flag that names a session: `"originSessionId": "…"`, `session_id=…`, `--resume …`
+  { kind: "session-key", re: new RegExp(`((?:session|resume)[\\w-]*(?:\\\\?["'])?\\s*[:=]?\\s*(?:\\\\?["'])?)${UUID}`, "gi") },
+  // a UUID that names a transcript: `<id>.jsonl`, `<id>/subagents/`
+  { kind: "session-file", re: new RegExp(`(?<![0-9a-f-])${UUID}(?=\\.jsonl\\b|[/\\\\]+subagents\\b)`, "gi") },
+];
+const UUID_ANY = new RegExp(`(?<![0-9a-f-])${UUID}`, "gi");
+
 export interface RedactContext {
   /** Working directories of the run – a path below one becomes relative. */
   directories: string[];
@@ -65,6 +87,8 @@ export interface RedactContext {
   extra: string[];
   /** Ids of the run in its harness (session, subagent) – they also turn up inside tool output. */
   ids?: string[];
+  /** Ids of other sessions this machine knows – a UUID among them goes wherever it stands. */
+  sessions?: string[];
   /** The environment whose secret values must not appear. */
   env: Record<string, string | undefined>;
 }
@@ -121,6 +145,7 @@ export function redactor(ctx: RedactContext): Redactor {
   const extraRes = unique(ctx.extra.filter((e) => e.trim() !== "")).sort((a, b) => b.length - a.length).map((e) => new RegExp(escape(e), "gi"));
   const idRes = unique((ctx.ids ?? []).filter((id) => id.length >= 6)).sort((a, b) => b.length - a.length).map((id) => new RegExp(escape(id), "g"));
   const envValues = secretEnv(ctx.env);
+  const sessions = new Set((ctx.sessions ?? []).map((s) => s.toLowerCase()));
 
   const text = (value: string): string => {
     let out = value;
@@ -132,6 +157,15 @@ export function redactor(ctx: RedactContext): Redactor {
     };
     for (const re of extraRes) swap(re, "extra", "<redacted>");
     for (const re of idRes) swap(re, "id", "<session>");
+    for (const { re } of SESSION_PATTERNS) swap(re, "id", (_m, keep) => `${typeof keep === "string" ? keep : ""}<session>`);
+    // not `swap`: it counts every match, and most UUIDs stay
+    if (sessions.size) {
+      out = out.replace(UUID_ANY, (m) => {
+        if (!sessions.has(m.toLowerCase())) return m;
+        counts.id += 1;
+        return "<session>";
+      });
+    }
     for (const { kind, re } of SECRET_PATTERNS) swap(re, "secret", (_m, keep) => `${typeof keep === "string" ? keep : ""}<secret:${kind}>`);
     for (const [name, secret] of envValues) {
       if (!out.includes(secret)) continue;
@@ -163,6 +197,29 @@ export function redactor(ctx: RedactContext): Redactor {
   return { text, deep, counts };
 }
 
+const HOME_ROOT = "(?:~|\\$HOME|\\$\\{HOME\\}|/(?:home|Users)/[^/\\s\"'`]+|/root|[A-Za-z]:\\\\+Users\\\\+[^\\\\/\\s\"'`]+)";
+const HARNESS_DIR = "(?:\\.claude(?:\\.json)?|\\.config[/\\\\]+opencode|\\.local[/\\\\]+(?:share|state)[/\\\\]+opencode|\\.cache[/\\\\]+opencode)";
+
+export interface HarnessFiles {
+  /** `path` is a file or directory of a harness – the value starts with it. */
+  is(path: string): boolean;
+  /** `text` names one somewhere – a shell command that reads or writes it. */
+  mentions(text: string): boolean;
+}
+
+/**
+ * The private files of the harnesses: `~/.claude` (memory, transcripts of every project, settings) and
+ * `~/.claude.json`, OpenCode's data, config, state and cache directories – below any home directory, however it is
+ * written (`~`, `$HOME`, `/home/<name>`, `C:\Users\<name>`) – and the directories in `roots` (where this machine
+ * keeps them when a variable moved them). A project's own `.claude/` is not among them: it is project content.
+ */
+export function harnessFiles(roots: string[]): HarnessFiles {
+  const sources = [`${HOME_ROOT}[/\\\\]+${HARNESS_DIR}(?![\\w-])`, ...unique(roots.filter((r) => r.length > 1)).map((r) => `${escape(r)}(?![\\w-])`)];
+  const atStart = sources.map((s) => new RegExp(`^\\s*${s}`));
+  const anywhere = sources.map((s) => new RegExp(`(?<![\\w.-])${s}`));
+  return { is: (path) => atStart.some((re) => re.test(path)), mentions: (text) => anywhere.some((re) => re.test(text)) };
+}
+
 export interface Leak {
   /** The pattern that matched – never the match itself. */
   kind: string;
@@ -176,6 +233,7 @@ export function leaks(value: unknown, env: Record<string, string | undefined> = 
   const envValues = secretEnv(env);
   const scan = (text: string, path: string): void => {
     for (const { kind, re } of SECRET_PATTERNS) if (text.search(re) >= 0) found.push({ kind, path });
+    for (const { kind, re } of SESSION_PATTERNS) if (text.search(re) >= 0) found.push({ kind, path });
     for (const [name, secret] of envValues) if (text.includes(secret)) found.push({ kind: `environment variable ${name}`, path });
   };
   const walk = (v: unknown, path: string): void => {

@@ -119,5 +119,10 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   happened, never how a consumer shows it. A new field is optional or raises `version`. The script stays out of
   `metrics/scripts/`: that directory is pre-approved in `ALLOW`, and a script that reads any local session and
   writes to a path of the caller's choice must not run for an agent without a prompt (`run-export.test.mjs`).
+  Version 2: `lib/run-commits.ts` is the only reader of a repository (`--repo`); a `git commit` in a shell command is
+  a `commit` event next to its `tool` event, matched by the printed hash, else by subject within the session's time
+  in every ref and the reflog (the call's commit before a later squash) – no match is flagged in `match`, never
+  guessed. Private harness files (`harnessFiles` in `lib/redact.ts`) are exported without content (`withheld`)
+  unless `--include-harness-files`; that option does not touch the redaction.
 - The installer prunes the retired workflow files named in `OBSOLETE` (only manifest-tracked, unmodified ones), so a
   removed agent disappears on upgrade without touching optional extras or user files.

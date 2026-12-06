@@ -4,9 +4,12 @@
  * The harness adapters read the session (`Adapter.record`); this file turns their streams into the document:
  *
  *   assemble   streams → run, streams, events (ordered, with start and duration, tokens per step and in total,
- *              time working apart from time waiting for the user)
+ *              time working apart from time waiting for the user). A `git commit` in a shell call is a `commit`
+ *              event next to the call's `tool` event – with its files and diffs when a repository is given. A call
+ *              on a private file of a harness (`harnessFiles`) keeps its place in the run, not its content.
  *   redact     every string that came from the session goes through `redact.ts` – nothing is exported around it
- *   clip       tool output and diffs are cut to a budget, *after* the redaction, so a secret is never cut in half
+ *   clip       tool output, shell commands and diffs are cut to a budget, *after* the redaction, so a secret is never
+ *              cut in half
  *   check      the document must fit `skills/metrics/schema/run-export.schema.json` and must not hold a known
  *              secret pattern any more – otherwise `RunExportError`. `writeRun` checks before it writes, so
  *              nothing reaches the disk around the gate
@@ -27,13 +30,20 @@ import { ROOT } from "./config.ts";
 import { schemaErrors } from "./json-schema.ts";
 import type { Interval, RecordedStream, Step, Tokens, WaitReason } from "./metrics.ts";
 import { addTokens, clip as clipIntervals, measure, mergeIntervals, subtract, zeroTokens } from "./metrics.ts";
-import type { RedactContext } from "./redact.ts";
-import type { Redactor } from "./redact.ts";
+import type { HarnessFiles, RedactContext, Redactor } from "./redact.ts";
 import { leaks, redactor } from "./redact.ts";
+import type { CommitFile, CommitLookup, CommitStats } from "./run-commits.ts";
+import { commitsOf } from "./run-commits.ts";
 
 export const RUN_FORMAT = "kataster.run";
-export const RUN_VERSION = 1;
+export const RUN_VERSION = 2;
 export const RUN_SCHEMA = join(ROOT, ".claude", "skills", "metrics", "schema", "run-export.schema.json");
+
+/** What stands where the path of a private harness file was. */
+export const HARNESS_FILE = "<harness-file>";
+
+/** How a `commit` event was matched to a commit in the repository. */
+export type CommitMatch = "hash" | "subject" | "not-found" | "no-repo";
 
 export type ToolKind = "shell" | "read" | "search" | "edit" | "write" | "web" | "subagent" | "question" | "other";
 
@@ -79,8 +89,10 @@ export type RunEvent = EventBase &
     | { type: "prompt"; text: string }
     | { type: "thinking" }
     | { type: "text"; text: string }
-    | { type: "tool"; tool: string; kind: ToolKind; command?: string; input?: Record<string, unknown>; status: "ok" | "error" | "unfinished"; output?: Clipped }
+    | { type: "tool"; tool: string; kind: ToolKind; command?: string; commandTruncated?: true; commandChars?: number; input?: Record<string, unknown>; status: "ok" | "error" | "unfinished"; output?: Clipped; withheld?: "harness-file" }
     | { type: "file-change"; tool: string; path: string; operation: "create" | "edit" | "write"; diff: string; truncated: boolean; additions: number; deletions: number; partial?: true }
+    | { type: "file-change"; tool: string; path: string; operation: "create" | "edit" | "write"; withheld: "harness-file" }
+    | { type: "commit"; subject?: string; message?: string; hash?: string; stats?: CommitStats; match: CommitMatch; files?: (CommitFile & { truncated: boolean })[] }
     | { type: "subagent-start"; tool: string; agent: string | null; agentType: string; description?: string; prompt: string }
     | { type: "subagent-end"; agent: string | null; status: "ok" | "error"; result?: Clipped }
     | { type: "wait"; reason: WaitReason }
@@ -121,10 +133,12 @@ export interface RunDocument {
 export interface Limits {
   /** Characters of one tool output (and of a subagent's result). */
   maxOutput: number;
-  /** Lines of one diff. */
+  /** Lines of one diff – of a file change, and of each file of a commit. */
   maxDiffLines: number;
+  /** Characters of one shell command. */
+  maxCommand: number;
 }
-export const DEFAULT_LIMITS: Limits = { maxOutput: 2000, maxDiffLines: 400 };
+export const DEFAULT_LIMITS: Limits = { maxOutput: 2000, maxDiffLines: 400, maxCommand: 1000 };
 
 /** A string inside a tool's input is shown, not replayed – a long one (a script, a query) is cut. */
 const MAX_INPUT_STRING = 400;
@@ -163,16 +177,26 @@ function waitsOf(stream: RecordedStream): { reason: WaitReason; span: Interval }
 
 type Draft = { ms: number; durationMs: number; order: number; response: string | null; stream: RecordedStream; type: string; rest: Record<string, unknown> };
 
+export interface AssembleOptions {
+  /** Looks a commit up in a repository (`--repo`); without it a commit event says `no-repo`. */
+  commits?: CommitLookup;
+  /** Tells the private files of the harnesses; without it nothing is withheld (`--include-harness-files`). */
+  harnessFiles?: HarnessFiles;
+}
+
 /**
  * The document of one run, complete and unredacted – `exportRun` is what a caller wants. `streams` is what
  * `Adapter.record` returned: the main stream and every subagent.
  */
-export function assemble(streams: RecordedStream[], generatorVersion: string): RunDocument {
+export function assemble(streams: RecordedStream[], generatorVersion: string, options: AssembleOptions = {}): RunDocument {
   if (!streams.length) throw new RunExportError("The run has no stream – nothing to export.");
   const main = streams.find((s) => s.parent === null) ?? streams[0];
   const ordered = [main, ...streams.filter((s) => s !== main).sort((a, b) => a.first - b.first)];
   const idOf = new Map<string, string>(ordered.map((s, i) => [s.key, i === 0 ? "main" : `sub-${i}`]));
   const byAgent = new Map<string, RecordedStream>(ordered.map((s) => [s.agent, s]));
+  // the time of the session – a commit is looked up within it
+  const start = Math.min(...ordered.map((s) => s.first));
+  const end = Math.max(...ordered.map((s) => s.last));
 
   const drafts: Draft[] = [];
   const add = (stream: RecordedStream, ms: number, durationMs: number, response: string | null, { type, ...rest }: { type: string } & Record<string, unknown>): void => {
@@ -224,6 +248,10 @@ export function assemble(streams: RecordedStream[], generatorVersion: string): R
     }
     if (step.changes.length) {
       for (const change of step.changes) {
+        if (options.harnessFiles?.is(change.path)) {
+          add(stream, step.ts, took, step.response, { type: "file-change", tool: step.tool, path: HARNESS_FILE, operation: change.operation, withheld: "harness-file" });
+          continue;
+        }
         add(stream, step.ts, took, step.response, {
           type: "file-change",
           tool: step.tool,
@@ -239,16 +267,44 @@ export function assemble(streams: RecordedStream[], generatorVersion: string): R
       return;
     }
     const { command, ...rest } = step.input;
-    const input = shortInput(kind === "shell" ? rest : step.input) as Record<string, unknown>;
+    const shell = kind === "shell";
+    const line = typeof command === "string" ? command : "";
+    const status = step.end === null ? "unfinished" : step.error ? "error" : "ok";
+    // A call on a private harness file keeps its place in the run, not its content. A shell command that names one
+    // is withheld as a whole: what it writes stands in the command itself.
+    const paths = shell ? [] : Object.entries(step.input).filter(([, value]) => typeof value === "string" && options.harnessFiles?.is(value));
+    if (paths.length || (shell && options.harnessFiles?.mentions(line))) {
+      add(stream, step.ts, took, step.response, {
+        type: "tool",
+        tool: step.tool,
+        kind,
+        ...(shell ? { command: HARNESS_FILE } : { input: Object.fromEntries(paths.map(([key]) => [key, HARNESS_FILE])) }),
+        status,
+        withheld: "harness-file",
+      });
+      return;
+    }
+    const input = shortInput(shell ? rest : step.input) as Record<string, unknown>;
     add(stream, step.ts, took, step.response, {
       type: "tool",
       tool: step.tool,
       kind,
-      ...(kind === "shell" ? { command: typeof command === "string" ? command : "" } : {}),
+      ...(shell ? { command: line } : {}),
       ...(Object.keys(input).length ? { input } : {}),
-      status: step.end === null ? "unfinished" : step.error ? "error" : "ok",
+      status,
       ...(step.output !== null ? { output: whole(step.output) } : {}),
     });
+    // A commit the call made is an event of its own, at the end of the call – the tool event stays.
+    if (!shell || step.end === null || step.error) return;
+    for (const commit of commitsOf(line, step.output ?? "")) {
+      const found = options.commits?.({ hash: commit.hash, subject: commit.subject, call: [step.ts, step.end], window: [start, end] }) ?? null;
+      add(stream, step.end, 0, step.response, {
+        type: "commit",
+        ...commit,
+        ...(found ? { subject: found.subject, message: found.message, hash: found.hash, stats: found.stats, files: found.files.map((file) => ({ ...file, truncated: false })) } : {}),
+        match: found ? found.by : options.commits ? "not-found" : "no-repo",
+      });
+    }
   }
 
   // One order for the whole run: by start, the main stream first, then as the harness recorded it.
@@ -269,8 +325,6 @@ export function assemble(streams: RecordedStream[], generatorVersion: string): R
     return { ...event, ...d.rest } as unknown as RunEvent;
   });
 
-  const start = Math.min(...ordered.map((s) => s.first));
-  const end = Math.max(...ordered.map((s) => s.last));
   // The run waits for the user while a stream waits and no stream works. A stream that only waits for its subagent
   // does not work – otherwise a subagent's permission prompt would count as the parent's working time.
   const waiting = mergeIntervals(ordered.flatMap((s) => s.waits));
@@ -312,7 +366,7 @@ export function assemble(streams: RecordedStream[], generatorVersion: string): R
 }
 
 /** What the exporter itself wrote into an event – ids, enums, times. Never text from the session, so never redacted. */
-const OWN_FIELDS = ["type", "stream", "at", "kind", "status", "operation", "reason", "agent"] as const;
+const OWN_FIELDS = ["type", "stream", "at", "kind", "status", "operation", "reason", "agent", "match", "withheld", "hash"] as const;
 
 /**
  * The document with every string from the session redacted, keys of a tool's input included. The exporter's own
@@ -339,12 +393,72 @@ function clipText(text: string, max: number): Clipped {
   return { text: `${text.slice(0, head)}\n…\n${text.slice(text.length - (max - head))}`, truncated: true, ...full };
 }
 
-/** Cuts tool output and diffs to their budget and counts what the whole text had. Changes `doc`. */
+const HEREDOC_OPEN = /<<-?\s*(['"]?)([A-Za-z_][\w-]*)\1/;
+
+/** One line within `max` characters: its beginning and its end around ` … `. */
+function clipLine(line: string, max: number): string {
+  if (line.length <= max) return line;
+  const head = Math.ceil(max * 0.6);
+  return `${line.slice(0, head)} … ${line.slice(line.length - (max - head))}`;
+}
+
+/** A shell command within about `max` characters: the body of a heredoc or an inline script goes first. */
+export function clipCommand(command: string, max: number): { text: string; truncated: boolean; chars: number } {
+  if (command.length <= max) return { text: command, truncated: false, chars: command.length };
+  const lines = command.split("\n");
+  if (lines.length === 1) return { text: clipLine(command, max), truncated: true, chars: command.length };
+  // head: up to and including the line that opens the first heredoc (else the first line);
+  // tail: from the heredoc's end tag on (else the last line); the body is what gets cut first
+  const open = lines.findIndex((l) => HEREDOC_OPEN.test(l));
+  let headEnd = 1;
+  let tailStart = lines.length - 1;
+  if (open >= 0) {
+    const tag = HEREDOC_OPEN.exec(lines[open])?.[2];
+    const close = lines.findIndex((l, i) => i > open && l.replace(/^\t+/, "").trim() === tag);
+    headEnd = open + 1;
+    tailStart = close >= 0 ? close : lines.length;
+  }
+  const head = lines.slice(0, headEnd).join("\n");
+  const tail = lines.slice(tailStart).join("\n");
+  const body = lines.slice(headEnd, tailStart);
+  const budget = max - head.length - tail.length;
+  if (budget < 0) {
+    // the frame alone is over the budget: the first line stays (cut if it must be), the rest goes
+    return { text: `${clipLine(lines[0], max)}\n…`, truncated: true, chars: command.length };
+  }
+  const first: string[] = [];
+  const last: string[] = [];
+  let used = 0;
+  for (const line of body) {
+    if (used + line.length + 1 > budget * 0.6) break;
+    first.push(line);
+    used += line.length + 1;
+  }
+  for (let i = body.length - 1; i >= first.length; i--) {
+    if (used + body[i].length + 1 > budget) break;
+    last.unshift(body[i]);
+    used += body[i].length + 1;
+  }
+  return { text: [head, ...first, "…", ...last, ...(tail ? [tail] : [])].join("\n"), truncated: true, chars: command.length };
+}
+
+/** Cuts tool output, shell commands and diffs to their budget and counts what the whole text had. Changes `doc`. */
 export function clip(doc: RunDocument, limits: Limits = DEFAULT_LIMITS): RunDocument {
   for (const e of doc.events) {
     if (e.type === "tool" && e.output) e.output = clipText(e.output.text, limits.maxOutput);
+    if (e.type === "tool" && e.command !== undefined && !e.withheld) {
+      const cut = clipCommand(e.command, limits.maxCommand);
+      if (cut.truncated) Object.assign(e, { command: cut.text, commandTruncated: true, commandChars: cut.chars });
+    }
     if (e.type === "subagent-end" && e.result) e.result = clipText(e.result.text, limits.maxOutput);
-    if (e.type !== "file-change") continue;
+    if (e.type === "commit") {
+      for (const file of e.files ?? []) {
+        const lines = file.diff.split("\n");
+        file.truncated = lines.length > limits.maxDiffLines;
+        if (file.truncated) file.diff = lines.slice(0, limits.maxDiffLines).join("\n");
+      }
+    }
+    if (e.type !== "file-change" || !("diff" in e)) continue;
     const lines = e.diff.split("\n");
     e.additions = lines.filter((l) => l.startsWith("+") && !l.startsWith("+++ ")).length;
     e.deletions = lines.filter((l) => l.startsWith("-") && !l.startsWith("--- ")).length;
@@ -377,14 +491,28 @@ export interface ExportResult {
   document: RunDocument;
   /** How often each kind of redaction happened. */
   redactions: Record<string, number>;
+  /** The commits of the run, and how many of them brought their diff. */
+  commits: { total: number; withDiff: number };
+  /** Events on private harness files that were exported without content. */
+  withheld: number;
 }
 
 /** Streams → the document: assembled, redacted and clipped. `writeRun` is the only way it becomes a file. */
-export function exportRun(streams: RecordedStream[], options: { generatorVersion: string; redact: Omit<RedactContext, "directories" | "ids">; limits?: Limits }): ExportResult {
+export function exportRun(
+  streams: RecordedStream[],
+  options: { generatorVersion: string; redact: Omit<RedactContext, "directories" | "ids">; limits?: Limits } & AssembleOptions,
+): ExportResult {
   const ids = streams.flatMap((s) => [s.run, s.session, s.agent]).filter((id) => id !== "main");
   const redact = redactor({ ...options.redact, directories: streams.flatMap((s) => s.directories), ids });
-  const document = clip(redactRun(assemble(streams, options.generatorVersion), redact), options.limits);
-  return { document, redactions: redact.counts };
+  const assembled = assemble(streams, options.generatorVersion, { commits: options.commits, harnessFiles: options.harnessFiles });
+  const document = clip(redactRun(assembled, redact), options.limits);
+  const commits = document.events.filter((e): e is Extract<RunEvent, { type: "commit" }> => e.type === "commit");
+  return {
+    document,
+    redactions: redact.counts,
+    commits: { total: commits.length, withDiff: commits.filter((e) => e.files).length },
+    withheld: document.events.filter((e) => "withheld" in e).length,
+  };
 }
 
 /**
