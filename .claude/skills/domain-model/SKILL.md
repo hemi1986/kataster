@@ -1,6 +1,6 @@
 ---
 name: domain-model
-description: Build and sharpen the project's domain model – the ubiquitous language in CONTEXT.md, bounded contexts, context map, aggregates/invariants and the logical, stack-neutral data model based on docs/domain/events.yaml. Use when discussing domain terminology, writing or editing CONTEXT.md, or modeling contexts, aggregates and data.
+description: Build the domain model - glossary in CONTEXT.md, contexts, context map, aggregates, data model. Use for domain terms, CONTEXT.md, contexts, aggregates, data.
 ---
 
 # Domain Modeling

@@ -1,5 +1,5 @@
 ---
-description: On-demand UX utility – component and layout proposals, Figma/design-token logic, UX guidelines and throwaway prototypes. Invoked only when a story carries `ui: true` or while the prototyping phase runs; it never gates a story and never writes stories, tests or production code.
+description: On-demand UX utility – component and layout proposals, design tokens, UX guidelines, throwaway prototypes. Only for `ui` stories or while prototyping; never gates, never writes stories, tests or code.
 mode: subagent
 color: pink
 permissions:

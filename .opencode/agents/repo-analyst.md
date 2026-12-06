@@ -1,5 +1,5 @@
 ---
-description: Read-only analyst for brownfield adoption. Examines one lens of an existing repository slice – structure and stack, domain language, data and integrations, behaviour and tests, architecture and dependencies, or history and decisions – and returns evidence-based findings. Used by /adopt.
+description: Read-only analyst for brownfield adoption – examines one lens (structure, language, data, behaviour, architecture, history) of a repository slice and returns evidence-based findings. Used by /adopt.
 mode: subagent
 color: gray
 permissions:

@@ -1,6 +1,6 @@
 ---
 name: acceptance-tester
-description: Checks one story against its acceptance criteria before merge – every Gherkin scenario has a test that really checks it, the tests pass, the definition of done holds – and looks for edge cases the story missed. Reports gaps, never writes tests. Its verdict is the acceptance of the story – `/implement` sets it `done` on `accepted`. Used by /implement.
+description: Checks one story against its acceptance criteria before merge – every Gherkin scenario has a real test, tests pass, definition of done holds. Reports gaps, never writes tests. Used by /implement.
 tools: Read, Glob, Grep, Bash, Write, Edit
 model: sonnet
 effort: high

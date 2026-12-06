@@ -1,6 +1,6 @@
 ---
 name: user-stories
-description: Rules, format and splitting patterns for stories, chores, tasks, spikes and tech tasks in docs/stories/ – frontmatter, the 1-command rule, three spec lenses, Gherkin, status workflow, the deterministic spec linter, and the local mirror when a Jira or GitHub tracker is configured.
+description: Format, rules and splitting of stories, chores, tasks, spikes in docs/stories/ - 1-command rule, Gherkin, status, linter. Use when writing or splitting stories.
 ---
 
 # User Stories

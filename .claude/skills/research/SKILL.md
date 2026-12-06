@@ -1,6 +1,6 @@
 ---
 name: research
-description: Research one cross-cutting question before grilling – check existing research and its expiry, dispatch the read-only researcher for current primary sources, persist its findings verbatim in docs/research/<topic>.md, and cite them in stories. Evidence, not a specification.
+description: Research one cross-cutting question with the read-only researcher; findings go to docs/research/<topic>.md. Use for external facts a story depends on.
 argument-hint: "<question>"
 ---
 

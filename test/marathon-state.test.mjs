@@ -1201,8 +1201,10 @@ test("both harnesses ship the marathon: one skill, a command that only loads it,
   assert.ok(settings.permissions.allow.some((entry) => /^Bash\((.+)\)$/.test(entry) && covers(/^Bash\((.+)\)$/.exec(entry)[1])), "Claude Code");
   const config = parseJsonc(readFileSync(join(dir, ".opencode/opencode.jsonc"), "utf8"));
   assert.ok(config.permissions.some((rule) => rule.action === "shell" && rule.effect === "allow" && covers(rule.resource)), "OpenCode");
-  // The agents block of AGENTS.md names the run.
-  assert.match(readFileSync(join(dir, "AGENTS.md"), "utf8"), /\*\*Marathon:\*\* `\/marathon`/);
+  // The agents block of AGENTS.md names the run and the one writer of its state.
+  const agents = readFileSync(join(dir, "AGENTS.md"), "utf8");
+  assert.match(agents, /\*\*Workflows:\*\*.*`\/marathon`/);
+  assert.match(agents, /`marathon\.json` changes only through `marathon-state\.ts`/);
 });
 
 // --------------------------------------------------------------------------

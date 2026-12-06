@@ -1,6 +1,6 @@
 ---
 name: metrics
-description: Story metrics – phase markers (`story-metrics.ts mark`), where tokens, cost and time per story come from in Claude Code and OpenCode, how feature-level spec cost is split across stories, and the report (`story-metrics.ts report`). Use when a workflow skill tells you to mark a phase, or when the user asks what a story or feature cost. Also the run export: one session as a redacted JSON file (`export-run.ts`).
+description: Story metrics - phase markers, tokens, cost and time per story, report, run export. Use when a skill says to mark a phase, or when asked what a story cost.
 ---
 
 # Story Metrics

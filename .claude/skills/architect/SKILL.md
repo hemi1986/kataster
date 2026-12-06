@@ -1,6 +1,6 @@
 ---
 name: architect
-description: Build and sharpen the project's architecture and record decisions as ADRs in docs/adr/ (incl. the tech stack decision). Use when discussing architectural shape, integration between bounded contexts, technology choices, or when recording or editing an ADR.
+description: Shape the architecture and record decisions (incl. tech stack) as ADRs in docs/adr/. Use for architectural shape, context integration, technology choices, ADRs.
 ---
 
 # Architecture
