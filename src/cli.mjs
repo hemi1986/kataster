@@ -454,6 +454,36 @@ function validStoryBranch(raw) {
   return parts.length === 2 && parts.every((p) => /^[A-Za-z0-9._/-]*$/.test(p)) && !/\.\.|\/\/|^[/.-]|\/\.|\.lock(\/|$)|[/.]$/.test(raw);
 }
 
+/** The rule of a `glossary` path – keep it in step with `validGlossaryPath` in `.claude/lib/config.ts`. */
+function validGlossaryPath(entry) {
+  return !/^([/\\~]|[A-Za-z]:)/.test(entry) && !entry.split(/[/\\]/).includes("..");
+}
+
+/**
+ * The glossary files of `glossary` in the profile (default `CONTEXT.md`) and what is wrong with them: entries that are
+ * not a path inside the repository, listed files that do not exist, and files `CONTEXT.md` imports (`Imports: <path>`)
+ * that the list leaves out – the context pack and the language check would not read them.
+ */
+function glossaryFindings(root, profile) {
+  const raw = profile?.glossary;
+  const entries = raw === undefined || raw === null ? [] : Array.isArray(raw) ? raw : [raw];
+  const text = (entry) => (typeof entry === "string" ? entry.trim() : "");
+  const invalid = entries.filter((entry) => !text(entry) || !validGlossaryPath(text(entry)));
+  const valid = entries.map(text).filter((entry) => entry && validGlossaryPath(entry));
+  const paths = valid.length ? valid : ["CONTEXT.md"];
+  const norm = (path) => path.replaceAll("\\", "/").replace(/^\.\//, "");
+  const missing = valid.filter((path) => !existsSync(join(root, path)));
+  const context = join(root, "CONTEXT.md");
+  const imported = existsSync(context)
+    ? [...readFileSync(context, "utf8").matchAll(/^Imports:[ \t]*(.+)$/gm)]
+        .flatMap((m) => m[1].split(","))
+        .map((item) => norm(item.trim().replace(/^`|`$/g, "")))
+        .filter(Boolean)
+    : [];
+  const unlisted = imported.filter((path) => !paths.map(norm).includes(path));
+  return { invalid, paths, missing, unlisted, set: entries.length > 0 };
+}
+
 function doctor(options) {
   const root = resolve(options._[1] ?? ".");
   const checks = [];
@@ -491,6 +521,24 @@ function doctor(options) {
       ? storyBranch
       : `repo.storyBranch ${JSON.stringify(storyBranch)} is not valid, '{story}' applies – {story} once, otherwise letters, digits and . _ / - (no '..' or '//', no leading '/' or '-', no trailing '/' or '.', no part that starts with '.' or ends with '.lock')`,
   );
+
+  const glossary = glossaryFindings(root, profile);
+  add(
+    "Glossary files",
+    glossary.invalid.length === 0,
+    glossary.invalid.length
+      ? `glossary ${glossary.invalid.map((entry) => JSON.stringify(entry)).join(", ")} is not a path inside the repository – ${glossary.paths.join(", ")} applies`
+      : glossary.paths.join(", "),
+  );
+  if (glossary.missing.length) add("Glossary files exist", false, `${glossary.missing.join(", ")} listed in glossary but not found`, { warn: true });
+  if (glossary.unlisted.length) {
+    add(
+      "Glossary imports are listed",
+      false,
+      `CONTEXT.md imports ${glossary.unlisted.join(", ")}, which \`glossary\` in .claude/project.json does not list – the context pack and the language check do not read it; set "glossary": ${JSON.stringify([...new Set(["CONTEXT.md", ...glossary.paths, ...glossary.unlisted])])}`,
+      { warn: true },
+    );
+  }
 
   const agentNames = shippedAgents();
   const agentProblems = agentSettingProblems(profile?.agents, agentNames);

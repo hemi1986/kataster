@@ -55,7 +55,9 @@ run. Commit `docs/stories/metrics/` with the step's commit, unless the project k
 3. Mark `kontext start`, then `node .claude/skills/implement/scripts/story-context.ts ST-NNN` – the context pack:
    story, exact test titles, dependencies, events/commands/rules/invariants, glossary, data model, ADRs, research
    sources. Read it completely;
-   it is your source, not memory. When a scenario depends on a cited finding, read the research file listed under
+   it is your source, not memory. A decided hotspot is one line (`HS-n` and the first sentence of its resolution) and
+   an ADR the story does not name is one line (superseded ones are not listed); the full text is in `events.yaml`
+   and `docs/adr/` when a scenario depends on it. When a scenario depends on a cited finding, read the research file listed under
    `## Research sources` – findings are evidence, not a specification. If an aggregate in the pack has
    `status: unresolved`, stop: the consistency boundary is not settled, so the story goes back to `review` instead
    of being decided in code.

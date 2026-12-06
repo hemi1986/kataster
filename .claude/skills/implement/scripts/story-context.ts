@@ -7,10 +7,10 @@
  *   - dependencies and their status
  *   - from events.yaml: linked events, the commands producing them (with rules), their aggregates (with invariants),
  *     policies triggered by the events, every other ID the story mentions (read models, policies, hotspots, …)
- *     and the hotspots referring to any of these
- *   - glossary entries of every CONTEXT.md term the story uses
- *   - the data model sections of the aggregates involved
- *   - ADRs: those the story mentions in full, the others as a list
+ *     and the hotspots referring to any of these – an open hotspot in full, a decided one as one line
+ *   - glossary entries of every term the story uses, from the files of `glossary` in project.json (CONTEXT.md)
+ *   - the data model block of the story's aggregate
+ *   - ADRs: those the story mentions in full, the others that still bind as a list
  *   - answered open questions about the story
  *
  * Usage: node story-context.ts ST-010 [> file]
@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { stringify } from "yaml";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
+import * as pack from "../../../lib/pack.ts";
 import * as research from "../../../lib/research.ts";
 import { storyBranch } from "../../../lib/worker.ts";
 
@@ -114,26 +115,33 @@ if (model) {
   const ids = new Set(picked.keys());
   for (const h of items("hotspots")) if (list(h.refs).some((r) => ids.has(r))) pick(h.id);
 
+  // An open hotspot is a question the implementation must not decide: it stays in full. A decided one is a line.
+  const { open: openHotspots, resolved: resolvedHotspots } = pack.splitHotspots([...picked.values()].filter((x) => x.id.startsWith("HS-")));
+  const hidden = new Set([...picked.values()].filter((x) => x.id.startsWith("HS-") && !openHotspots.includes(x)).map((x) => x.id));
   const order = ["EVT", "CMD", "AGG", "POL", "RM", "ACT", "EXT", "HS"];
-  const sorted = [...picked.values()].sort(
-    (a, b) => order.indexOf(a.id.split("-")[0]) - order.indexOf(b.id.split("-")[0]) || a.id.localeCompare(b.id),
-  );
-  out.push("## Event storming model (`docs/domain/events.yaml`)", "", "```yaml", stringify(sorted, { lineWidth: 0 }).trimEnd(), "```", "");
+  const sorted = [...picked.values()]
+    .filter((x) => !hidden.has(x.id))
+    .sort((a, b) => order.indexOf(a.id.split("-")[0]) - order.indexOf(b.id.split("-")[0]) || a.id.localeCompare(b.id));
+  out.push("## Event storming model (`docs/domain/events.yaml`)", "");
+  if (sorted.length) out.push("```yaml", stringify(sorted, { lineWidth: 0 }).trimEnd(), "```", "");
+  if (resolvedHotspots.length) {
+    out.push(
+      "### Resolved hotspots (decisions)",
+      "",
+      ...resolvedHotspots,
+      "",
+      "Full text: `docs/domain/events.yaml` (the hotspot by its ID).",
+      "",
+    );
+  }
 }
 
-// Glossary
-const glossary = read(join(d.ROOT, "CONTEXT.md"));
-if (glossary) {
-  const entries: string[] = [];
-  const blocks = glossary.split(/\n(?=\*\*[^*]+\*\*:?\s*\n)/);
-  const lowerStory = storyText.toLowerCase();
-  for (const block of blocks.slice(1)) {
-    const term = /^\*\*(.+?)\*\*/.exec(block)?.[1].replace(/:$/, "");
-    if (!term) continue;
-    const re = new RegExp(`\\b${term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i");
-    if (re.test(lowerStory)) entries.push(block.split(/\n(?=#)/)[0].trim());
-  }
-  if (entries.length) out.push("## Glossary (`CONTEXT.md`, terms used by the story)", "", ...entries.flatMap((x) => [x, ""]));
+// Glossary: every file of `glossary` in project.json (default CONTEXT.md), the terms the story uses
+const glossaryFiles = e.glossaryFiles();
+const glossaryHits = glossaryFiles.flatMap((file) => pack.usedGlossaryEntries(pack.glossaryEntries(read(file)), storyText));
+if (glossaryHits.length) {
+  const names = glossaryFiles.map((file) => `\`${d.rel(file)}\``).join(", ");
+  out.push(`## Glossary (${names}, terms used by the story)`, "", ...glossaryHits.flatMap((x) => [x, ""]));
 }
 
 // Context maps: the target says where the story belongs, the as-is map says what the code does today.
@@ -142,23 +150,12 @@ if (typeof story.meta.context === "string") contextIds.add(story.meta.context);
 for (const match of storyText.matchAll(/\bBC-[A-Za-z0-9]+\b/g)) contextIds.add(match[0]);
 
 function contextBlocks(path: string): string[] {
-  const text = read(path);
-  if (!text) return [];
-  const lines = text.split("\n");
-  const out: string[] = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const match = /^(#{2,4})\s+(BC-[A-Za-z0-9]+)\b/.exec(lines[i]);
-    if (!match || !contextIds.has(match[2])) continue;
-    const level = match[1].length;
-    const block = [lines[i]];
-    for (let j = i + 1; j < lines.length; j += 1) {
-      const heading = /^(#{1,6})\s+/.exec(lines[j]);
-      if (heading && heading[1].length <= level) break;
-      block.push(lines[j]);
-    }
-    out.push(block.join("\n").trim());
-  }
-  return out;
+  return pack
+    .headingBlocks(read(path), (title) => {
+      const bc = /^(BC-[A-Za-z0-9]+)\b/.exec(title)?.[1];
+      return bc !== undefined && contextIds.has(bc);
+    })
+    .map((b) => b.text);
 }
 
 const targetBlocks = contextBlocks(join(d.ROOT, "docs", "domain", "context-map.md"));
@@ -169,31 +166,34 @@ if (targetBlocks.length || asIsBlocks.length) {
   if (asIsBlocks.length) out.push("### As-is (`docs/domain/context-map.as-is.md`)", "", ...asIsBlocks.flatMap((block) => [block, ""]));
 }
 
-// Data model
-const dataModel = read(join(d.ROOT, "docs", "architecture", "data-model.md"));
-if (dataModel && aggregates.size) {
-  const secs = dataModel.split(/\n(?=## )/);
-  const hits = secs.filter((s) => [...aggregates].some((a) => s.split("\n")[0].includes(`\`${a}\``)));
-  if (hits.length) out.push("## Data model (`docs/architecture/data-model.md`)", "", ...hits.flatMap((s) => [s.trim().replace(/^## /, "### "), ""]));
-}
+// Data model: the block of the story's aggregate; a task story names its aggregates in the text. Both layouts of the
+// templates are read (`### AGG-… – name` under `## Aggregates`, `## Name (`AGG-…`)`).
+const dataModelIds = new Set<string>();
+if (typeof story.meta.aggregate === "string") dataModelIds.add(story.meta.aggregate);
+if (!d.isDomain(story.meta)) for (const m of storyText.matchAll(/\bAGG-[A-Za-z0-9]+\b/g)) dataModelIds.add(m[0]);
+const dataModelHits = pack.dataModelBlocks(read(join(d.ROOT, "docs", "architecture", "data-model.md")), dataModelIds.size ? dataModelIds : aggregates);
+if (dataModelHits.length) out.push("## Data model (`docs/architecture/data-model.md`)", "", ...dataModelHits.flatMap((block) => [block, ""]));
 
-// ADRs
+// ADRs: one line each for those that still bind; the ones the story names in full. Retired ones are not listed.
 const adrDir = join(d.ROOT, "docs", "adr");
 if (existsSync(adrDir)) {
-  const adrs = readdirSync(adrDir).filter((f) => /^\d{4}-.*\.md$/.test(f)).sort();
-  const mentioned = adrs.filter((f) => {
-    const n = f.slice(0, 4);
-    return storyText.includes(f) || new RegExp(`\\bADR[ -]?${n}\\b`).test(storyText);
-  });
-  out.push("## ADRs (`docs/adr/`)", "");
-  for (const f of adrs) {
-    const text = read(join(adrDir, f));
-    const title = /^# (.+)$/m.exec(text)?.[1] ?? f;
-    const status = /^status:\s*(.+)$/m.exec(text)?.[1] ?? "?";
-    out.push(`- \`${f}\` – ${title} – ${status}${mentioned.includes(f) ? " – **mentioned by the story, full text below**" : ""}`);
+  const files = readdirSync(adrDir).filter((f) => /^\d{4}-.*\.md$/.test(f)).sort();
+  const mentioned = new Set(
+    files.filter((f) => storyText.includes(f) || new RegExp(`\\bADR[ -]?${pack.adrNumber(f)}\\b`).test(storyText)),
+  );
+  const info = (f: string): pack.AdrInfo => {
+    const text = read(join(adrDir, f)).replaceAll("\r\n", "\n");
+    const front = text.startsWith("---\n") ? text.slice(4, text.indexOf("\n---", 4)) : "";
+    return {
+      file: f,
+      title: /^# (.+)$/m.exec(text)?.[1] ?? f,
+      status: /^status:\s*(.+)$/m.exec(front)?.[1].trim().replace(/^["']|["']$/g, "") ?? "",
+    };
+  };
+  out.push("## ADRs (`docs/adr/`)", "", ...pack.adrListLines(files.map(info), mentioned), "");
+  for (const f of files.filter((x) => mentioned.has(x))) {
+    out.push(`### ${f}`, "", read(join(adrDir, f)).replace(/^---[\s\S]*?---\n/, "").trim().replace(/^# .*\n/, ""), "");
   }
-  out.push("");
-  for (const f of mentioned) out.push(`### ${f}`, "", read(join(adrDir, f)).replace(/^---[\s\S]*?---\n/, "").trim().replace(/^# .*\n/, ""), "");
 }
 
 // Open questions
