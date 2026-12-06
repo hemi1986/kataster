@@ -12,6 +12,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
+import { glossaryPaths } from "./config.ts";
 import * as d from "./discovery.ts";
 import * as research from "./research.ts";
 
@@ -587,24 +588,31 @@ export interface Glossary {
   avoid: { word: string; preferred: string }[];
 }
 
+/** The glossary files of the project (`glossary` in `.claude/project.json`, default `CONTEXT.md`) that exist. */
+export function glossaryFiles(): string[] {
+  return glossaryPaths()
+    .map((p) => join(d.ROOT, p))
+    .filter((p) => existsSync(p));
+}
+
 export function loadGlossary(): Glossary {
-  const path = join(d.ROOT, "CONTEXT.md");
   const terms: string[] = [];
   const avoid: { word: string; preferred: string }[] = [];
-  if (!existsSync(path)) return { terms, avoid };
-  let current = "";
-  for (const line of readFileSync(path, "utf8").split("\n")) {
-    const t = /^\*\*(.+?)\*\*:?\s*$/.exec(line);
-    if (t) {
-      current = t[1].replace(/:$/, "").trim();
-      terms.push(current.toLowerCase());
-      continue;
-    }
-    const a = /^_Avoid_:\s*(.+)$/.exec(line);
-    if (a && current) {
-      for (const raw of a[1].replace(/\([^)]*\)/g, "").split(",")) {
-        const word = raw.trim().toLowerCase();
-        if (word) avoid.push({ word, preferred: current });
+  for (const path of glossaryFiles()) {
+    let current = "";
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      const t = /^\*\*(.+?)\*\*:?\s*$/.exec(line);
+      if (t) {
+        current = t[1].replace(/:$/, "").trim();
+        terms.push(current.toLowerCase());
+        continue;
+      }
+      const a = /^_Avoid_:\s*(.+)$/.exec(line);
+      if (a && current) {
+        for (const raw of a[1].replace(/\([^)]*\)/g, "").split(",")) {
+          const word = raw.trim().toLowerCase();
+          if (word) avoid.push({ word, preferred: current });
+        }
       }
     }
   }

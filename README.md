@@ -316,6 +316,7 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
   "commands": { "lint": "npm run lint", "typecheck": "npm run typecheck", "test": "npm test" },
   "review": { "preview": "vercel", "pullRequest": "gh" },
   "artifacts": { "commitReviews": true, "commitMetrics": true },
+  "glossary": ["CONTEXT.md", "docs/glossary.md"], // optional, default ["CONTEXT.md"]
   "backlog": {
     "provider": "local",
     "github": { "repo": "", "labelPrefix": "kataster" },
@@ -343,6 +344,12 @@ story's file name without `.md`, in lower case: the default `"{story}"` gives `s
 letters, digits and `. _ / -`, without `..` or `//`, a leading `/` or `-`, a trailing `/` or `.`, or a part between
 slashes that starts with `.` or ends with `.lock`; anything else counts as not set, and `doctor` fails on it. Change it between stories: a story already in progress is looked
 for under the new name, and its branch is not found.
+
+`glossary` lists the files that hold the project's glossary, as paths inside the repository. The context pack
+(`story-context.ts`) and the language check (`check-language.ts`) read every one of them in the `**Term**:` format of
+`CONTEXT.md`. The default is `["CONTEXT.md"]`, which is what earlier versions read. A project whose `CONTEXT.md` imports
+a shared product glossary (`Imports: docs/glossary.md`) lists both files; `doctor` warns when an `Imports:` line names a
+file the list leaves out. Adding a file makes the pack larger by the entries of the terms a story uses.
 
 `artifacts` says whether the review files (`docs/reviews/`) and the story metrics (`docs/stories/metrics/`) are
 committed. Both default to `true`. `false` keeps the directory local: git ignores it, nothing in the workflow commits

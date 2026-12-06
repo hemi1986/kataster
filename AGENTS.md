@@ -124,6 +124,12 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   in every ref and the reflog (the call's commit before a later squash) – no match is flagged in `match`, never
   guessed. Private harness files (`harnessFiles` in `lib/redact.ts`) are exported without content (`withheld`)
   unless `--include-harness-files`; that option does not touch the redaction.
+- **Context pack:** `story-context.ts` keeps what an implementation needs and points to the rest; `lib/pack.ts` holds
+  the pure parts. An open hotspot is whole, a decided one is `HS-n` and the first sentence of its resolution; an ADR is
+  one line and a superseded, rejected or deprecated one is left out (counted) unless the story names it; the data model
+  is the block of the story's aggregate, found by the ID in a `##`–`####` heading (both layouts of the templates). The
+  glossary files are `glossary` in `project.json` (`glossaryPaths` in `lib/config.ts`, default `["CONTEXT.md"]`; the
+  pack and `check-language.ts` read them all); `doctor` has a copy of the path rule in `src/cli.mjs` – change both.
 - **Agent model and effort:** every Claude Code agent pins `model` and `effort` in its frontmatter (never `inherit`,
   never `max`; table in the README, checked by `test/agent-settings.test.mjs`). A project overrides only these two
   through `agents` in `project.json`: `src/agent-settings.mjs` renders them into the file as `copyWorkflowDirs` copies

@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+**The context pack carries less that is settled and what it promised.** `story-context.ts` (the pack every worker,
+`code-reviewer` and `acceptance-tester` reads) changes in four places; nothing else in the workflow moves.
+
+- **Decided hotspots are one line.** An open hotspot stays whole in the YAML block. A hotspot with `status: resolved`
+  is listed under *Resolved hotspots (decisions)* as `HS-n – <first sentence of the resolution>` (up to the first
+  `. ` or `; `, at most 200 characters), with a pointer to `docs/domain/events.yaml` for the full text.
+- **The ADR list leaves out what no longer binds.** One line per ADR (`NNNN Title`, `(proposed)` when it is not
+  accepted, `– full text below` when the story names it) behind one `Files: docs/adr/NNNN-*.md` line. A superseded,
+  rejected or deprecated ADR is not listed, and the line says how many are left out; one the story names is listed
+  and quoted as before.
+- **The data model finally arrives.** The filter wanted a `##` heading with the ID in backticks, which only the
+  template in `.claude/skills/domain-model/templates/` produced, while the installed `docs/architecture/data-model.md`
+  uses `### AGG-… – name` under `## Aggregates`. The pack now takes the block of the story's `aggregate` (of a task
+  story: the `AGG-` IDs its text names) from a heading of level 2 to 4 that holds the ID, with or without backticks.
+  The template is aligned with the installed one; existing data models of either layout work as they are.
+- **New key `glossary` in `.claude/project.json`:** the files that hold the glossary, default `["CONTEXT.md"]` – what
+  was read before, so nothing changes until you set it. The pack and `check-language.ts` read every listed file in
+  the `**Term**:` format. A project whose `CONTEXT.md` says `Imports: docs/glossary.md` lists both files; before, the
+  imported terms were invisible to the pack and the language check.
+
+**Upgrade:** `kataster upgrade` adds `.claude/lib/pack.ts` and updates `story-context.ts`, `config.ts`,
+`engineering.ts`, `domain-model/SKILL.md`, its data model template and `implement/SKILL.md`; a file you changed is a
+conflict as usual. `project.json` and your docs are not touched and there is nothing to migrate. If `CONTEXT.md`
+imports a glossary, `kataster doctor` now warns that `glossary` does not list it – add the key if you want the
+imported terms in the pack. Mind the cost: the entries of every term a story uses make the pack longer (about 600
+words for a domain story in a project with 230 terms), which the other changes of this entry do not make up for.
+
+**Measured** on a copy of a 145-story project, 64 of them domain stories: the pack is 10 % shorter in words and 15 % in
+characters (domain stories: 4,049 → 3,644 words); the hotspot lines save 554 words per domain story, the ADR list 232,
+the data model block adds 381. With the glossary of that project listed the pack is 6 % longer in words and as long as
+before in characters. `docs/analysis/kontext-ansatz-b1.md` has the method and the numbers.
+
 **Behaviour change:** the agents no longer inherit the model of the session. `story-worker` had `model: inherit`
 and so ran on whatever the session ran on; no agent set an effort level, so each ran at the session's. Every
 Claude Code agent now pins both. `kataster upgrade` replaces the agent files; a project that edited one gets the usual

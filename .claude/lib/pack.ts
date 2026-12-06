@@ -1,0 +1,158 @@
+/**
+ * Pure helpers of the context pack (`skills/implement/scripts/story-context.ts`): they work on text and plain
+ * objects, read no file and know no project root, so a test can call them with a fixture.
+ *
+ * The pack keeps what the implementation needs and points to the rest: a decided hotspot is one line, an ADR the
+ * story does not name is one line, a data model or context map is the block of the story's own aggregate or context.
+ * Nothing is dropped without a pointer to where the full text is.
+ *
+ * Same rules as the rest of the payload: Node >= 22.18, erasable TypeScript only, no imports.
+ */
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Obj = Record<string, any>;
+
+/** The longest sentence the pack quotes. */
+export const SENTENCE_MAX = 200;
+
+/**
+ * The first sentence of a text: up to the first `. `, `; ` or line end, whichever comes first (`e.g. `, `i.e. ` and
+ * `vs. ` do not end it), without the closing `.` or `;`. A sentence longer than `max` is cut and ends with `…`.
+ */
+export function firstSentence(text: string, max = SENTENCE_MAX): string {
+  const flat = text.trim();
+  const stop = /(?<!\b(?:e\.g|i\.e|vs))\.\s|;\s|\n/.exec(flat);
+  const sentence = (stop ? flat.slice(0, stop.index) : flat).trim().replace(/[.;]$/, "").replace(/\s+/g, " ");
+  return sentence.length > max ? `${sentence.slice(0, max - 1).trimEnd()}…` : sentence;
+}
+
+/** A hotspot that is not `open` (the default) has been decided. */
+export const isOpenHotspot = (h: Obj): boolean => (h.status ?? "open") === "open";
+
+/** `- HS-n – first sentence of the resolution`; a hotspot without a resolution quotes its question instead. */
+export function resolvedHotspotLine(h: Obj): string {
+  const resolution = typeof h.resolution === "string" ? h.resolution.trim() : "";
+  if (resolution) return `- ${h.id} – ${firstSentence(resolution)}`;
+  return `- ${h.id} – ${firstSentence(typeof h.question === "string" ? h.question : "")} (no resolution recorded)`;
+}
+
+/** Splits picked hotspots into the open ones (the full item) and the decided ones (one line each). */
+export function splitHotspots(hotspots: Obj[]): { open: Obj[]; resolved: string[] } {
+  return {
+    open: hotspots.filter(isOpenHotspot),
+    resolved: hotspots.filter((h) => !isOpenHotspot(h)).map(resolvedHotspotLine),
+  };
+}
+
+/** Statuses of an ADR that no longer binds; such an ADR is not listed unless a story names it. */
+const RETIRED_ADR_STATUS = /^(superseded|rejected|deprecated)/i;
+
+export interface AdrInfo {
+  /** File name, `0042-use-events.md`. */
+  file: string;
+  title: string;
+  /** The `status:` of the frontmatter; empty when there is none. */
+  status: string;
+}
+
+export const adrNumber = (file: string): string => file.slice(0, 4);
+export const isRetiredAdr = (a: AdrInfo): boolean => RETIRED_ADR_STATUS.test(a.status.trim());
+
+/** `- 0042 Title`, then `(status)` unless it is `accepted`, then ` – full text below` for an ADR the story names. */
+export function adrLine(a: AdrInfo, mentioned: boolean): string {
+  const status = a.status.trim();
+  const note = status.toLowerCase() === "accepted" ? "" : ` (${status || "no status"})`;
+  return `- ${adrNumber(a.file)} ${a.title}${note}${mentioned ? " – full text below" : ""}`;
+}
+
+/** The ADR list of the pack: the files line, then the ADRs that bind and those the story names, in file order. */
+export function adrListLines(adrs: AdrInfo[], mentioned: Set<string>): string[] {
+  const shown = adrs.filter((a) => !isRetiredAdr(a) || mentioned.has(a.file));
+  const hidden = adrs.length - shown.length;
+  return [
+    `Files: \`docs/adr/NNNN-*.md\`.${hidden ? ` Not listed: ${hidden} superseded, rejected or deprecated.` : ""}`,
+    "",
+    ...shown.map((a) => adrLine(a, mentioned.has(a.file))),
+  ];
+}
+
+const FENCE = /^\s*(```|~~~)/;
+const lineLevel = (line: string): number => /^(#{1,6})\s+\S/.exec(line)?.[1].length ?? 0;
+
+/** Per line: is it inside a code fence (the fence lines included)? A `#` there is no heading. */
+function fencedLines(lines: string[]): boolean[] {
+  let open = false;
+  return lines.map((line) => {
+    if (FENCE.test(line)) open = !open;
+    return open || FENCE.test(line);
+  });
+}
+
+/**
+ * The blocks of a Markdown text whose heading (level 2 to 4) `match` accepts; `title` is the heading without its
+ * `#`s. A block runs to the next heading of the same or a higher level; headings inside a code fence do not count.
+ */
+export function headingBlocks(text: string, match: (title: string) => boolean): { level: number; text: string }[] {
+  const lines = text.replaceAll("\r\n", "\n").split("\n");
+  const fenced = fencedLines(lines);
+  const blocks: { level: number; text: string }[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const level = fenced[i] ? 0 : lineLevel(lines[i]);
+    if (level < 2 || level > 4 || !match(lines[i].replace(/^#+\s+/, "").trim())) continue;
+    const block = [lines[i]];
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const next = fenced[j] ? 0 : lineLevel(lines[j]);
+      if (next && next <= level) break;
+      block.push(lines[j]);
+    }
+    blocks.push({ level, text: block.join("\n").trim() });
+  }
+  return blocks;
+}
+
+/** Moves every heading of a block (outside code fences) so that its first one has level `to`. */
+export function setHeadingLevel(block: string, to: number): string {
+  const lines = block.split("\n");
+  const delta = to - lineLevel(lines[0]);
+  if (!delta) return block;
+  const fenced = fencedLines(lines);
+  return lines
+    .map((line, i) => {
+      const level = fenced[i] ? 0 : lineLevel(line);
+      return level ? `${"#".repeat(Math.min(6, Math.max(1, level + delta)))}${line.slice(level)}` : line;
+    })
+    .join("\n");
+}
+
+/** A heading that names `id` as a whole ID – with or without backticks, but not `AGG-OrderLine` for `AGG-Order`. */
+export function headingNames(title: string, id: string): boolean {
+  return new RegExp(`(?<![A-Za-z0-9])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`).test(title);
+}
+
+/**
+ * The data model blocks of the given aggregates, each as a level-3 block. Reads both layouts the templates have had:
+ * `### AGG-… – name` under `## Aggregates`, and `## Name (`AGG-…`, context BC-…)`.
+ */
+export function dataModelBlocks(dataModel: string, aggregates: Iterable<string>): string[] {
+  const ids = [...aggregates];
+  if (!ids.length) return [];
+  return headingBlocks(dataModel, (title) => ids.some((id) => headingNames(title, id))).map((b) => setHeadingLevel(b.text, 3));
+}
+
+/** The `**Term**:` entries of a glossary text: the term and the entry up to the next heading. */
+export function glossaryEntries(glossary: string): { term: string; text: string }[] {
+  const out: { term: string; text: string }[] = [];
+  for (const block of `\n${glossary.replaceAll("\r\n", "\n")}`.split(/\n(?=\*\*[^*]+\*\*:?\s*\n)/).slice(1)) {
+    const term = /^\*\*(.+?)\*\*/.exec(block)?.[1].replace(/:$/, "");
+    if (term) out.push({ term, text: block.split(/\n(?=#)/)[0].trim() });
+  }
+  return out;
+}
+
+/** The entries whose term the story text uses (case-insensitive, at the start of a word). */
+export function usedGlossaryEntries(entries: { term: string; text: string }[], storyText: string): string[] {
+  const lower = storyText.toLowerCase();
+  return entries
+    .filter(({ term }) => new RegExp(`\\b${term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(lower))
+    .map((e) => e.text);
+}

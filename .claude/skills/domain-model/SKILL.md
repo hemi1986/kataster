@@ -37,6 +37,8 @@ When the user states how something works, check whether `docs/domain/events.yaml
 ### Update CONTEXT.md inline
 When a term is resolved, update `CONTEXT.md` right there. Don't batch these up: capture them as they happen. `CONTEXT.md` is totally devoid of implementation details. It is a glossary and nothing else – not a spec, not a scratch pad.
 
+A glossary kept in more than one file (say a shared product glossary imported by `CONTEXT.md`) is listed in `glossary` of `.claude/project.json`, default `["CONTEXT.md"]`; the context pack and the language check read every listed file in this format.
+
 Same word, different meaning in two places → a hint at a bounded context boundary (see 2).
 
 ## 2. Bounded Contexts & Context Map
@@ -71,7 +73,7 @@ node .claude/skills/adopt/scripts/gap-register.ts
 ```
 
 ## 4. Logical Data Model (`docs/architecture/data-model.md`)
-- Per aggregate: root entity, entities, value objects, attributes with **domain** types (e.g. `SerialNumber`, `Money`, `Timestamp`), required/optional.
+- Per aggregate one block under `## Aggregates`, headed `### AGG-… – <name>` (the context pack finds a story's block by the ID in the heading): root entity, entities, value objects, attributes with **domain** types (e.g. `SerialNumber`, `Money`, `Timestamp`), required/optional.
 - Lifecycle as a Mermaid `stateDiagram-v2` (derive states from the events).
 - Overall view as a Mermaid `erDiagram` (logical, no database types).
 - **Traceability**: every attribute comes from the `data` of an event or the `fields` of a read model. Attributes without a source → hotspot.
