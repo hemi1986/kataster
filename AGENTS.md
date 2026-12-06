@@ -81,7 +81,7 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   report (`marathon-reports/`) so `resume` reads it instead of starting another pass.
 - **Decided with a default:** a worker settles a technical detail the spec leaves open with the conservative default
   and reports it in `decisions` (never blocking); a domain gap stays `blocked`. The rule lives in the implement
-  skill's worker mode; the PR summary lists the decisions for the user.
+  skill's `WORKER.md`; the PR summary lists the decisions for the user.
 - **Merge blockers:** security and data protection (personal data exposed, missing authorization, injection), a 5xx
   answer to client input and an inconsistency that breaks a domain rule are never a default, a skipped finding or an
   open question. **Only the explicit tag `merge-blocker: <kind>` blocks** – written by the reviewers, counted from
@@ -130,6 +130,11 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   is the block of the story's aggregate, found by the ID in a `##`–`####` heading (both layouts of the templates). The
   glossary files are `glossary` in `project.json` (`glossaryPaths` in `lib/config.ts`, default `["CONTEXT.md"]`; the
   pack and `check-language.ts` read them all); `doctor` has a copy of the path rule in `src/cli.mjs` – change both.
+- **Skill size:** `implement` and `marathon` keep the normal path in `SKILL.md` and a case that not every session meets
+  in its own file, named in `SKILL.md` where the case starts (`WORKER.md`, `REVIEW.md`, `FINISH.md`, `PROTOTYPE.md`,
+  `SPIKE.md`, `FOUNDATION.md`; `RESUME.md`, `HARNESS.md`, `END.md`). `test/skill-size.test.mjs` holds the sizes, that every
+  named file exists and that the worker rules are still in `SKILL.md` + `WORKER.md`. A new case is a new file, not a
+  longer `SKILL.md`; a harness-specific text goes into a file of its own.
 - **Agent model and effort:** every Claude Code agent pins `model` and `effort` in its frontmatter (never `inherit`,
   never `max`; table in the README, checked by `test/agent-settings.test.mjs`). A project overrides only these two
   through `agents` in `project.json`: `src/agent-settings.mjs` renders them into the file as `copyWorkflowDirs` copies

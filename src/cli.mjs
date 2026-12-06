@@ -484,6 +484,28 @@ function glossaryFindings(root, profile) {
   return { invalid, paths, missing, unlisted, set: entries.length > 0 };
 }
 
+/**
+ * `implement` and `marathon` moved cases out of their SKILL.md into files of their own. A SKILL.md the project
+ * edited is kept by an upgrade, so it can still hold the old sections: the worker would then read those rules in
+ * both files. Returns the skills whose SKILL.md has an old section next to the file that replaced it.
+ */
+const SPLIT_SKILLS = {
+  implement: { moved: "WORKER.md", headings: ["Worker mode", "Spikes", "Foundation stories", "1b. Prototype"] },
+  marathon: { moved: "RESUME.md", headings: ["Resume", "End of the run", "Starting and continuing a worker"] },
+};
+
+function staleSkillLayouts(root) {
+  const out = [];
+  for (const [skill, { moved, headings }] of Object.entries(SPLIT_SKILLS)) {
+    const dir = join(root, ".claude", "skills", skill);
+    if (!existsSync(join(dir, moved)) || !existsSync(join(dir, "SKILL.md"))) continue;
+    const text = readFileSync(join(dir, "SKILL.md"), "utf8");
+    const old = headings.filter((heading) => text.split("\n").some((line) => line.replace(/\s+$/, "").startsWith(`## ${heading}`)));
+    if (old.length) out.push({ skill, old });
+  }
+  return out;
+}
+
 function doctor(options) {
   const root = resolve(options._[1] ?? ".");
   const checks = [];
@@ -536,6 +558,15 @@ function doctor(options) {
       "Glossary imports are listed",
       false,
       `CONTEXT.md imports ${glossary.unlisted.join(", ")}, which \`glossary\` in .claude/project.json does not list – the context pack and the language check do not read it; set "glossary": ${JSON.stringify([...new Set(["CONTEXT.md", ...glossary.paths, ...glossary.unlisted])])}`,
+      { warn: true },
+    );
+  }
+
+  for (const { skill, old } of staleSkillLayouts(root)) {
+    add(
+      `Skill layout of ${skill}`,
+      false,
+      `.claude/skills/${skill}/SKILL.md still has the sections from before the split (${old.join(", ")}), so a session reads those rules in two files – merge your edits into the new files next to it, or run \`kataster upgrade --force\` (a backup goes to .kataster/backup/) and make them again`,
       { warn: true },
     );
   }

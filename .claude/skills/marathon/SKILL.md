@@ -23,7 +23,7 @@ node .claude/skills/marathon/scripts/marathon-state.ts <command>
 ```
 
 Its exit code steers the run: `0` done · `1` refused – the message names what to fix first · `3` the run has to stop –
-go to *End of the run*. Run each call as its own command and read what it prints: `NEXT`, `THEN` and `STOP` lines
+go to `END.md`. Run each call as its own command and read what it prints: `NEXT`, `THEN` and `STOP` lines
 are the next step, not a suggestion. `status` shows the run at any time.
 
 **JSON for `--details`** goes into a file: write it with the file tool to `.kataster/details/ST-NNN-<step>.json`
@@ -36,7 +36,7 @@ newer worker took its story – is refused by the scripts and blocked by the `ma
 That is the guard against two workers on one checkout; nothing has to be watched for it. While the run runs, nobody
 schedules work for later (cron, automations): the guard blocks that too.
 
-Arguments: `resume`, or a running run in `status` → *Resume*. Otherwise → *Setup*; the options go to `start-run`
+Arguments: `resume`, or a running run in `status` → `RESUME.md`. Otherwise → *Setup*; the options go to `start-run`
 unchanged.
 
 ## Setup
@@ -65,12 +65,11 @@ node .claude/skills/marathon/scripts/marathon-plan.ts
 node .claude/skills/marathon/scripts/marathon-state.ts claim ST-NNN      # the story after NEXT
 ```
 
-`STOP` in the plan, or exit 3 from `claim` → *End of the run*. The plan is the order; a different story is refused.
+`STOP` in the plan, or exit 3 from `claim` → `END.md`. The plan is the order; a different story is refused.
 
 ### 2. Start the worker
 
-Start the agent `story-worker` with this task and wait for its last message (how, per harness: *Starting and
-continuing a worker*):
+Start the agent `story-worker` with this task and wait for its last message (how, per harness, and how to continue a worker: `HARNESS.md` – read it once per run, now):
 
 ```
 /implement --worker ST-NNN --base <integration branch>
@@ -99,8 +98,8 @@ the user.
 
 ### 4. Reviews
 
-The checkout is on the story branch, where the worker left it. The lanes are those of `/implement`: read *5. Review*
-in `.claude/skills/implement/SKILL.md` once per run and pick the lane from the diff
+The checkout is on the story branch, where the worker left it. The lanes are those of `/implement`: read
+`.claude/skills/implement/REVIEW.md` once per run and pick the lane from the diff
 (`git diff --name-only <integration branch>...HEAD`). Nobody is there to be offered a review, so a fast-lane diff
 that touches authorization, input handling, a migration or security headers takes the normal lane; every other
 fast-lane story goes straight to step 5.
@@ -184,7 +183,7 @@ Every sub-step is safe to repeat; after a resume skip what is already done.
 2. `mark ST-NNN verify start`, `node .claude/skills/implement/scripts/verify.ts` (with `--e2e` when browser tests
    exist), `mark ST-NNN verify end`.
    **Red → the run stops here.** `marathon-state.ts result ST-NNN failed --reason "verify red on <integration branch> after the merge: <failed steps>"`,
-   `mark ST-NNN integration end`, then *End of the run*. The merge stays as it is.
+   `mark ST-NNN integration end`, then `END.md`. The merge stays as it is.
 3. `node .claude/skills/implement/scripts/story-status.ts ST-NNN done`. With a tracker this is where it follows
    (GitHub closes the issue; for Jira run the transition the script prints). Refused → `escalate` with what it
    printed.
@@ -218,64 +217,6 @@ Every sub-step is safe to repeat; after a resume skip what is already done.
 
 Then step 1.
 
-## End of the run
-
-The run ends when the plan or `claim` says `STOP` – nothing left to plan, a limit or the budget reached, the
-foundation gate, a red verify on the integration branch – or when the user ends it.
-
-1. `node .claude/skills/marathon/scripts/marathon-state.ts finish` (the reason is the `STOP` reason; when the user
-   ended the run: `--reason "<why>"`).
-2. Run the `collect --since …` command `finish` printed: it adds what the run's sessions spent outside a phase –
-   this session is still open, so the hooks have not collected it yet. Commit what it wrote as `metrics: collect` (skip when metrics are local).
-   Then `node .claude/skills/marathon/scripts/marathon-state.ts summary --out .claude/state/marathon-pr.md` – the
-   summary, the escalations with their reasons, the open questions that need the user, the possible merge blockers,
-   the decisions taken with a default (by a worker or by you) and the metrics of every story of the run.
-3. `git push -u origin <integration branch>` and open the pull request to the default branch: title
-   `Marathon <run>: <n> stories`, body = that file (`gh pr create --base <default branch> --body-file …`; as
-   `--draft` when the run ended on a red verify). Without `gh`: the compare URL `git push` prints.
-4. `node .claude/skills/marathon/scripts/marathon-state.ts finish --pr <url>`. With a tracker, push the mirror once
-   (the `push` of the `backlog` skill) – the tracker is synced from here only, never by a worker.
-5. Tell the user: the pull request, what was merged, what was escalated, the decisions taken with a default, what
-   they have to decide, and – when `finish` printed `CHECK` – a section *Possible merge blockers – please check* with
-   every entry of that summary section, and the run's tokens and cost (the `**Run:**` line of the summary). **The user merges.**
-
-## Resume
-
-A run that was cut off – a closed session, a crash, the other harness – goes on from its state:
-
-```bash
-node .claude/skills/marathon/scripts/marathon-state.ts resume
-```
-
-A claim without a running worker is **orphaned**. A worker is running only when this very session started it and
-still waits for its report – then pass `--running ST-NNN`. `resume` makes this session the orchestrator: the session
-that ran the run before and the worker of every continued claim are superseded (`SUPERSEDED` lines) and can do
-nothing any more, even when they still run in the background. Per line:
-
-| Line | What you do |
-|---|---|
-| `CHECKOUT` with uncommitted paths on a story branch | a pass was cut off mid-work: commit them there as `ST-NNN: wip pass cut off` |
-| `CHECKOUT` with uncommitted paths on the integration branch | step 5 was cut off: go on with it |
-| `REPORT ST-NNN` | the pass ended and handed in its report, but nobody read it: read the file it names and go on with step 3 – no new pass |
-| `CONTINUE ST-NNN` | step 2 with a fresh `story-worker` and the task plus *Continuation – an earlier pass was cut off*; the pass is counted already, as a pass after a cut-off – not as a failure |
-| `SUPERSEDED …` | nothing – that session is blocked from here on |
-| `MERGE ST-NNN` | step 5 |
-| `RELEASED ST-NNN` | nothing – the story is back in the plan |
-| `NEXT` / `STOP` | step 1 / *End of the run* |
-| finished, no pull request | *End of the run* from sub-step 2 |
-
-In OpenCode a session outlives its terminal: the background service keeps running it. You do not have to find out
-whether an earlier worker is alive – once you resumed, it is superseded and the guard blocks its next tool call.
-
-## Starting and continuing a worker
-
-The task text is the same in both harnesses; the branch is the worker's memory, so a fresh worker can always go on.
-
-| | Claude Code | OpenCode |
-|---|---|---|
-| Start | `Agent` tool, `subagent_type: story-worker`, the task as `prompt` | `subagent` tool, `agent: story-worker`, the task as `prompt` |
-| The report | the agent's last message, when it completes | the call returns a `sessionID` at once; the report arrives as a `<background-result kind="subagent">` message – end your turn and wait for it |
-| Continue with findings | `SendMessage` to that agent – same session, its context intact | `subagent` again with that `sessionID` |
-| When that worker is out of reach (resumed run, other harness, the ID is lost) | a fresh `story-worker` with the same task | a fresh `story-worker` with the same task |
-
-Reviewers are started the same way, each fresh.
+When the run ends – `STOP`, a limit, the budget, the foundation gate, a red verify on the integration branch, or the user
+– read `END.md`: `finish`, the summary, the pull request. `RESUME.md` is for a run that was cut off; `HARNESS.md`
+for starting and continuing a worker.
