@@ -13,7 +13,7 @@
 import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
 import type { Entry, PriceTable, ReviewRecord, Tokens } from "./metrics.ts";
-import { addTokens, costOf, featureSlug, isStoryTarget, loadPrices, metricsFiles, PHASES, priceFor, readMetricsFile, totalTokens, UNASSIGNED, zeroTokens } from "./metrics.ts";
+import { addTokens, costOf, featureSlug, isStoryTarget, loadPrices, metricsFiles, PHASES, priceFor, readMetricsFile, totalTokens, UNASSIGNED, UNASSIGNED_POT_SINCE, zeroTokens } from "./metrics.ts";
 
 export interface Sum {
   tokens: Tokens;
@@ -120,8 +120,10 @@ export interface ReportData {
     reviews: ReviewRecord[];
   }[];
   features: (Distribution & { phases: { phase: string; sum: Sum; models: string[] }[] })[];
-  /** Entries no story or feature could be found for (`unassigned.json`). */
+  /** Everything outside a phase, in the sessions' own pots (`unassigned.json`). */
   orphan: Sum;
+  /** The same, per session: one row per run, oldest first. */
+  pots: { run: string; harness: string; start: string; end: string; sum: Sum }[];
   sizes: { size: string; stories: number; meanCost: number | null; medianCost: number | null; meanTokens: number; meanAgentMs: number }[];
   /** Models that have no price in `metrics.prices` – their cost is unknown. */
   unpriced: string[];
@@ -218,7 +220,17 @@ export function buildReport(opts: ReportOptions): ReportData {
     return { id, info: stories.get(id) ?? null, own, unassigned, spec, total: addSum(addSum(own, unassigned), spec), phases: byPhase(list, prices, unpriced), reviews };
   });
 
-  const orphan = sumEntries(byTarget.get(UNASSIGNED) ?? [], prices, unpriced);
+  const potEntries = byTarget.get(UNASSIGNED) ?? [];
+  const orphan = sumEntries(potEntries, prices, unpriced);
+  const byRun = new Map<string, Entry[]>();
+  for (const x of potEntries) byRun.set(x.run, [...(byRun.get(x.run) ?? []), x]);
+  const pots = [...byRun].map(([run, list]) => ({
+    run,
+    harness: list[0].harness,
+    start: list.map((x) => x.start).sort()[0],
+    end: list.map((x) => x.end).sort().reverse()[0],
+    sum: sumEntries(list, prices, unpriced),
+  })).sort((a, b) => a.start.localeCompare(b.start) || a.run.localeCompare(b.run));
 
   const SIZE_ORDER = ["XS", "S", "M", "L", "XL", "–"];
   const sizes = SIZE_ORDER.map((size) => {
@@ -237,6 +249,9 @@ export function buildReport(opts: ReportOptions): ReportData {
   }).filter((s) => s.stories > 0);
 
   if (unpriced.size) warnings.push(`no price in metrics.prices for: ${[...unpriced].sort().join(", ")} – their cost shows as –`);
+  // Entries written before the session pot existed: the work of every stream between its phases sat on the story marked last.
+  const oldRule = storyRows.reduce((k, r) => k + (byTarget.get(r.id) ?? []).filter((x) => x.phase === UNASSIGNED && x.recorded.slice(0, 10) < UNASSIGNED_POT_SINCE).length, 0);
+  if (oldRule) warnings.push(`${oldRule} unassigned ${oldRule === 1 ? "entry was" : "entries were"} recorded before ${UNASSIGNED_POT_SINCE}, when the pot of a whole session went to the story marked last – those stories carry work of other stories. From then on only a worker's work between its phases stays on its story; the rest is in the session pots (unassigned.json)`);
   if (unclosed) warnings.push(`${unclosed} entries come from phases still open when their session ended (end = last activity)`);
   for (const f of features) if (f.key === "none") warnings.push(`feature:${f.feature} has no stories that point to it – its spec cost is not distributed`);
 
@@ -252,7 +267,7 @@ export function buildReport(opts: ReportOptions): ReportData {
     featureOut = features.filter((f) => f.feature === opts.feature);
     storyOut = storyRows.filter((r) => r.info?.feature === opts.feature);
   }
-  return { since: opts.since ?? null, stories: storyOut, features: featureOut, orphan, sizes, unpriced: [...unpriced].sort(), warnings };
+  return { since: opts.since ?? null, stories: storyOut, features: featureOut, orphan, pots, sizes, unpriced: [...unpriced].sort(), warnings };
 }
 
 // --------------------------------------------------------------------------
@@ -290,13 +305,16 @@ function phaseTable(phases: { phase: string; sum: Sum; models: string[] }[], ext
 
 /** The overview table: one row per story with its cost, tokens and times. */
 export function storiesTable(rows: ReportData["stories"]): string {
+  // Work of a worker between its phases; shown only where there is some.
+  const legacy = rows.some((s) => s.unassigned.entries > 0);
+  const cells = (s: ReportData["stories"][number]): string[] => [
+    s.id, s.info?.size ?? "–", s.info?.status ?? "?", usd(s.own.costUsd), ...(legacy ? [usd(s.unassigned.costUsd)] : []), usd(s.spec.costUsd), usd(s.total.costUsd),
+    n(totalTokens(s.total.tokens)), duration(s.total.agentMs), duration(s.total.userWaitMs),
+  ];
   return table(
-    ["Story", "Size", "Status", "Own", "Unassigned", "Spec share", "Total", "Tokens", "Agent", "Wait"],
-    rows.map((s) => [
-      s.id, s.info?.size ?? "–", s.info?.status ?? "?", usd(s.own.costUsd), usd(s.unassigned.costUsd), usd(s.spec.costUsd), usd(s.total.costUsd),
-      n(totalTokens(s.total.tokens)), duration(s.total.agentMs), duration(s.total.userWaitMs),
-    ]),
-    new Set([3, 4, 5, 6, 7, 8, 9]),
+    ["Story", "Size", "Status", "Own", ...(legacy ? ["Unassigned"] : []), "Spec share", "Total", "Tokens", "Agent", "Wait"],
+    rows.map(cells),
+    new Set(legacy ? [3, 4, 5, 6, 7, 8, 9] : [3, 4, 5, 6, 7, 8]),
   );
 }
 
@@ -322,7 +340,7 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
     } else {
       out.push(`${s.info ? `${s.info.title} · ${s.info.type} · size ${s.info.size ?? "–"} · ${s.info.status}` : "story file not found"}`, "");
       const own = s.phases.filter((p) => p.phase !== UNASSIGNED);
-      const extra = [{ label: UNASSIGNED, sum: s.unassigned }];
+      const extra = s.unassigned.entries ? [{ label: UNASSIGNED, sum: s.unassigned }] : [];
       const feat = s.info?.feature ? r.features.find((f) => f.feature === s.info!.feature) : undefined;
       const share = feat?.shares.find((x) => x.story === s.id);
       if (feat && share) extra.push({ label: `spec share (feature:${feat.feature}, ${feat.key}, ${(share.fraction * 100).toFixed(0)}%)`, sum: s.spec });
@@ -361,7 +379,21 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
       }
     }
     if (!opts.feature && r.orphan.entries) {
-      out.push(`**Unassigned without a story** (\`unassigned.json\`): ${usd(r.orphan.costUsd)}, ${n(totalTokens(r.orphan.tokens))} tokens, agent ${duration(r.orphan.agentMs)}, wait ${duration(r.orphan.userWaitMs)}`, "");
+      out.push(
+        "## Outside every phase (unassigned.json)",
+        "",
+        "Work of a session that no story's phase covers – talking to the user, planning, bookkeeping between two stories. It counts for no story.",
+        "",
+        table(
+          ["Session", "Harness", "From", "To", "Cost", "Tokens", "Agent", "Wait"],
+          [
+            ...r.pots.map((p) => [p.run, p.harness, p.start.slice(0, 16).replace("T", " "), p.end.slice(0, 16).replace("T", " "), usd(p.sum.costUsd), n(totalTokens(p.sum.tokens)), duration(p.sum.agentMs), duration(p.sum.userWaitMs)]),
+            ...(r.pots.length > 1 ? [["total", "", "", "", usd(r.orphan.costUsd), n(totalTokens(r.orphan.tokens)), duration(r.orphan.agentMs), duration(r.orphan.userWaitMs)]] : []),
+          ],
+          new Set([4, 5, 6, 7]),
+        ),
+        "",
+      );
     }
     if (r.sizes.length) {
       out.push("## Size vs. actual", "");

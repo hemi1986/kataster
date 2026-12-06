@@ -102,6 +102,11 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   `lib/metrics-opencode.ts`) that return the same `Stream` shape; entries store raw tokens only, the report prices
   them. Reviews (verdict, findings per severity) are records in the same file, written by `story-metrics.ts review`
   and `marathon-state.ts review`. A skill that marks a phase uses the phase names in `lib/metrics.ts` – one skill text serves both harnesses.
+  Work outside every phase belongs to the session, not to the story marked last: `unassignedEntries` writes one pot per
+  session to `unassigned.json`; only a subagent that marks exactly one story (a worker) keeps its between-phase work on
+  that story (files from before 2026-12-06 keep the old rule, the report says so). The worker's first action is
+  `mark ST-NNN kontext start`; `marathon-state.ts` marks `orchestration` for the calling session from `claim` to `result`,
+  `escalate` or `release` (`callerMarker`), so a story's number holds its orchestrator work and nothing else.
 - **Tooling install:** `toolingManager` / `toolingInstall` (`src/install.mjs`) pick npm, pnpm or bun from the profile
   (anything else is npm). The npm lock file ships to npm projects only; an upgrade removes an unmodified one elsewhere.
   `hooks/session-start.ts` has a copy of the commands – change both.

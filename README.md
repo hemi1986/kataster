@@ -594,7 +594,7 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --feature order-phot
 
 - **Stored** (append-only, committed unless `artifacts.commitMetrics` is `false`): `docs/stories/metrics/ST-NNN.json` and `feature-<slug>.json` – one entry per
   phase pass, stream and model with raw tokens (input, output incl. reasoning, cache read, cache write), `harness`,
-  `model`, agent time and user wait time. Tokens outside every phase go to an `unassigned` pot.
+  `model`, agent time and user wait time. Tokens outside every phase are `unassigned`: a worker's stay on its story, the rest is the session's own pot (`unassigned.json`).
 - **Derived** by the report: cost from `metrics.prices` in `.claude/project.json` (USD per million tokens per model;
   no built-in prices – an unpriced model shows `–` and a warning), and the feature's spec cost split across its
   stories by scenarios or checklist items.

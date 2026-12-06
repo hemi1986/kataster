@@ -486,3 +486,13 @@ test("both harnesses ship the same worker: one skill text, one agent, no way to 
   assert.match(command, /starts no subagent/);
   assert.match(command, /\$ARGUMENTS/);
 });
+
+test("the worker marks `kontext start` before it reads the skill – in both harnesses, so reading the skill is the story's", () => {
+  for (const file of [".claude/agents/story-worker.md", ".opencode/agents/story-worker.md"]) {
+    const first = readFileSync(join(root, file), "utf8").split("\n").find((l) => l.startsWith("1. "));
+    assert.ok(first, `${file} has a first step`);
+    const mark = first.indexOf("story-metrics.ts mark ST-NNN kontext start");
+    assert.ok(mark !== -1, `${file}: the first step marks kontext`);
+    assert.ok(mark < first.indexOf("implement"), `${file}: the mark comes before the skill is read`);
+  }
+});

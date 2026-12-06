@@ -971,7 +971,10 @@ export function unmergedMetrics(state: e.MarathonState): { entries: Entry[]; rev
   return { entries, reviews };
 }
 
-/** Tokens and cost of the run's stories since the run started – own phases and their unassigned pot, no spec share. */
+/**
+ * Tokens and cost of the run's stories since the run started – their phases (the orchestrator's own `orchestration`
+ * included) and, in files of the old rule, their unassigned entries; no spec share, and not the sessions' pots.
+ */
 export async function runUsage(state: e.MarathonState): Promise<RunUsage & { report: import("./metrics-report.ts").ReportData }> {
   const { buildReport } = await import("./metrics-report.ts");
   const report = buildReport({ stories: startedStories(state), since: state.startedAt, extra: unmergedMetrics(state) });

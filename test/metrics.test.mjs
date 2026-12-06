@@ -115,8 +115,12 @@ test("claude: finalising a session writes the unassigned pot once – thinking s
 
   const collected = metrics(dir, ["collect", "--session", "sess-1"]);
   assert.equal(collected.code, 0, collected.out);
-  const pot = entriesOf(dir, "ST-001.json").filter((e) => e.phase === "unassigned");
+  // The pot is the session's: it is not on the story that was marked last.
+  assert.equal(entriesOf(dir, "ST-001.json").filter((e) => e.phase === "unassigned").length, 0);
+  const pot = entriesOf(dir, "unassigned.json");
   assert.equal(pot.length, 1);
+  assert.equal(pot[0].target, "unassigned");
+  assert.equal(pot[0].run, "sess-1");
   // msg_A (two lines, one response: 100 output incl. 40 thinking), msg_E, msg_F; the <synthetic> line is ignored
   assert.deepEqual(pot[0].tokens, tokens(12, 112, 40, 7500, 500, 500));
   assert.equal(pot[0].messages, 3);
@@ -126,7 +130,50 @@ test("claude: finalising a session writes the unassigned pot once – thinking s
 
   // idempotent: a second collect adds nothing
   metrics(dir, ["collect", "--session", "sess-1"]);
-  assert.equal(entriesOf(dir, "ST-001.json").length, 3);
+  assert.equal(entriesOf(dir, "ST-001.json").length, 2);
+  assert.equal(entriesOf(dir, "unassigned.json").length, 1);
+});
+
+test("orchestration around a pass: the main session's work between passes counts for the story, the rest is the session's pot", () => {
+  const dir = repo();
+  const transcript = claudeTranscript(dir);
+  const id = ["--harness", "claude-code", "--session", "sess-1", "--transcript", transcript];
+  mark(dir, "2026-11-20T10:00:00.000Z", "ST-001", "orchestration", "start", id);
+  mark(dir, "2026-11-20T10:00:06.000Z", "ST-001", "implementierung", "start", id);
+  mark(dir, "2026-11-20T10:03:01.000Z", "ST-001", "implementierung", "end", id);
+  const end = mark(dir, "2026-11-20T10:03:30.000Z", "ST-001", "orchestration", "end", id);
+  assert.match(end.out, /ended – 1 entry appended/);
+  assert.equal(metrics(dir, ["collect", "--session", "sess-1"]).code, 0);
+
+  const story = entriesOf(dir, "ST-001.json");
+  assert.deepEqual([...new Set(story.map((e) => e.phase))].sort(), ["implementierung", "orchestration"]);
+  const orchestration = story.filter((e) => e.phase === "orchestration");
+  assert.equal(orchestration.length, 1);
+  assert.equal(orchestration[0].messages, 2, "msg_A before the pass and msg_E after it");
+  assert.equal(story.some((e) => e.phase === "unassigned"), false);
+  // msg_F came after every pass: the session's pot, on no story
+  const pot = entriesOf(dir, "unassigned.json");
+  assert.equal(pot.length, 1);
+  assert.equal(pot[0].messages, 1);
+  assert.equal(pot[0].tokens.output, 7, "msg_F");
+});
+
+test("unassigned: a worker keeps what it does between its phases for its story, the main session's rest is the session's pot", () => {
+  const dir = repo();
+  const transcript = claudeTranscript(dir);
+  const worker = ["--harness", "claude-code", "--session", "sess-1", "--transcript", transcript, "--agent", "a1", "--agent-type", "story-worker"];
+  // the subagent's messages are at :30 and :40, the pass is in between
+  mark(dir, "2026-11-20T10:00:35.000Z", "ST-001", "kontext", "start", worker);
+  mark(dir, "2026-11-20T10:00:36.000Z", "ST-001", "kontext", "end", worker);
+  assert.equal(metrics(dir, ["collect", "--session", "sess-1"]).code, 0);
+
+  const kept = entriesOf(dir, "ST-001.json").filter((e) => e.phase === "unassigned");
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].agent, "a1");
+  assert.equal(kept[0].messages, 2, "msg_S1 before the pass and msg_S2 after it");
+  const pot = entriesOf(dir, "unassigned.json");
+  assert.deepEqual([...new Set(pot.map((e) => e.agentType))], ["main"], "the main session marked nothing: its work is the session's pot");
+  assert.equal(pot.reduce((n, e) => n + e.messages, 0), 6);
 });
 
 test("collect --since: the end of a marathon run takes its sessions, idle or not – and only once", () => {
@@ -142,10 +189,10 @@ test("collect --since: the end of a marathon run takes its sessions, idle or not
   assert.match(metrics(dir, ["collect", "--since", "2026-11-21T00:00:00Z"]).out, /Nothing to collect/);
   const r = metrics(dir, ["collect", "--since", "2026-11-20T10:00:00Z"]);
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /ST-001 unassigned: 1 entry/);
-  assert.equal(entriesOf(dir, "ST-001.json").filter((e) => e.phase === "unassigned").length, 1);
+  assert.match(r.out, /unassigned unassigned: 1 entry/);
+  assert.equal(entriesOf(dir, "unassigned.json").length, 1);
   metrics(dir, ["collect", "--since", "2026-11-20T10:00:00Z"]);
-  assert.equal(entriesOf(dir, "ST-001.json").filter((e) => e.phase === "unassigned").length, 1, "nothing twice");
+  assert.equal(entriesOf(dir, "unassigned.json").length, 1, "nothing twice");
   assert.equal(metrics(dir, ["collect", "--since", "yesterday"]).code, 2);
 });
 
@@ -425,6 +472,32 @@ test("report: prices from the profile, spec share by scenarios/checklist, unknow
   const overview = metrics(dir, ["report"]);
   assert.match(overview.stdout, /## Size vs\. actual/);
   assert.match(overview.stdout, /feature:demo/);
+});
+
+test("report: the sessions' pots are listed per run and never added to a story; the old rule is named", () => {
+  const dir = reportRepo();
+  write(dir, "docs/stories/metrics/unassigned.json", metricsFile("unassigned", [
+    entry("unassigned", "unassigned", "m1", { cacheRead: 2_000_000 }, { run: "sess-a", session: "sess-a", key: "u|a" }),
+    entry("unassigned", "unassigned", "m1", { cacheRead: 1_000_000 }, { run: "sess-b", session: "sess-b", key: "u|b", start: "2026-11-21T10:00:00.000Z", end: "2026-11-21T11:00:00.000Z" }),
+  ]));
+  const data = JSON.parse(metrics(dir, ["report", "--json"]).stdout);
+  assert.deepEqual(data.pots.map((p) => p.run), ["sess-a", "sess-b"]);
+  assert.ok(Math.abs(data.pots[0].sum.costUsd - 0.2) < 1e-9);
+  assert.ok(Math.abs(data.orphan.costUsd - 0.3) < 1e-9);
+  assert.ok(Math.abs(data.stories.find((s) => s.id === "ST-001").total.costUsd - 3.5) < 1e-9, "a pot is not a story's cost");
+  assert.ok(data.warnings.some((w) => /1 unassigned entry was recorded before 2026-12-06/.test(w)));
+
+  const overview = metrics(dir, ["report"]).stdout;
+  assert.match(overview, /## Outside every phase \(unassigned\.json\)/);
+  assert.match(overview, /\| sess-a /);
+  assert.match(overview, /\| total /);
+  assert.match(overview, /\| Unassigned /, "the column stays while a story file holds unassigned entries");
+
+  // Without old-rule entries the column and the warning are gone.
+  write(dir, "docs/stories/metrics/ST-001.json", metricsFile("ST-001", [entry("ST-001", "implementierung", "m1", { input: 1_000_000, output: 1_000_000 })]));
+  const clean = metrics(dir, ["report"]).stdout;
+  assert.doesNotMatch(clean, /\| Unassigned /);
+  assert.doesNotMatch(clean, /recorded before 2026-12-06/);
 });
 
 test("report: equal split when a story has no weight; --since leaves older entries out", () => {
