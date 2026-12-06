@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 – 2026-12-06
+
+A minor release: the run export format is version 2 (#40). A reader of version 1 rejects the new files by their version.
 
 - **The run export carries commits (`kataster.run` version 2).** A `git commit` in a shell call is a `commit` event
   next to the call's `tool` event; with `--repo <dir>` it brings the files of the commit and their diffs from git,
