@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+**Behaviour change:** the agents no longer inherit the model of the session. `story-worker` had `model: inherit`
+and so ran on whatever the session ran on; no agent set an effort level, so each ran at the session's. Every
+Claude Code agent now pins both. `kataster upgrade` replaces the agent files; a project that edited one gets the usual
+conflict and keeps its file.
+
+| Agent | Model | Effort | Before |
+|---|---|---|---|
+| `story-worker` | `sonnet` | `high` | `inherit`, session's effort |
+| `code-reviewer` | `opus` | `high` | `opus`, session's effort |
+| `acceptance-tester` | `sonnet` | `high` | `sonnet`, session's effort |
+| `domain-architect` | `opus` | `high` | `opus`, session's effort |
+| `repo-analyst` | `opus` | `high` | `opus`, session's effort |
+| `researcher` | `sonnet` | `medium` | `sonnet`, session's effort |
+| `ux-designer` | `sonnet` | `medium` | `sonnet`, session's effort |
+
+- **Why:** a `/marathon` session can now run on Sonnet at `medium` without weakening the worker, and a session on a
+  strong model no longer makes the cheap agents expensive. The reasons are in the README (*Models and effort of the
+  agents*). No `max`, no `xhigh`.
+- **`agents` in `.claude/project.json` overrides `model` and `effort` per agent.** The installer writes the two
+  values into the agent's frontmatter and tracks the file as written, so an upgrade reports no conflict.
+  `doctor` fails on an invalid entry and warns when `project.json` and an installed agent differ. Nothing else of an
+  agent can be set this way.
+- **OpenCode agents are unchanged** (the model of the session). A fixed model needs a provider prefix; the README
+  shows how to set one in your own `opencode.jsonc`.
+- **Marathon:** the docs recommend `claude --model sonnet --effort medium` for the orchestrating session.
+  `CLAUDE_CODE_EFFORT_LEVEL` still overrides every agent's effort.
+
 ## 0.11.0 – 2026-12-06
 
 A minor release: the run export format is version 2 (#40). A reader of version 1 rejects the new files by their version.

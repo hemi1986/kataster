@@ -124,5 +124,9 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   in every ref and the reflog (the call's commit before a later squash) – no match is flagged in `match`, never
   guessed. Private harness files (`harnessFiles` in `lib/redact.ts`) are exported without content (`withheld`)
   unless `--include-harness-files`; that option does not touch the redaction.
+- **Agent model and effort:** every Claude Code agent pins `model` and `effort` in its frontmatter (never `inherit`,
+  never `max`; table in the README, checked by `test/agent-settings.test.mjs`). A project overrides only these two
+  through `agents` in `project.json`: `src/agent-settings.mjs` renders them into the file as `copyWorkflowDirs` copies
+  it, so the manifest hash is the hash of what was written. OpenCode agents carry no model – it needs a provider.
 - The installer prunes the retired workflow files named in `OBSOLETE` (only manifest-tracked, unmodified ones), so a
   removed agent disappears on upgrade without touching optional extras or user files.

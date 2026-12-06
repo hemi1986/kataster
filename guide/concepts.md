@@ -144,6 +144,10 @@ What the orchestrator would have to ask becomes an **escalation**: the story is 
 red `verify.ts` on the integration branch is different: the run stops at once, because every later story would
 build on a broken base.
 
+The orchestrator can run cheap: start the session with `claude --model sonnet --effort medium`. The agents do not
+inherit the session's model and effort – the `story-worker` runs on Sonnet at `high`, the reviewers on their own
+(see the README, *Models and effort of the agents*).
+
 The run's state lives in `.claude/state/marathon.json` and has exactly one writer, `marathon-state.ts`. That is
 what makes a run resumable: after a closed session or a crash, `/marathon resume` reads the claims, continues a
 story whose branch exists and releases one whose branch does not. Limits keep a run bounded – stories per run,

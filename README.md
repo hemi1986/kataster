@@ -357,6 +357,57 @@ one.
 your own regular expression as `"stories": { "sentencePattern": "…" }` (a string or a list, matched
 case-insensitively). Section headings, Gherkin keywords, IDs and status values stay English.
 
+## Models and effort of the agents
+
+The Claude Code agents run on their own model and effort level, **not** on the ones the session was started with
+(`model: inherit` is gone). A session on Sonnet at `medium` – the cheap orchestrator of a marathon – still gets a
+`story-worker` on Sonnet at `high` and a `code-reviewer` on Opus at `high`.
+
+| Agent | Model | Effort | Why |
+|---|---|---|---|
+| `story-worker` | `sonnet` | `high` | Builds a story test-first; fixed instead of inherited, so a cheap orchestrator does not make it weaker |
+| `code-reviewer` | `opus` | `high` | The quality gate before a merge |
+| `acceptance-tester` | `sonnet` | `high` | A gate too: checks that each test really checks its scenario |
+| `domain-architect` | `opus` | `high` | Model and ADR decisions; a mistake runs through every later story |
+| `repo-analyst` | `opus` | `high` | Brownfield analysis; a wrong finding ends up in the domain draft |
+| `researcher` | `sonnet` | `medium` | Searches and summarises to a brief |
+| `ux-designer` | `sonnet` | `medium` | Proposals on request, never a gate |
+
+No agent uses `max`, and none `xhigh`. All five levels exist on the current Sonnet and Opus; a level a model lacks
+runs as the highest one below it (Claude Code's rule, [model configuration](https://code.claude.com/docs/en/model-config)).
+`sonnet` and `opus` are aliases: they follow the version Claude Code points them to, and an agent whose alias names
+the family of the session's model runs on the session's version. Use a full model ID to pin a version.
+
+**Change them for one project** without editing an installed agent file – add an `agents` block to
+`.claude/project.json` and run `kataster upgrade`:
+
+```jsonc
+"agents": {
+  "story-worker": { "model": "opus", "effort": "xhigh" },
+  "researcher":   { "effort": "low" }
+}
+```
+
+Only `model` (`sonnet`, `opus`, `haiku`, `fable`, `inherit` or a full model ID) and `effort` (`low`, `medium`,
+`high`, `xhigh`, `max`) of the seven shipped agents can be set; prompts, tools and hooks stay as shipped. The
+installer writes the two values into the agent's frontmatter and records the hash of the file as written, so an
+upgrade reports no conflict, and removing the entry gives the shipped file back. An invalid entry is ignored with a
+note, and `doctor` fails on it; `doctor` also warns when `project.json` and an installed agent differ – run
+`upgrade`.
+
+Two settings outside the project beat the frontmatter: `CLAUDE_CODE_EFFORT_LEVEL` replaces every effort level, and
+`CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` with `CLAUDE_CODE_SUBAGENT_MODEL` makes every subagent run on one model.
+
+**OpenCode** agents stay without a model: they run on the model of the session, because a fixed model there needs a
+provider prefix (`provider/model`, with `#variant` for a reasoning level such as `anthropic/claude-sonnet-5-5#high`),
+and Kataster does not pick your provider. To pin one, add it to your own `opencode.jsonc` under the agent's ID:
+
+```jsonc
+"agents": { "story-worker": { "model": "anthropic/claude-sonnet-5-5#high" } }
+```
+
+Variant names depend on the model; an unknown one is a model-resolution error in OpenCode.
+
 ## Backlog backends
 
 Stories live in one of three places, chosen at install with `--backlog` and stored in `.claude/project.json`:
@@ -439,6 +490,13 @@ the end – and you merge.
 /marathon --max-stories 10 --budget-usd 40  # more stories, with a cost budget from the story metrics
 /marathon resume                            # go on with a run that was cut off – also from the other harness
 ```
+
+**Start the session cheaply.** The orchestrator builds nothing and decides by script, so it does not need the
+strongest model. Start it with `claude --model sonnet --effort medium` (in OpenCode: a Sonnet-class model of your
+provider) and let the agents keep their own: the `story-worker` runs on Sonnet at `high`, the reviewers as in
+[Models and effort](#models-and-effort-of-the-agents). The skill does not set a model itself – a skill's `model` and
+`effort` hold only for the turn that runs it, and Claude Code documents nothing for an unattended run, so the
+choice stays with the session you start. `CLAUDE_CODE_EFFORT_LEVEL`, if set, overrides the effort of the agents too.
 
 - **Branches.** Every story gets its own branch, named by `repo.storyBranch` as in `/implement`; the integration
   branch is always `marathon/<date>`. A claim keeps the name its branch was given.

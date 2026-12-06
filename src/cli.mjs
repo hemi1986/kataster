@@ -3,7 +3,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, toolingInstall, toolingManager, VERSION } from "./install.mjs";
+import { agentSettingProblems, AGENT_KEYS, frontmatterValue, validSettings } from "./agent-settings.mjs";
+import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, shippedAgents, toolingInstall, toolingManager, VERSION } from "./install.mjs";
 import { buildProfile, detectProject } from "./detect.mjs";
 import { readJson, write } from "./util.mjs";
 import { formatToolIgnoreHint, toolIgnoreGaps } from "./tool-ignores.mjs";
@@ -490,6 +491,25 @@ function doctor(options) {
       ? storyBranch
       : `repo.storyBranch ${JSON.stringify(storyBranch)} is not valid, '{story}' applies – {story} once, otherwise letters, digits and . _ / - (no '..' or '//', no leading '/' or '-', no trailing '/' or '.', no part that starts with '.' or ends with '.lock')`,
   );
+
+  const agentNames = shippedAgents();
+  const agentProblems = agentSettingProblems(profile?.agents, agentNames);
+  add(
+    "Agent model and effort",
+    agentProblems.length === 0,
+    agentProblems.length
+      ? agentProblems.map((p) => `agents${p.agent ? `.${p.agent}` : ""}${p.key ? `.${p.key}` : ""}: ${p.message}`).join("; ")
+      : Object.keys(profile?.agents ?? {}).length ? "set in project.json" : "shipped values",
+  );
+  const pending = [];
+  for (const [agent, raw] of Object.entries(profile?.agents ?? {})) {
+    const file = join(root, ".claude", "agents", `${agent}.md`);
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, "utf8");
+    const settings = validSettings(raw, agent, agentNames);
+    for (const key of AGENT_KEYS) if (key in settings && frontmatterValue(text, key) !== settings[key]) pending.push(`${agent}.${key}`);
+  }
+  if (pending.length) add("Agent model and effort applied", false, `${pending.join(", ")} differ from project.json – run upgrade`, { warn: true });
 
   const backlog = profile?.backlog ?? {};
   const provider = backlog.provider ?? "local";
