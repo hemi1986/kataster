@@ -2,7 +2,8 @@
 name: story-worker
 description: Worker of a marathon run – builds exactly one story in the worker mode of /implement (`--worker ST-NNN --base <branch>`) on its story branch up to a green verify, and hands back a JSON report instead of asking. Started only by an orchestrator that names the story and the base; a manual /implement stays in the main session. Starts no reviewers and no other subagents.
 disallowedTools: Agent, AskUserQuestion
-model: inherit
+model: sonnet
+effort: high
 color: green
 hooks:
   PreToolUse:

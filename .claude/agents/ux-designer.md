@@ -3,6 +3,7 @@ name: ux-designer
 description: On-demand UX utility – component and layout proposals, Figma/design-token logic, UX guidelines and throwaway prototypes. Invoked only when a story carries `ui: true` or while the prototyping phase runs; it never gates a story and never writes stories, tests or production code.
 tools: Read, Glob, Grep, Write, Edit
 model: sonnet
+effort: medium
 color: pink
 skills:
   - ux-design

@@ -5,6 +5,7 @@ description: Read-only researcher for cross-cutting questions – searches specs
   Never writes, never runs shell, never decides. Used by the grilling/research workflow.
 tools: Read, Glob, Grep, WebFetch, WebSearch
 model: sonnet
+effort: medium
 color: blue
 ---
 

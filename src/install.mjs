@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentSettingProblems, applyAgentSettings, validSettings } from "./agent-settings.mjs";
 import { addProperty, appendItems, inline, insertItems, nodeValue, parseTree, replaceValue } from "./jsonc.mjs";
 import { earlierConfigs, fileRules, planRules, rulesOf, TARGET_CONFIG } from "./permissions.mjs";
 import {
@@ -134,6 +135,12 @@ const OBSOLETE = [
 const TOOLING_MANAGERS = ["npm", "pnpm", "bun"];
 /** Shipped for npm only: pnpm and bun write their own lock file into `.claude/`, which is the project's. */
 const NPM_LOCK = ".claude/package-lock.json";
+
+/** The names of the Claude Code agents the package ships. */
+export function shippedAgents() {
+  const dir = join(PKG, ".claude", "agents");
+  return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3)).sort() : [];
+}
 
 export function toolingManager(profile) {
   const named = [profile?.stack?.packageManager, profile?.repo?.tooling?.manager];
@@ -297,6 +304,10 @@ export class Installer {
   copyWorkflowDirs(profile) {
     const manager = toolingManager(profile);
     const present = new Set();
+    const agents = shippedAgents();
+    for (const problem of agentSettingProblems(profile?.agents, agents)) {
+      this.notes.push(`project.json agents${problem.agent ? `.${problem.agent}` : ""}: ${problem.message} – ignored, the shipped value stays`);
+    }
     for (const dir of WORKFLOW_DIRS) {
       const source = join(PKG, dir);
       if (!existsSync(source)) continue;
@@ -311,10 +322,18 @@ export class Installer {
         present.add(key);
         // settings.json and opencode.jsonc are merged, not replaced
         if (file === join(source, "settings.json") || file === join(source, "opencode.jsonc")) continue;
-        this.put(join(this.root, dir, name), read(file));
+        this.put(join(this.root, dir, name), this.agentFile(profile, agents, key, read(file)));
       }
     }
     this.pruneObsolete(present);
+  }
+
+  /** A Claude Code agent file with the `model` / `effort` the project sets in `agents`; any other file as it is. */
+  agentFile(profile, agents, key, text) {
+    const match = /^\.claude\/agents\/([^/]+)\.md$/.exec(key);
+    if (!match) return text;
+    const settings = validSettings(profile?.agents?.[match[1]], match[1], agents);
+    return Object.keys(settings).length ? applyAgentSettings(text, settings) : text;
   }
 
   /** Removes the npm lock file an earlier run installed; one the project changed stays, and so does any other. */

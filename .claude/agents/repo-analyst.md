@@ -3,6 +3,7 @@ name: repo-analyst
 description: Read-only analyst for brownfield adoption. Examines one lens of an existing repository slice – structure and stack, domain language, data and integrations, behaviour and tests, architecture and dependencies, or history and decisions – and returns evidence-based findings. Used by /adopt.
 tools: Read, Glob, Grep, Bash
 model: opus
+effort: high
 color: gray
 ---
 
