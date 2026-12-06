@@ -1,6 +1,6 @@
 # Stories
 
-One Markdown file per story: `ST-NNN-short-title.md`. `BACKLOG.md` is generated – never edit it by hand.
+One Markdown file per story: `ST-NNN-short-title.md`. `BACKLOG.md` (open stories) and `DONE.md` (done and superseded) are generated – never edit them by hand.
 Rules, format and splitting: `.claude/skills/user-stories/SKILL.md`.
 Template: `.claude/skills/user-stories/templates/story-template.md`.
 
@@ -38,7 +38,7 @@ vs. actual. Details: `.claude/skills/metrics/SKILL.md`.
 - pull before reviewing or implementing, push after creating, changing or approving a story
 - a story must be linked before it reaches `ready`
 - the tracker wins on conflict; the local copy is backed up, never silently lost
-- reviews and `OPEN_QUESTIONS.md` stay local; `BACKLOG.md` is generated from the mirror
+- reviews and `OPEN_QUESTIONS.md` stay local; `BACKLOG.md` and `DONE.md` are generated from the mirror
 
 Sync with `/backlog`; the rules are in `.claude/skills/backlog/SKILL.md`.
 

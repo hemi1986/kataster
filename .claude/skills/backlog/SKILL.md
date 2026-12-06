@@ -51,7 +51,7 @@ Only the backlog core:
 
 - the story body and `title`, `type`, `context`, `priority`, `size`, `risk`, `events`, `depends_on`, `labels`, `status`
 - the external reference, `external: { provider, key, url }`
-- nothing else: `docs/reviews/`, `docs/stories/OPEN_QUESTIONS.md`, ADRs and `BACKLOG.md` stay local. `BACKLOG.md` is
+- nothing else: `docs/reviews/`, `docs/stories/OPEN_QUESTIONS.md`, ADRs, `BACKLOG.md` and `DONE.md` stay local. Both are
   generated from the mirror and never synced.
 
 The story keeps its stable `ST-NNN` id; the tracker key lives in `external`. Test titles (`ST-NNN: <scenario>`) and the
@@ -195,6 +195,6 @@ project or a missing `gh` login – tell the user, don't work around it.
   tracker are pulled.
 - The tracker leads on conflict; the local file is backed up, never silently lost.
 - Story labels must not start with the management prefix (`kataster` / `kataster-…`); those are owned by the sync.
-- `ST-NNN` is stable. Do not renumber, do not change `external` by hand, do not edit `BACKLOG.md`.
+- `ST-NNN` is stable. Do not renumber, do not change `external` by hand, do not edit `BACKLOG.md` or `DONE.md`.
 - Reviews and open questions are local artifacts – do not push them.
 - Report missing access (no `gh`, no MCP server, no transition) and let the user decide.

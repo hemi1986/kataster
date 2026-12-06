@@ -8,8 +8,8 @@ description: Format, rules and splitting of stories, chores, tasks, spikes in do
 The backlog is **local by default**: every story is a Markdown file in `docs/stories/`, and there is no external
 issue tracker. With `backlog.provider` set to `github` or `jira` in `.claude/project.json`, the tracker is the source
 of truth and `docs/stories/` is its local mirror – the `backlog` skill owns the sync. In both cases the story file is
-the artifact this skill describes, and `docs/stories/BACKLOG.md` is generated from it by a hook – never edit it
-manually.
+the artifact this skill describes, and `docs/stories/BACKLOG.md` (open stories) and `DONE.md` (done and superseded) are generated from it by a hook – never edit
+them manually.
 
 ## The spec engineer (main session)
 
@@ -212,7 +212,7 @@ kataster lint-story docs/stories/ST-012-*.md                      # from the CLI
 
 It checks frontmatter syntax and required fields, the aggregate/command/event cross-check against
 `docs/domain/events.yaml`, Gherkin `Given/When/Then`, at most 4 scenarios and unique scenario titles. A PostToolUse
-hook runs the same rules after every write and regenerates `BACKLOG.md`; `verify.ts` runs them for the whole backlog.
+hook runs the same rules after every write and regenerates `BACKLOG.md` and `DONE.md`; `verify.ts` runs them for the whole backlog.
 
 After deleting or renaming story files, regenerate the backlog:
 `node .claude/skills/user-stories/scripts/render-backlog.ts`

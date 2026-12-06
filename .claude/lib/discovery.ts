@@ -5,7 +5,7 @@
  *   - validation of docs/domain/events.yaml (schema + referential integrity)
  *   - rendering of docs/domain/event-storming.md (Mermaid)
  *   - validation of the stories in docs/stories/*.md
- *   - rendering of docs/stories/BACKLOG.md
+ *   - rendering of docs/stories/BACKLOG.md (open stories) and DONE.md (done and superseded)
  *
  * Only runtime dependency: `yaml`. Runs directly on Node >= 22.18 (type stripping),
  * so only erasable TypeScript syntax is allowed (no enums, namespaces, parameter properties).
@@ -39,7 +39,8 @@ const EVENT_STORMING_MD = join(ROOT, "docs", "domain", "event-storming.md");
 export const STORIES_DIR = join(ROOT, "docs", "stories");
 const STORY_SCHEMA = join(SKILLS, "user-stories", "schema", "story.schema.json");
 const BACKLOG_MD = join(STORIES_DIR, "BACKLOG.md");
-const NON_STORY_FILES = new Set(["OPEN_QUESTIONS.md", "README.md", "BACKLOG.md"]);
+const DONE_MD = join(STORIES_DIR, "DONE.md");
+const NON_STORY_FILES = new Set(["OPEN_QUESTIONS.md", "README.md", "BACKLOG.md", "DONE.md"]);
 
 export const LIST_KEYS = [
   "actors", "external_systems", "bounded_contexts", "aggregates", "events",
@@ -875,13 +876,26 @@ export function backlogOrder(group: Story[]): Story[] {
 
 const cell = (v: unknown): string => (v === null || v === undefined || v === "" ? "–" : String(v).replaceAll("|", "\\|"));
 
+/** A finished story is listed in DONE.md, not in BACKLOG.md: reading the backlog stays short however long the project runs. */
+export const FINISHED_STATUSES = new Set(["done", "superseded"]);
+
+/** `docs/stories/BACKLOG.md`: progress, counts of every status and the tables of the open ones. */
 export function renderBacklog(stories: Story[], model: Obj | null): string {
+  return renderTables(stories, model, false);
+}
+
+/** `docs/stories/DONE.md`: the same tables for the stories that are done or superseded. */
+export function renderDone(stories: Story[], model: Obj | null): string {
+  return renderTables(stories, model, true);
+}
+
+function renderTables(stories: Story[], model: Obj | null, finished: boolean): string {
   const ctxNames = new Map<string, string>(
     (model ? items(model, "bounded_contexts") : []).map((bc) => [bc.id, bc.name]),
   );
   const byId = new Map(stories.map((s) => [storyId(s), s]));
   const out = [
-    "# Backlog",
+    finished ? "# Done and superseded" : "# Backlog",
     "",
     "> Generated from `docs/stories/ST-*.md` – **do not edit manually**. Change the story files instead.",
     "",
@@ -900,6 +914,10 @@ export function renderBacklog(stories: Story[], model: Obj | null): string {
     out.push("_No stories yet. Derive them from the event storming as a spec engineer (main session)._", "");
     return out.join("\n");
   }
+  if (finished && !stories.some((s) => FINISHED_STATUSES.has(s.meta.status))) {
+    out.push("_No story is done or superseded yet._", "");
+    return out.join("\n");
+  }
 
   const counts = STATUS_TITLES.map(([st, title]) => [title, stories.filter((s) => s.meta.status === st).length] as const);
   // Progress is measured in domain stories and their scenarios, not in the total number of stories (CLAUDE.md).
@@ -910,22 +928,30 @@ export function renderBacklog(stories: Story[], model: Obj | null): string {
       .split("\n")
       .filter((line) => /^\s*(?:Scenario Outline|Scenario Template|Scenario|Example)\s*:/.test(line)).length;
   const doneDomain = domain.filter((s) => s.meta.status === "done");
-  out.push(
+  if (!finished) out.push(
     `**Progress: ${doneDomain.length} of ${domain.length} domain stories done** · ` +
       `scenarios ${doneDomain.reduce((n, s) => n + scenarioCount(s), 0)} of ${domain.reduce((n, s) => n + scenarioCount(s), 0)}`,
     "",
   );
-  out.push(
-    `**${stories.length} ${stories.length === 1 ? "story" : "stories"}** · ` +
-      counts.map(([title, n]) => `${title}: ${n}`).join(" · "),
-    "",
-    "Within each section: by priority, then by story ID, with dependencies pulled in front. Open questions: [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md)",
-    "",
-  );
+  if (finished) {
+    out.push("Open stories, progress and counts: [BACKLOG.md](BACKLOG.md). Within each section: by priority, then by story ID.", "");
+  } else {
+    out.push(
+      `**${stories.length} ${stories.length === 1 ? "story" : "stories"}** · ` +
+        counts.map(([title, n]) => `${title}: ${n}`).join(" · "),
+      "",
+      "Within each section: by priority, then by story ID, with dependencies pulled in front. Open questions: [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md)",
+      "",
+    );
+    if (stories.some((s) => FINISHED_STATUSES.has(s.meta.status))) out.push("Done and superseded stories: [DONE.md](DONE.md)", "");
+  }
 
   const known = new Set(STATUS_TITLES.map(([st]) => st));
-  const groups: [string, Story[]][] = STATUS_TITLES.map(([st, title]) => [title, stories.filter((s) => s.meta.status === st)]);
-  groups.push(["Invalid Status", stories.filter((s) => !known.has(s.meta.status))]);
+  const groups: [string, Story[]][] = STATUS_TITLES.filter(([st]) => FINISHED_STATUSES.has(st) === finished).map(([st, title]) => [
+    title,
+    stories.filter((s) => s.meta.status === st),
+  ]);
+  if (!finished) groups.push(["Invalid Status", stories.filter((s) => !known.has(s.meta.status))]);
 
   for (const [title, group] of groups) {
     if (!group.length) continue;
@@ -948,8 +974,11 @@ export function renderBacklog(stories: Story[], model: Obj | null): string {
   return out.join("\n");
 }
 
-/** Regenerates BACKLOG.md from all parseable story files. */
+/** Regenerates BACKLOG.md and DONE.md from all parseable story files. Returns the path of BACKLOG.md. */
 export function writeBacklogMd(): string {
-  writeFileSync(BACKLOG_MD, renderBacklog(loadStories().parsed, loadEventsModel()), "utf8");
+  const { parsed } = loadStories();
+  const model = loadEventsModel();
+  writeFileSync(BACKLOG_MD, renderBacklog(parsed, model), "utf8");
+  writeFileSync(DONE_MD, renderDone(parsed, model), "utf8");
   return BACKLOG_MD;
 }

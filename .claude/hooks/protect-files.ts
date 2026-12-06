@@ -1,7 +1,7 @@
 /**
  * PreToolUse hook (Write|Edit|MultiEdit): protects files that must not be edited by hand.
  *
- * - Generated files (BACKLOG.md, event-storming.md) → blocked; they are rendered by hooks and scripts.
+ * - Generated files (BACKLOG.md, DONE.md, event-storming.md) → blocked; they are rendered by hooks and scripts.
  * - Metrics files (docs/stories/metrics/*.json) → blocked; they are append-only and written by story-metrics.ts.
  * - The marathon state (.claude/state/marathon.json and its archive) → blocked; marathon-state.ts is its only writer.
  *   The same for the run's lease and its kept worker reports (marathon-lease.json, marathon-reports/) – the scripts
@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { rel, ROOT } from "../lib/discovery.ts";
 
-const GENERATED = new Set(["docs/stories/BACKLOG.md", "docs/domain/event-storming.md"]);
+const GENERATED = new Set(["docs/stories/BACKLOG.md", "docs/stories/DONE.md", "docs/domain/event-storming.md"]);
 
 let data: Record<string, any>;
 try {

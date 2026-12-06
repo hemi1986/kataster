@@ -13,14 +13,15 @@ user is the only one who can say which of the readings is the intended domain.
 
 Scope: the arguments from the invocation (empty = map the repository and choose a slice). `--stories` is an
 explicit opt-in for Phase 6; without it the adoption records the gap but creates no stories. Pick a short
-kebab-case slug for the adoption (`adoption-<scope>`) for the report file.
+kebab-case slug for the slice; the report of each adoption is its own file, `docs/domain/adoption/<YYYY-MM-DD>-<slug>.md`
+(below: *the report*).
 
 ## Preconditions
 
 1. Read `.claude/project.json`. If it is missing, tell the user to run `npx kataster init` first and stop.
 2. If the repository has no code yet, this is the wrong command: use `/bootstrap`.
 3. Read what already exists, before analysing anything: `CONTEXT.md`, `docs/product/vision.md`,
-   `docs/architecture/repo-map.md`, `README*`, existing `docs/` and any `AGENTS.md`/`CLAUDE.md`. An existing model
+   `docs/architecture/repo-map.md`, `README*`, existing `docs/` (not the reports in `docs/domain/adoption/`) and any `AGENTS.md`/`CLAUDE.md`. An existing model
    is asked, not read: `node .claude/skills/domain-model/scripts/q.ts find "<scope words>"`, then `q context BC-x`
    (target and **as-is** map blocks included), `q adr list`, `q conventions`; a whole file only to edit it.
    Existing documentation is **primary evidence** – it outranks your inference from code. The target map is
@@ -88,8 +89,10 @@ and layers – a domain is not a package. A simple repository without monorepo t
 code is not layered; otherwise use the resolver. Never "the whole monorepo"; a shallow map of 80 packages is worse
 than a confirmed model of two.
 
-Create `docs/domain/adoption-report.md` with the answers under `## Scope`; fill the rest as you go. If earlier
-slices are already adopted, name the next one and what changed since it was adopted (`git log --since=<date>`).
+Create the report with the answers under `## Scope`; fill the rest as you go. Earlier slices are known from
+`ls docs/domain/adoption/` (a file per slice, its date in the name) and the *adopted slices* of the repository map –
+do not read their reports. Name the next slice and what changed since the last one was adopted (`git log --since=<date>`).
+A project that still has the single `docs/domain/adoption-report.md` keeps it as it is; new reports go to the folder.
 
 ## Phase 2 – Evidence for the slice
 
@@ -258,7 +261,7 @@ Compare the confirmed model with the code. Classify, and show the table to the u
 | **Dead** | Code has no place in the model | Candidate: removal or an explicit "leave it" |
 
 **The default is no stories.** The first adoption pass is about understanding the repo, not about filling a
-backlog. Write the table into `docs/domain/adoption-report.md`; open questions go into
+backlog. Write the table into the report (`docs/domain/adoption/<YYYY-MM-DD>-<slug>.md`); open questions go into
 `docs/stories/OPEN_QUESTIONS.md` or a hotspot. This keeps the model reviewable without committing to work the
 user has not prioritised.
 
@@ -285,7 +288,7 @@ stories the user does not want, do not delete them silently: ask whether to `sup
 
 ## Phase 7 – Report and the next slice
 
-Write `docs/domain/adoption-report.md`:
+Write the report, `docs/domain/adoption/<YYYY-MM-DD>-<slug>.md`:
 
 ```md
 # Adoption – <scope>
