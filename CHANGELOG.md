@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+**`implement` and `marathon` are read in parts.** A worker read all of `implement/SKILL.md` (5,555 words) although
+the review, the merge, prototypes and spikes are not its steps, and a marathon orchestrator carried the recovery and
+end-of-run text through every turn of every run.
+`SKILL.md` now holds the normal path and names the file of a case where the case starts; nothing of the method, the
+lanes or the gates changes.
+
+| File | Words | Read by |
+|---|---|---|
+| `implement/SKILL.md` | 5,555 → 2,245 | everyone: steps 1–4, 6, *When the story is wrong*, and a table of the cases |
+| `implement/WORKER.md` | 1,590 | a worker (`--worker`), after `SKILL.md`; was *Worker mode*, 1,953 words |
+| `implement/REVIEW.md`, `FINISH.md` | 369, 463 | step 5 (an orchestrator once per run), steps 7–8 (manual mode) |
+| `implement/PROTOTYPE.md`, `SPIKE.md`, `FOUNDATION.md` | 232, 138, 243 | `--prototype`, a spike, a foundation story |
+| `marathon/SKILL.md` | 3,038 → 2,305 | the orchestrator |
+| `marathon/RESUME.md`, `END.md`, `HARNESS.md` | 330, 297, 157 | `resume`, the end of the run, starting a worker |
+
+- A worker reads 3,835 words instead of 5,555; a manual `/implement` in the domain lane 3,077. `story-worker` (both
+  harnesses) and the OpenCode command `/implement` name `WORKER.md`.
+- `WORKER.md` is the old *Worker mode* with repetitions of the steps taken out; every rule is still there
+  (`test/skill-size.test.mjs` checks the rules `AGENTS.md` names). The two limits of the plan (`SKILL.md` 2,000 words,
+  one file for a mode 1,200) are 2,245 and 1,590 here: the rest would have been rules.
+- The check that no skill line says to commit `docs/reviews/` or `docs/stories/metrics/` without the local case now
+  reads every `.md` file of the skills, not only `SKILL.md`.
+
+**Upgrade – read this if you edited `implement/SKILL.md` or `marathon/SKILL.md`.** An edited file is a conflict and
+`kataster upgrade` keeps yours; the new files next to it are created. Until you merge, a worker reads the old *Worker
+mode* in `SKILL.md` and `WORKER.md` – the same rules twice, so you save nothing and it costs 1,590 words more.
+`kataster doctor` now warns about this (*Skill layout of implement/marathon*). Merge your edits into the new files (a
+project that changed the commit messages finds them in `SKILL.md`, `FINISH.md`, `WORKER.md`, `REVIEW.md` and
+`PROTOTYPE.md` now), or run `kataster upgrade --force` – it writes a backup to `.kataster/backup/` – and make them
+again. An unmodified install needs nothing.
+
 **The context pack carries less that is settled and what it promised.** `story-context.ts` (the pack every worker,
 `code-reviewer` and `acceptance-tester` reads) changes in four places; nothing else in the workflow moves.
 

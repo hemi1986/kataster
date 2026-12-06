@@ -1188,9 +1188,11 @@ test("both harnesses ship the marathon: one skill, a command that only loads it,
   assert.match(command, /Load the `marathon` skill with the `skill` tool and follow it exactly/);
   assert.match(command, /Arguments: \$ARGUMENTS/);
   assert.equal(command.split("\n").filter((l) => l.trim() && !l.startsWith("---") && !l.startsWith("description:")).length, 2, "the command restates nothing");
-  // How a worker is started and continued is documented for both harnesses, in the one skill.
-  assert.match(skill, /\| Start \| `Agent` tool, `subagent_type: story-worker`.*\| `subagent` tool, `agent: story-worker`/);
-  assert.match(skill, /\| Continue with findings \| `SendMessage`.*\| `subagent` again with that `sessionID` \|/);
+  // How a worker is started and continued is documented for both harnesses, in one file the skill sends you to.
+  assert.match(skill, /HARNESS\.md/);
+  const harness = readFileSync(join(dir, ".claude/skills/marathon/HARNESS.md"), "utf8");
+  assert.match(harness, /\| Start \| `Agent` tool, `subagent_type: story-worker`.*\| `subagent` tool, `agent: story-worker`/);
+  assert.match(harness, /\| Continue with findings \| `SendMessage`.*\| `subagent` again with that `sessionID` \|/);
   for (const name of ["marathon-state.ts", "marathon-plan.ts"]) assert.ok(existsSync(join(dir, ".claude/skills/marathon/scripts", name)), name);
 
   const call = "node .claude/skills/marathon/scripts/marathon-state.ts claim ST-001";

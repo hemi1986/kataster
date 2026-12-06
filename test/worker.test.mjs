@@ -475,8 +475,10 @@ test("both harnesses ship the same worker: one skill text, one agent, no way to 
   const body = (text) => text.slice(text.indexOf("\n---", 4) + 4).split("\n").filter((line) => !/^1\. /.test(line) && !line.includes("the harness blocks")).join("\n");
   assert.equal(body(claude), body(opencode));
 
-  const skill = read(".claude/skills/implement/SKILL.md");
-  assert.match(skill, /^## Worker mode \(`--worker ST-NNN --base <branch>`\)$/m);
+  const skill = read(".claude/skills/implement/WORKER.md");
+  assert.match(skill, /^# Worker mode \(`--worker ST-NNN --base <branch>`\)$/m);
+  for (const agent of [claude, opencode]) assert.match(agent, /WORKER\.md/, "the agent reads WORKER.md as well as SKILL.md");
+  assert.match(read(".opencode/commands/implement.md"), /WORKER\.md/);
   assert.match(skill, /worker\.ts start ST-NNN --base <branch>/);
   assert.match(skill, /worker\.ts report ST-NNN --base <branch> --result <result>/);
   const command = read(".opencode/commands/implement.md");

@@ -756,7 +756,7 @@ test("doctor warns when a local artifact directory is not ignored or still track
 test("no skill line says to commit an artifact directory without the local case", () => {
   const skills = join(PKG, ".claude", "skills");
   const lines = readdirSync(skills, { recursive: true })
-    .filter((file) => String(file).endsWith("SKILL.md"))
+    .filter((file) => String(file).endsWith(".md") && !String(file).includes("node_modules")) // SKILL.md and the files a skill moved cases to
     .flatMap((file) => readFileSync(join(skills, String(file)), "utf8").split("\n").map((line, i) => [`${file}:${i + 1}`, line]));
   const unconditional = lines.filter(([, line]) => /\bcommit\b/i.test(line) && /docs\/(reviews|stories\/metrics)\//.test(line) && !/local|git status lists|uncommitted|Changes only under/i.test(line));
   assert.deepEqual(unconditional, []);
