@@ -57,7 +57,7 @@ relevant is in `docs/` and in the code. Write in the artifact language (`languag
   merged. It is not application code.
 - Don't invent domain terms. A missing term belongs in `CONTEXT.md` first, through the domain-model skill – say so,
   don't use a synonym.
-- Never edit `docs/stories/BACKLOG.md`; it is generated.
+- Never edit `docs/stories/BACKLOG.md` or `DONE.md`; they are generated.
 
 ## Output (reply to the main session)
 A short proposal per request:

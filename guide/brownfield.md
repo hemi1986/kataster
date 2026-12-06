@@ -123,7 +123,7 @@ If the current behaviour contradicts the story, the story goes back to `review`;
 | Missing | Candidate in the gap register |
 | Dead | Candidate: removal or an explicit "leave it" |
 
-**The first adoption pass creates no stories.** It records the gap in `docs/domain/adoption-report.md` and
+**The first adoption pass creates no stories.** It records the gap in the slice's report (`docs/domain/adoption/<date>-<slice>.md`) and
 `docs/domain/gap-register.md` (one generated row per `as-is`/`unresolved` aggregate, with the as-is and target
 context links), and open questions in `OPEN_QUESTIONS.md`, so the model can be reviewed before anyone commits to
 work. Only `/adopt <scope> --stories` (or an explicit "turn these into stories") turns the selected gaps into
@@ -133,7 +133,7 @@ stories in the main session (spec engineer, spec linter gate).
 
 ### 8. Writes the report and marks the slice adopted
 
-`docs/domain/adoption-report.md`: scope, map and slice, facts, confirmed model, package docs, contradictions, rules
+`docs/domain/adoption/<YYYY-MM-DD>-<slice>.md` (one file per slice, never read again by the next one): scope, map and slice, facts, confirmed model, package docs, contradictions, rules
 and checks, gaps, what was deliberately left alone, open hotspots, next slice.
 
 ```bash

@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** Paths a formatter should leave alone: the payload, the managed blocks and the generated files. */
-export const FORMAT_PATHS = [".claude/", ".opencode/", "AGENTS.md", "CLAUDE.md", "docs/domain/event-storming.md", "docs/stories/BACKLOG.md"];
+export const FORMAT_PATHS = [".claude/", ".opencode/", "AGENTS.md", "CLAUDE.md", "docs/domain/event-storming.md", "docs/stories/BACKLOG.md", "docs/stories/DONE.md"];
 /** Paths a linter or the app's type check should leave alone: the payload's TypeScript. */
 export const CODE_PATHS = [".claude/", ".opencode/"];
 
