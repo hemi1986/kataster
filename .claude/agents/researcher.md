@@ -1,8 +1,6 @@
 ---
 name: researcher
-description: Read-only researcher for cross-cutting questions – searches specs, standards and exact-version
-  official documentation, and returns structured findings with source, retrieval date, tier and confidence.
-  Never writes, never runs shell, never decides. Used by the grilling/research workflow.
+description: Read-only researcher for cross-cutting questions – searches specs, standards and exact-version docs, returns findings with source, date, tier, confidence. Never writes or decides. Used by /research.
 tools: Read, Glob, Grep, WebFetch, WebSearch
 model: sonnet
 effort: medium

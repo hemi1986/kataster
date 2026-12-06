@@ -713,54 +713,38 @@ export function agentsBlock(profile) {
     ? "`docs/stories/metrics/`; it stays local (git ignores it) – never commit it, never git add -f."
     : "`docs/stories/metrics/`, commit it with the work.";
   const reviews = profile.artifacts?.commitReviews === false
-    ? `Review files in \`docs/reviews/\` stay local (git ignores them) – never commit them, never git add -f; a
-  pull request carries the verdict and the findings as text.`
+    ? `Review files in \`docs/reviews/\` stay local (git ignores them) – never commit them, never git add -f; the
+  pull request carries the findings as text.`
     : "Review files in `docs/reviews/` are committed with the story.";
   return `${AGENTS_BEGIN}
 ## ${name} – agent workflow (Kataster)
 
-This repository runs the Kataster workflow. Discovery lives in \`.claude/skills/\`, the OpenCode wiring in
-\`.opencode/\`; Claude Code uses the same skills and hooks.
+Skills live in \`.claude/skills/\`, the OpenCode wiring in \`.opencode/\`.
 
-- **Profile:** \`.claude/project.json\` – name, stack, languages, commands, backlog backend. Read it before assuming anything.
-- **Backlog:** \`backlog.provider\` is \`local\` (default), \`github\` or \`jira\`. With a tracker, \`docs/stories/\` is the
-  local mirror and the tracker is the source of truth – sync with \`/backlog\`; \`BACKLOG.md\` stays generated.
-- **Map:** \`docs/workflow.md\` – sources of truth, commands, phases, rules. Read it when unsure where something
-  belongs.
-- **Research:** cross-cutting questions go through the read-only \`researcher\` (\`/research\`,
-  \`/feature --research\`); findings live in \`docs/research/<topic>.md\` with an expiry and are cited from a story's
-  \`sources:\`. Evidence, not a specification.
-- **Repo map (brownfield):** \`docs/architecture/repo-map.md\` – packages, dependency edges, consumers, adopted
-  slices. A package's \`AGENTS.md\` is loaded only when you work there; the root file stays free of domain.
-- **Start:** greenfield → \`/bootstrap\`; existing code → \`/adopt\` (in slices, not the whole monorepo).
+- **Profile:** \`.claude/project.json\` – stack, languages, commands, backlog backend (with a tracker \`docs/stories/\` is the mirror, \`/backlog\` syncs). Read it before assuming anything.
+- **Map:** \`docs/workflow.md\` – sources of truth, commands, phases, rules. Read it when unsure where something belongs.
+- **Repo map (brownfield):** \`docs/architecture/repo-map.md\` – packages, edges, adopted slices. A package's
+  \`AGENTS.md\` is loaded only when you work there.
+- **Start:** greenfield → \`/bootstrap\`, existing code → \`/adopt\`.
 - **Never guess:** unclear → a hotspot (\`HS-n\`) or \`[OPEN]\` plus a row in \`OPEN_QUESTIONS.md\`.
-- **Project checks:** \`docs/engineering/checks.yaml\` – what runs at edit time and Stop/CI; architecture boundaries
-  in \`docs/architecture/boundaries.yaml\` with existing debt in the baseline (only new violations fail).
-- **Language:** domain terms exactly as in \`CONTEXT.md\`; UI words from its \`_UI (<lang>)_\` lines. Write docs,
-  stories and ADRs in \`languages.artifacts\`; the installed templates are English and are translated as you fill them.
-  What scripts read stays as in the template: frontmatter keys and values, the headings and markers listed in
-  \`docs/workflow.md\`, Gherkin keywords and IDs.
-- **1-command rule:** one story = one command + its events on one aggregate, at most 4 Gherkin scenarios. Full
-  domain stories are \`type: domain\`; UI tweaks, refactors, dependencies and setup use the fast lane
-  (\`type: chore\` or \`type: task\`).
-- **Spec gate:** \`node .claude/skills/user-stories/scripts/lint-story.ts <file>\` must be green. A story the linter
-  accepts becomes \`ready-for-human-review\`; only the user approves \`ready\`.
+- **Checks:** \`docs/engineering/checks.yaml\`, \`docs/architecture/boundaries.yaml\` (only new violations fail).
+- **Language:** domain terms exactly as in \`CONTEXT.md\`; UI words from its \`_UI (<lang>)_\` lines. Write docs, stories
+  and ADRs in \`languages.artifacts\` (the templates are English – translate as you fill them). Frontmatter, the markers in \`docs/workflow.md\`, Gherkin keywords and IDs stay as in
+  the template.
+- **1-command rule:** one story = one command + its events on one aggregate, at most 4 Gherkin scenarios
+  (\`type: domain\`); UI tweaks, refactors, dependencies and setup are \`type: chore\` or \`task\` (fast lane).
+- **Spec gate:** \`node .claude/skills/user-stories/scripts/lint-story.ts <file>\` must be green; then the story is
+  \`ready-for-human-review\`, and only the user approves \`ready\`.
 - **Traceability:** every domain scenario has a test titled \`ST-NNN: <scenario title>\`; domain IDs come from
   \`docs/domain/events.yaml\`.
 - **ADRs:** new ones are \`proposed\`; only the user sets \`accepted\`. A \`done\` story is never reopened.
-- **Reviews:** \`/implement\` scales review to the diff. \`code-reviewer\` and \`acceptance-tester\` report findings and
-  never create stories; fast-lane stories skip the formal review pass.
+- **Reviews:** \`code-reviewer\` and \`acceptance-tester\` report findings and never create stories.
   ${reviews}
-- **Worker:** \`/implement --worker ST-NNN --base <branch>\` (agent \`story-worker\`) builds one given story and
-  returns a JSON report instead of asking; an open decision is \`blocked\`, never code. It starts no subagent.
-- **Marathon:** \`/marathon\` makes the main session the orchestrator of a run: story after story it claims the
-  planned story, starts a \`story-worker\`, runs the reviews and merges into \`marathon/<date>\`; one pull request at
-  the end. \`.claude/state/marathon.json\` changes only through \`marathon-state.ts\`; \`/marathon resume\` goes on.
+- **Workflows:** \`/implement\` (\`--worker\`: \`story-worker\`), \`/marathon\`, \`/research\`, \`/feature\` – the skill of that
+  name holds the rules. \`marathon.json\` changes only through \`marathon-state.ts\`.
 - **Gate:** \`node .claude/skills/implement/scripts/verify.ts\`.
-- **Metrics:** workflow skills mark their phases with \`story-metrics.ts mark\` (the \`metrics\` skill); never edit
+- **Metrics:** skills mark phases with \`story-metrics.ts mark\` (skill \`metrics\`); never edit
   ${metrics}
-
-Keep this block short: it is loaded into every session. Put rules into the skill that owns them, not here.
 ${AGENTS_END}`;
 }
 

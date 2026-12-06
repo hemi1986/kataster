@@ -1,6 +1,6 @@
 ---
 name: ux-design
-description: How this project decides user experience and UI – the questions to grill when a feature touches the frontend, what a story has to say about the interface, and the yardstick in docs/product/ux-guidelines.md. Use when a feature or story has a screen, a form or a flow, and in story reviews of stories labelled `ui`.
+description: How this project decides UX and UI - questions to grill, what a story says about the interface, ux-guidelines.md. Use when a feature has a screen, form or flow.
 ---
 
 # UX Design

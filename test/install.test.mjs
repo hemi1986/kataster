@@ -109,8 +109,9 @@ test("installs the workflow into an existing repository", () => {
   assert.match(read(dir, "CONTEXT.md"), /^# demo/m);
   assert.match(read(dir, "docs/domain/events.yaml"), /domain: demo/);
   assert.match(read(dir, "AGENTS.md"), /kataster:begin/);
-  assert.match(read(dir, "AGENTS.md"), /read-only `researcher`/);
-  assert.match(read(dir, "AGENTS.md"), /installed templates are English and are translated as you fill them/);
+  // The block only points to the skills that hold the research and run rules (see base-load.test.mjs).
+  assert.match(read(dir, "AGENTS.md"), /\*\*Workflows:\*\*.*`\/research`/);
+  assert.match(read(dir, "AGENTS.md"), /templates are English – translate as you fill them/);
 
   const settings = json(dir, ".claude/settings.json");
   assert.ok(settings.hooks.SessionStart[0].hooks[0].command.includes("session-start.ts"));

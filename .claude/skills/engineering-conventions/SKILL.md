@@ -1,6 +1,6 @@
 ---
 name: engineering-conventions
-description: How the code is built in this repository – module layout, commands, event journal, version checks, policies, read models, time-based rules, UI texts, test data and the seam catalog. Read it before planning or writing code for a story (/implement), and in code reviews.
+description: How code is built here - modules, commands, events, policies, read models, seams, test data. Read before planning or writing code for a story, and in reviews.
 ---
 
 # Engineering Conventions

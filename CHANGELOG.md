@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+**The base load is shorter.** Three texts are in every turn of every session: the descriptions of the skills the model can
+call, the descriptions of the agents and the managed block in `AGENTS.md`. Together they lose about 710 tokens
+(`docs/analysis/kontext-ansatz-b3.md`); no rule is dropped, only the place it is said in.
+
+| Text | Before | After |
+|---|---|---|
+| 12 skill descriptions (the ones without `disable-model-invocation`) | up to 413 characters | ≤ 160, each still says when to use the skill |
+| 7 agent descriptions (both harnesses) | up to 370 characters | ≤ 200 |
+| the `AGENTS.md` block | 531 words | 321 (346 with reviews and metrics kept local) |
+
+- In the block, *Worker*, *Marathon*, *Research*, *Reviews* and *Backlog* are one line *Workflows* that points to the skill
+  of that name. The skills and the agent files already hold those rules.
+- `test/base-load.test.mjs` holds the limits (160 characters, 200 characters, 350 words in both variants of the block) and the
+  words a skill description must keep to be found.
+
+**Upgrade.** The descriptions are managed files and are replaced if you did not edit them. An edited `AGENTS.md` block stays
+a conflict, as before: `kataster upgrade` says so and keeps yours; the shipped block is the new one.
+
 **`implement` and `marathon` are read in parts.** A worker read all of `implement/SKILL.md` (5,555 words) although
 the review, the merge, prototypes and spikes are not its steps, and a marathon orchestrator carried the recovery and
 end-of-run text through every turn of every run.

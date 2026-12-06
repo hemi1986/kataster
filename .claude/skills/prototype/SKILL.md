@@ -1,6 +1,6 @@
 ---
 name: prototype
-description: Build a throwaway prototype to answer one design question – a self-contained HTML file for a logic/state question, or several radically different UI variants switchable in one file. Use when a UX or domain question cannot be settled on paper, and in /feature or /implement when the user asks for a prototype.
+description: Build a throwaway prototype to answer one design question (logic or UI variants). Use when a UX or domain question cannot be settled on paper, or one is wanted.
 ---
 
 # Prototype
