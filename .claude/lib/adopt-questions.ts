@@ -1,5 +1,6 @@
 /**
- * The questions of an adopt marathon: the store, the document a person answers and the way back.
+ * The questions of an adopt marathon: the store, the document a person answers, the way back and what an answer sets
+ * in motion.
  *
  * The store (`docs/domain/adoption/questions-<run>.json`) is the source; the Markdown document is rendered from it
  * and is the only place answers are typed. The parser reads two things from the document: the question ID in a heading
@@ -9,7 +10,8 @@
  * a file or a clock, and no function changes what it was given.
  */
 import { schemaErrors } from "./json-schema.ts";
-import { adrNumber, isOpenHotspot, type AdrInfo } from "./pack.ts";
+import type { AdoptionPlan } from "./adopt-marathon.ts";
+import { adrNumber, glossaryEntries, isOpenHotspot, usedGlossaryEntries, type AdrInfo } from "./pack.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Obj = Record<string, any>;
@@ -777,4 +779,205 @@ export function consistencyErrors(
     }
   }
   return { errors, warnings };
+}
+
+// --------------------------------------------------------------------------
+// Changed elements and the ripple
+//
+// Computed from two states of the discovery files, never from what a model says it changed.
+// --------------------------------------------------------------------------
+export interface GroupedEntry {
+  term: string;
+  text: string;
+  /** The heading the entry stands under – the context group; empty before the first heading. */
+  group?: string;
+}
+
+/** The entries of one glossary file, each with its context group. */
+export function groupedGlossary(markdown: string): Required<GroupedEntry>[] {
+  const [first, ...rest] = markdown.replaceAll("\r\n", "\n").split(/^#{1,6}[ \t]+(.*)$/m);
+  const sections = [["", first]];
+  for (let i = 0; i < rest.length; i += 2) sections.push([rest[i].trim(), rest[i + 1]]);
+  return sections.flatMap(([group, body]) => glossaryEntries(body).map((entry) => ({ ...entry, group })));
+}
+
+/** What of one state of the discovery files can change, be drafted or be referred to. */
+export interface Snapshot {
+  /** Every element of the model but the hotspots: what it is called, where it belongs and what it names. */
+  elements: Map<string, { name: string; context: string; aggregate: string; refs: string[] }>;
+  /** Hotspot ID → what it refers to. A hotspot is drafted and refers, but never counts as changed. */
+  hotspots: Map<string, string[]>;
+  /** Term → the group of each of its entries. */
+  terms: Map<string, string[]>;
+  /** The words listed under an `_Avoid_`, in lower case. */
+  avoided: Set<string>;
+}
+
+/** The fields of an element that name other elements. */
+const REFERENCE_FIELDS = ["context", "aggregate", "actor", "produces", "when", "then", "fed_by", "used_by", "sequence"];
+
+function avoidedWords(entry: string): string[] {
+  return [...entry.matchAll(/^[_*]Avoid[_*]\s*:(.*)$/gim)]
+    .flatMap((line) => line[1].replace(/\([^)]*\)/g, "").split(/[,;]/))
+    .map((word) => word.replace(/[`"'*]/g, "").trim().replace(/\.$/, "").toLowerCase())
+    .filter(Boolean);
+}
+
+/** `model` is `events.yaml` (null when there is none yet), `entries` those of every glossary file. */
+export function snapshot(model: Obj | null, entries: GroupedEntry[]): Snapshot {
+  const list = (key: string): Obj[] => (Array.isArray(model?.[key]) ? model[key] : []);
+  const text = (value: unknown): string => (typeof value === "string" ? value : "");
+  const elements: Snapshot["elements"] = new Map(MODEL_LISTS.flatMap((key) => list(key).map((item) => [
+    String(item.id),
+    {
+      name: text(item.name),
+      context: text(item.context),
+      aggregate: text(item.aggregate),
+      refs: REFERENCE_FIELDS.flatMap((field) => [item[field]].flat()).filter((ref): ref is string => text(ref) !== ""),
+    },
+  ])));
+  const terms = new Map<string, string[]>();
+  for (const { term, group } of entries) terms.set(term, [...(terms.get(term) ?? []), group ?? ""]);
+  return {
+    elements,
+    hotspots: new Map(list("hotspots").map((hotspot) => [String(hotspot.id), [hotspot.refs ?? []].flat().map(String)])),
+    terms,
+    avoided: new Set(entries.flatMap((entry) => avoidedWords(entry.text))),
+  };
+}
+
+/**
+ * An ID has changed when it is gone or its name, context or aggregate differs; a term when an entry left its group
+ * (removed, renamed or moved) or the word is newly to be avoided. What is only added changes nothing, and neither
+ * does a new wording of a definition, a description, evidence, an invariant or a status.
+ */
+export function changedElements(before: Snapshot, after: Snapshot): Elements {
+  const ids = [...before.elements]
+    .filter(([id, was]) => {
+      const is = after.elements.get(id);
+      return !is || is.name !== was.name || is.context !== was.context || is.aggregate !== was.aggregate;
+    })
+    .map(([id]) => id);
+  const terms = [...before.terms]
+    .filter(([term, groups]) => {
+      const word = term.toLowerCase();
+      if (after.avoided.has(word) && !before.avoided.has(word)) return true;
+      return groups.some((group) => !after.terms.get(term)?.includes(group));
+    })
+    .map(([term]) => term);
+  return { ids, terms };
+}
+
+/**
+ * What a draft added and what of the earlier state it stands on: the IDs its new elements name, and the earlier terms
+ * that occur in the lines it added.
+ */
+export function draftedAndReused(before: Snapshot, after: Snapshot, addedLines: string[]): { drafted: Elements; reused: Elements } {
+  const references = new Map([
+    ...[...after.elements].map(([id, element]) => [id, element.refs] as const),
+    ...after.hotspots,
+  ]);
+  const earlier = (id: string): boolean => before.elements.has(id) || before.hotspots.has(id);
+  const ids = [...references.keys()].filter((id) => !earlier(id));
+  const terms = [...after.terms]
+    .filter(([term, groups]) => groups.length > (before.terms.get(term)?.length ?? 0))
+    .map(([term]) => term);
+  const words = [...before.terms.keys()].map((term) => ({ term, text: term }));
+  return {
+    drafted: { ids, terms },
+    reused: {
+      ids: union(ids.flatMap((id) => references.get(id)!)).filter(earlier),
+      terms: usedGlossaryEntries(words, addedLines.join("\n")),
+    },
+  };
+}
+
+/** What moved the model: an applied answer (its Q- ID), or the revision of a slice and what it was revised for. */
+export type RippleSource = string | { slice: string; because: string[] };
+
+export interface Ripple {
+  revise: ({ slug: string } & Elements)[];
+  /** Applied questions whose answer stood on something that moved. */
+  recheck: string[];
+}
+
+/** Does applying this answer leave the draft others built on as it was? */
+function draftStands(question: Question): boolean {
+  const { answer, applied } = question;
+  // Applied before: only another answer than that one moves anything.
+  if (applied) return !answer || answer.at <= applied.at;
+  return question.options.some((option) => option.key === answer?.option && option.keepsDraft);
+}
+
+/**
+ * Which slices are to be revised and which answers to be checked again. A slice depends on an answer when it reused
+ * a changed element, or built on the question and the draft did not stay as it was. A revision marks only slices
+ * after the revised one, so one sweep in plan order ends.
+ */
+export function rippleOf(store: QuestionStore, source: RippleSource, changed: Elements): Ripple {
+  const because = typeof source === "string" ? [source] : source.because;
+  const slugs = Object.keys(store.slices);
+  let candidates: string[];
+  let builtOn: string | null = null;
+  if (typeof source === "string") {
+    const question = store.questions.find((entry) => entry.id === source);
+    if (!question) throw new Error(`unknown question '${source}'`);
+    candidates = slugs.filter((slug) => slug !== question.slice);
+    if (changed.ids.length || changed.terms.length || !draftStands(question)) builtOn = source;
+  } else {
+    if (!store.slices[source.slice]) throw new Error(`unknown slice '${source.slice}'`);
+    // The store holds the slices in the order they were drafted: the order of the plan.
+    candidates = slugs.slice(slugs.indexOf(source.slice) + 1);
+  }
+
+  const revise = candidates.flatMap((slug) => {
+    const slice = store.slices[slug];
+    const ids = slice.reused.ids.filter((id) => changed.ids.includes(id));
+    const terms = slice.reused.terms.filter((term) => changed.terms.includes(term));
+    const built = builtOn !== null && slice.builtOn.includes(builtOn);
+    return ids.length || terms.length || built ? [{ slug, ids, terms }] : [];
+  });
+  const recheck = store.questions
+    .filter((question) => question.applied && !question.withdrawn && !because.includes(question.id))
+    .filter((question) => intersects(question.affects.ids, changed.ids) || intersects(question.affects.terms, changed.terms))
+    .map((question) => question.id);
+  return { revise, recheck };
+}
+
+/**
+ * Writes the ripple into the store: the revise marks and the rechecks. An applied answer also gets its changed set
+ * recorded and is no longer to be rechecked itself; the commit is filled in by whoever makes it.
+ */
+export function markRipple(store: QuestionStore, source: RippleSource, changed: Elements, now: string): QuestionStore {
+  const because = typeof source === "string" ? [source] : source.because;
+  const { revise, recheck } = rippleOf(store, source, changed);
+  const slices = { ...store.slices };
+  for (const { slug, ids, terms } of revise) {
+    const mark = slices[slug].revise ?? { because: [], ids: [], terms: [] };
+    slices[slug] = {
+      ...slices[slug],
+      revise: { because: union(mark.because, because), ids: union(mark.ids, ids), terms: union(mark.terms, terms) },
+    };
+  }
+  const questions = store.questions.map((question): Question => {
+    if (question.id === source) {
+      const { recheck: _checked, ...rest } = question;
+      const earlier = question.applied?.changed ?? { ids: [], terms: [] };
+      return {
+        ...rest,
+        applied: { at: now, commit: null, changed: { ids: union(earlier.ids, changed.ids), terms: union(earlier.terms, changed.terms) } },
+      };
+    }
+    return recheck.includes(question.id) ? { ...question, recheck: union(question.recheck ?? [], because) } : question;
+  });
+  return { ...store, slices, questions };
+}
+
+/** The slices marked for revision, in the order of the plan. */
+export function reviseOrder(store: QuestionStore, plan: Pick<AdoptionPlan, "slices">): string[] {
+  const position = new Map(plan.slices.map((slice) => [slice.slug, slice.position]));
+  return Object.values(store.slices)
+    .filter((slice) => slice.revise)
+    .map((slice) => slice.slug)
+    .sort((a, b) => (position.get(a) ?? Infinity) - (position.get(b) ?? Infinity));
 }
