@@ -74,7 +74,8 @@ export interface SliceRecord {
   reused: Elements;
   /** Q- IDs. */
   builtOn: string[];
-  revise: ({ because: string[] } & Elements) | null;
+  /** `skipped`: its revision was set aside in that pass of the answers; the mark stays until a revision is merged. */
+  revise: ({ because: string[]; skipped?: { pass: number; reason: string } } & Elements) | null;
   revisions: number;
 }
 
@@ -197,7 +198,12 @@ const SLICE_SCHEMA: Obj = closed(["slug", "kind", "target", "status", "commit", 
   drafted: closed(["ids", "terms", "adrs", "docs"], { ids: strings, terms: strings, adrs: strings, docs: strings }),
   reused: elements,
   builtOn: { type: "array", items: questionId },
-  revise: nullable(closed(["because", "ids", "terms"], { because: strings, ids: strings, terms: strings })),
+  revise: nullable(closed(["because", "ids", "terms"], {
+    because: strings,
+    ids: strings,
+    terms: strings,
+    skipped: closed(["pass", "reason"], { pass: { type: "integer", minimum: 0 }, reason: text }),
+  })),
   revisions: { type: "integer", minimum: 0 },
 });
 
@@ -597,7 +603,7 @@ export function renderDocument(store: QuestionStore, model: Obj | null, generate
     "|---|---|---|---:|---|",
     ...slices.map((slice) => {
       const pending = open.filter((question) => question.slice === slice.slug).length;
-      const status = slice.revise ? `${slice.status}, to revise` : slice.status;
+      const status = slice.revise ? `${slice.status}, to revise${slice.revise.skipped ? " (set aside)" : ""}` : slice.status;
       return `| ${code(slice.slug)} | ${scopeCell(slice)} | ${status} | ${pending} | ${buildsOn(store, slice)} |`;
     }),
     "",
@@ -1106,7 +1112,8 @@ export function rippleOf(store: QuestionStore, source: RippleSource, changed: El
 
 /**
  * Writes the ripple into the store: the revise marks and the rechecks. An applied answer also gets its changed set
- * recorded and is no longer to be rechecked itself; the commit is filled in by whoever makes it.
+ * recorded and is no longer to be rechecked itself; the commit is filled in by whoever makes it. A mark that gets a new
+ * reason is no longer set aside.
  */
 export function markRipple(store: QuestionStore, source: RippleSource, changed: Elements, now: string): QuestionStore {
   const because = typeof source === "string" ? [source] : source.because;
@@ -1140,4 +1147,15 @@ export function reviseOrder(store: QuestionStore, plan: Pick<AdoptionPlan, "slic
     .filter((slice) => slice.revise)
     .map((slice) => slice.slug)
     .sort((a, b) => (position.get(a) ?? Infinity) - (position.get(b) ?? Infinity));
+}
+
+/** Was this slice's revision set aside in this pass of the answers? A later pass tries it again. */
+export const isSetAside = (slice: SliceRecord, pass: number): boolean => slice.revise?.skipped?.pass === pass;
+
+/** Sets a revision that cannot be done aside: the slice keeps its mark and stays drafted. */
+export function skipRevision(store: QuestionStore, slug: string, reason: string, pass: number): QuestionStore {
+  const slice = store.slices[slug];
+  if (!slice?.revise) throw new Error(`slice '${slug}' is not marked for revision`);
+  const revise = { ...slice.revise, skipped: { pass, reason: oneLine(reason) } };
+  return { ...store, slices: { ...store.slices, [slug]: { ...slice, revise } } };
 }

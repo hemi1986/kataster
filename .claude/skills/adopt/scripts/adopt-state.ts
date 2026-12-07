@@ -202,17 +202,17 @@ function sayLenses(state: a.AdoptRunState, slug: string, lenses: readonly string
 
 const sayScope = (state: a.AdoptRunState, slug: string): void => say("SCOPE", a.workPath(state.run, slug, "scope.json"));
 
-const park = (state: a.AdoptRunState, slug: string): { branch: string; commit: string } => ({
-  branch: a.parkedBranch(state.branch, slug),
-  commit: `git add -A && git commit -m "adopt ${slug}: failed draft"`,
-});
-
 /** What a resumed orchestrator does with the claimed slice. */
 function sayResumed(state: a.AdoptRunState, claim: a.AdoptClaim, action: a.OrphanAction): void {
   const { slug } = claim;
   const planned = state.plan!.slices.find((slice) => slice.slug === slug)!;
   const dirty = m.dirtyPaths();
-  const failed = (reason: string): string => `\`${SCRIPT} slice ${slug} failed --reason "${reason}"\``;
+  // The reason may be the drafter's words: nothing in it may end or extend the quoted argument.
+  const failed = (reason: string): string => `\`${SCRIPT} slice ${slug} failed --reason "${reason.replace(/\s+/g, " ").replace(/["`$\\]/g, "'")}"\``;
+  const parked = a.parkedBranch(state.branch, slug);
+  const steps = (): string => a.parkSteps({
+    branch: state.branch, parked, current: m.currentBranch(), dirty, exists: m.branchExists(parked), message: `adopt ${slug}: failed draft`,
+  }).join(" && ");
 
   if (action === "release") {
     say("RELEASED", `${slug} – nothing was written; back in the plan`);
@@ -234,9 +234,9 @@ function sayResumed(state: a.AdoptRunState, claim: a.AdoptClaim, action: a.Orpha
     const kept = a.readDraftReport(slug)!;
     say("REPORT", `${slug} – pass ${kept.pass} ended with '${kept.result}', its report was not taken up: ${d.rel(a.draftReportFile(slug))} – no new pass`);
     if (kept.result === "blocked") {
-      const { branch, commit } = park(state, slug);
-      say("NEXT", dirty.length ? `park the draft: git switch -c ${branch} && ${commit} && git switch ${state.branch}` : failed(String(kept.report.reason ?? "blocked")));
-      if (dirty.length) say("THEN", failed(String(kept.report.reason ?? "blocked")));
+      const park = steps();
+      if (park) say("NEXT", `park the draft: ${park}`);
+      say(park ? "THEN" : "NEXT", failed(String(kept.report.reason ?? "blocked")));
     } else {
       say("NEXT", `node .claude/skills/adopt/scripts/adopt-questions.ts merge ${slug}`);
     }
@@ -247,13 +247,10 @@ function sayResumed(state: a.AdoptRunState, claim: a.AdoptClaim, action: a.Orpha
     say("NEXT", `\`${SCRIPT} slice ${slug} drafted\``);
     return;
   }
-  const { branch, commit } = park(state, slug);
-  const steps = m.currentBranch() === branch
-    ? [...(dirty.length ? [commit] : []), `git switch ${state.branch}`]
-    : dirty.length ? [`git switch ${branch}`, commit, `git switch ${state.branch}`] : [];
-  say("PARK", `${slug} – the draft was being given up on ${branch}${steps.length ? `: ${steps.join(" && ")}` : ""}`);
+  const park = steps();
+  say("PARK", `${slug} – the draft was being given up on ${parked}${park ? `: ${park}` : ""}`);
   const kept = a.readDraftReport(slug);
-  say(steps.length ? "THEN" : "NEXT", failed(String(kept?.report.reason ?? "<why the draft failed>")));
+  say(park ? "THEN" : "NEXT", failed(String(kept?.report.reason ?? "its draft was parked; the run was cut off before the reason was recorded")));
 }
 
 try {

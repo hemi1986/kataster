@@ -20,7 +20,7 @@ branch it names and resume again. Per line it prints:
 | `CONTINUE` | step 3: a fresh `slice-drafter` with the same task – it is shown what the tree holds already |
 | `REPORT` | the drafter handed in and nobody took it up: no new drafter – follow `NEXT` and `THEN` (the merge, or for a blocked report the parking) |
 | `COMMIT` | commit as the line says when something is uncommitted, then follow `NEXT` |
-| `PARK` | the draft was being given up: run the commands of the line, then record the slice as failed as `THEN` or `NEXT` says – where it prints `<why the draft failed>`, say what you know |
+| `PARK` | the draft was being given up: run the commands of the line when it has any, then record the slice as failed as `THEN` or `NEXT` says – a better reason than the printed one, when you know it, goes into `--reason` |
 | `NEXT` | what it names: step 1, or the setup from the repository map on |
 | `STOP` | *End* |
 | `RUN` that ends in `waiting` | drafting is over: give the user the summary (*End*, sub-step 3) |

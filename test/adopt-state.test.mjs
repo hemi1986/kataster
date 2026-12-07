@@ -163,9 +163,11 @@ test("drafted is recorded only for a commit on the run branch that holds the sli
 test("failed is recorded only once the run branch is back at the start commit", () => {
   const state = inDraft(withPlan(), "kernel");
   refused(() => a.applyFailed(state, "kernel", " ", failedFacts(), LATER), /without a reason/);
-  for (const facts of [{ current: "adopt/2026-12-07-failed-kernel" }, { dirty: ["CONTEXT.md"] }, { head: "c9" }]) {
-    refused(() => a.applyFailed(state, "kernel", "red", failedFacts(facts), LATER), /git switch -c adopt\/2026-12-07-failed-kernel .*git switch adopt\/2026-12-07$/);
-  }
+  const refusedWith = (facts, pattern) => refused(() => a.applyFailed(state, "kernel", "red", failedFacts(facts), LATER), pattern);
+  refusedWith({ dirty: ["CONTEXT.md"] }, /park the draft first: git switch -c adopt\/2026-12-07-failed-kernel && git add -A && git commit .*git switch adopt\/2026-12-07$/);
+  refusedWith({ current: "adopt/2026-12-07-failed-kernel" }, /park the draft first: git switch adopt\/2026-12-07$/);
+  // With a clean tree on the run branch there is nothing a commit could park.
+  assert.throws(() => a.applyFailed(state, "kernel", "red", failedFacts({ head: "c9" }), LATER), (error) => !/git commit/.test(error.message) && /start commit/.test(error.message));
   const parked = a.parkedBranch(state.branch, "kernel");
   const done = apply("applyFailed", state, "kernel", " validation is red ", failedFacts({ parked }), LATER);
   assert.equal(done.claim, null);
@@ -174,6 +176,17 @@ test("failed is recorded only once the run branch is back at the start commit", 
   // A slice that failed before anything was written has nothing to park.
   const empty = apply("applyFailed", claimed(withPlan(), "kernel"), "kernel", "blocked", failedFacts(), LATER);
   assert.equal("parked" in empty.slices.kernel, false);
+});
+
+test("parkSteps: only what there is to do, and never a commit of nothing", () => {
+  const facts = { branch: "adopt/r", parked: "adopt/r-failed-x", current: "adopt/r", dirty: ["CONTEXT.md"], exists: false, message: "adopt x: failed draft" };
+  const commit = ["git add -A", 'git commit -m "adopt x: failed draft"'];
+  assert.deepEqual(a.parkSteps(facts), ["git switch -c adopt/r-failed-x", ...commit, "git switch adopt/r"]);
+  assert.deepEqual(a.parkSteps({ ...facts, exists: true }), ["git switch adopt/r-failed-x", ...commit, "git switch adopt/r"]);
+  assert.deepEqual(a.parkSteps({ ...facts, dirty: [] }), []);
+  assert.deepEqual(a.parkSteps({ ...facts, current: facts.parked }), [...commit, "git switch adopt/r"]);
+  assert.deepEqual(a.parkSteps({ ...facts, current: facts.parked, dirty: [] }), ["git switch adopt/r"]);
+  assert.equal(a.parkSteps({ ...facts, keep: "docs/q.md" })[1], "git add -A -- . ':!docs/q.md'");
 });
 
 test("two failures in a row stop the run, a drafted slice resets them", () => {
@@ -288,12 +301,13 @@ test("the answers take a waiting run over and give it back while slices are draf
   refused(() => a.applyAnswersStart(withPlan(), NOW), /still drafting/);
   const waiting = ended(drafted(withPlan(), "kernel"), 1, "limit");
   const answering = apply("applyAnswersStart", waiting, NOW);
-  assert.deepEqual([answering.status, answering.phase], ["running", "answers"]);
-  assert.deepEqual(apply("applyAnswersStart", answering, NOW), answering);
+  assert.deepEqual([answering.status, answering.phase, answering.answerPasses], ["running", "answers", 1]);
+  assert.deepEqual(apply("applyAnswersStart", answering, NOW), answering, "a pass that was cut off is the same pass");
   refused(() => a.applyClaim(answering, "order", "c1", NOW), /applying the answers/);
 
   const again = apply("applyFinish", answering, { openSlices: 1 }, LATER);
   assert.deepEqual([again.status, again.stop.reason], ["waiting", "limit"]);
+  assert.equal(apply("applyAnswersStart", again, LATER).answerPasses, 2);
 
   const anyway = apply("applyFinish", again, { pr: "https://example.test/1", openSlices: 1 }, LATER);
   assert.deepEqual([anyway.status, anyway.stop.pr], ["finished", "https://example.test/1"]);
@@ -987,6 +1001,13 @@ test("a drafting run without an agent: plan, claim, evidence, draft, commit, a p
   assert.match(next, /RUN {10}2026-12-07-2 → adopt\/2026-12-07-2/);
 });
 
+test("a run that drafted nothing renders nothing, and its end needs no condition", () => {
+  const dir = planned_(monorepo());
+  const out = ok(script(dir, ["adopt", "scripts", "adopt-questions.ts"], ["render"]));
+  assert.match(out, /^NONE {9}no slice of run 2026-12-07 is drafted – there is no document to render$/m);
+  assert.ok(!existsSync(join(dir, "docs", "domain", "adoption")));
+});
+
 test("the question limit stops the run between slices", () => {
   const dir = planned_(monorepo(), "--max-questions", "1");
   assert.match(draftSlice(dir, "shared-kernel"), /STOP {9}1 question is unanswered \(limit 1\)/);
@@ -1077,6 +1098,13 @@ test("resume says for every cut-off how the claim goes on", () => {
   assert.match(resume(), /PARK {9}order – the draft was being given up on adopt\/2026-12-07-failed-order\nNEXT {9}`.*slice order failed --reason "no entry point"`/);
   ok(st(dir, "slice", "order", "failed", "--reason", "no entry point"));
   assert.equal(readState(dir).slices.order.parked, `${BRANCH}-failed-order`);
+
+  // No report says why: the command of the line is runnable all the same.
+  ok(st(dir, "claim", "admin"));
+  git(dir, "branch", `${BRANCH}-failed-admin`);
+  const parked = resume();
+  assert.match(parked, /PARK {9}admin – the draft was being given up on adopt\/2026-12-07-failed-admin\nNEXT {9}`.*slice admin failed --reason "its draft was parked; the run was cut off before the reason was recorded"`/);
+  assert.doesNotMatch(parked, /<why/);
 });
 
 test("a run cut off at any sub-step resumes to the same end state", () => {

@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const SOURCE = resolve(here, "..", ".claude", "lib", "adopt-questions.ts");
 const {
-  changedElements, draftedAndReused, groupedGlossary, markRipple, reviseOrder, rippleOf, snapshot, storeErrors,
+  changedElements, draftedAndReused, groupedGlossary, isSetAside, markRipple, reviseOrder, rippleOf, skipRevision, snapshot, storeErrors,
 } = await import(pathToFileURL(SOURCE).href);
 
 const AT = "2026-12-08T09:00:00Z";
@@ -200,6 +200,16 @@ test("reviseOrder: the marked slices in the order of the plan", () => {
   const plan = { slices: ["order", "shipping", "billing", "catalog"].map((slug, i) => ({ slug, position: i + 1 })) };
   assert.deepEqual(reviseOrder(store, plan), ["shipping", "billing"]);
   assert.deepEqual(reviseOrder(four(), plan), []);
+});
+
+test("a revision set aside keeps its mark, holds for one pass and is lifted by a new reason", () => {
+  const marked = markRipple(four(), "Q-001", RENAMED, LATER);
+  const skipped = skipRevision(marked, "shipping", "two\nreadings", 1);
+  assert.deepEqual(storeErrors(skipped), []);
+  assert.deepEqual(skipped.slices.shipping.revise, { ...marked.slices.shipping.revise, skipped: { pass: 1, reason: "two readings" } });
+  assert.deepEqual([isSetAside(skipped.slices.shipping, 1), isSetAside(skipped.slices.shipping, 2), isSetAside(skipped.slices.billing, 1)], [true, false, false]);
+  assert.equal("skipped" in markRipple(skipped, "Q-001", RENAMED, LATER).slices.shipping.revise, false);
+  assert.throws(() => skipRevision(four(), "shipping", "x", 1), /not marked for revision/);
 });
 
 test("the ripple reads no file and no clock", () => {

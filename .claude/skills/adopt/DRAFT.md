@@ -36,8 +36,8 @@ changes only the mark: the hotspot is resolved, `[OPEN]` goes, the ADR is accept
 
 - The domain document by kind: `package` → `package-doc.ts <package>` (without `--adopt`); `cluster` →
   `slice-doc.ts <slug> …`; a library that rides along → its package doc; `repository` → none.
-- **You** fill its prose sections now – there is no grilling to wait for, whatever Phase 3 and the script say. What
-  the evidence does not show is `[OPEN]` and a question.
+- **You** fill its prose sections now – there is no grilling to wait for, whatever Phase 3 says. What the evidence
+  does not show is `[OPEN]` and a question.
 
 Not yours: the root `AGENTS.md`, any rule in `.claude/rules/` besides the slice document, tests, checks
 (`boundaries.yaml`, `checks.yaml`), the gap register, stories, the target map `docs/domain/context-map.md`,

@@ -114,4 +114,4 @@ const content = [
 mkdirSync(dirname(path), { recursive: true });
 writeFileSync(path, content, "utf8");
 console.log(`Created ${relPath(ROOT, path)}.`);
-console.log("Fill the [OPEN] sections during the grilling – do not invent domain meaning.");
+console.log("Fill the [OPEN] sections from evidence and the user's answers – do not invent domain meaning.");

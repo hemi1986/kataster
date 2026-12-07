@@ -28,7 +28,11 @@
  *       adds to what changed, for a shift of meaning no diff shows. One call, one commit.
  *   revise-next
  *       Starts the revision of the next marked slice, in plan order: records the commit it stands on and writes its
- *       revise.json. NONE when no slice is marked.
+ *       revise.json. NONE when no slice is marked, or the marked ones are set aside.
+ *   revise-skip <slug> --reason <text>
+ *       Sets aside a revision that is blocked or does not pass the gate: the slice keeps its mark, stays drafted and is
+ *       not closable, and `revise-next` goes on with the others. The next pass tries it again, and so does a new reason
+ *       to revise it. The files the revision left are parked first – the commands are printed.
  *   add --file <question.json>
  *       A question from the live round: the shape of a report question, with its `slice`.
  *   frontier
@@ -64,6 +68,7 @@ const USAGE = `Usage:
   ${SCRIPT} sync
   ${SCRIPT} applied <Q-NNN> [<Q-NNN> …] [--also <id|term:word>,…]
   ${SCRIPT} revise-next
+  ${SCRIPT} revise-skip <slug> --reason <text>
   ${SCRIPT} add --file <question.json>
   ${SCRIPT} frontier
   ${SCRIPT} closable
@@ -74,6 +79,7 @@ const USAGE = `Usage:
   --slice <slug>   only the questions of this slice
   --also <list>    changed beyond what the diff shows: IDs and term:<word>, separated by commas
   --file <file>    a question as JSON: slice, kind, question, evidence, options, recommended, affects, anchor, after
+  --reason <text>  why the revision cannot be done
 
 Exit codes: 0 done · 1 refused · 2 usage · 3 the run has to stop.`;
 
@@ -87,12 +93,13 @@ const COMMANDS: Record<string, string[]> = {
   sync: [],
   applied: ["--also"],
   "revise-next": [],
+  "revise-skip": ["--reason"],
   add: ["--file"],
   frontier: [],
   closable: [],
   adopted: [],
 };
-const VALUE_OPTIONS = ["--slice", "--also", "--file", "--caller"];
+const VALUE_OPTIONS = ["--slice", "--also", "--file", "--reason", "--caller"];
 
 const [command, ...rest] = process.argv.slice(2);
 if (command === "--help" || command === "-h") {
@@ -189,6 +196,22 @@ function documentFor(run: string, store: q.QuestionStore, model: d.Obj | null): 
   return existing !== null && unstamped(existing) === unstamped(document) ? null : document;
 }
 
+/**
+ * The commands that park what a revision left in the tree, or "" when it left nothing. The document stays with the run
+ * branch: what is typed there is the user's. A branch of an earlier attempt is not used again.
+ */
+function parkRevision(state: a.AdoptRunState, slug: string): string {
+  const document = a.questionsPath(state.run, "md");
+  const all = m.dirtyPaths();
+  const stem = `${a.parkedBranch(state.branch, slug)}-revision`;
+  let parked = stem;
+  for (let n = 2; m.branchExists(parked); n += 1) parked = `${stem}-${n}`;
+  return a.parkSteps({
+    branch: state.branch, parked, current: state.branch, dirty: all.filter((path) => path !== document), exists: false,
+    message: `adopt ${slug}: refused revision`, ...(all.includes(document) ? { keep: document } : {}),
+  }).join(" && ");
+}
+
 // --------------------------------------------------------------------------
 // merge
 // --------------------------------------------------------------------------
@@ -237,14 +260,22 @@ function merge(slug: string, revise: boolean): void {
       run: state.run, branch: state.branch, base: state.base, slug, mode: revise ? "revise" : "draft",
       startCommit, report: reportOf(state.run, slug, claim),
     });
-    const park = claim
-      ? `\nA draft that cannot be repaired is parked and recorded as failed:\n  git switch -c ${a.parkedBranch(state.branch, slug)} && git add -A && ` +
-        `git commit -m "adopt ${slug}: failed draft" && git switch ${state.branch}\n  ${STATE_SCRIPT} slice ${slug} failed --reason "<why>"`
-      : "";
+    const giveUp = (): string => {
+      if (!claim) {
+        const park = parkRevision(state, slug);
+        return `\nA revision that cannot be repaired is set aside:\n${park ? `  ${park}\n` : ""}  ${SCRIPT} revise-skip ${slug} --reason "<why>"`;
+      }
+      const parked = a.parkedBranch(state.branch, slug);
+      const park = a.parkSteps({
+        branch: state.branch, parked, current: state.branch, dirty: m.dirtyPaths(), exists: m.branchExists(parked), message: `adopt ${slug}: failed draft`,
+      }).join(" && ");
+      return `\nA draft that cannot be repaired is ${park ? "parked and " : ""}recorded as failed:\n${park ? `  ${park}\n` : ""}` +
+        `  ${STATE_SCRIPT} slice ${slug} failed --reason "<why>"`;
+    };
     const errors = a.draftErrors(facts);
-    if (errors.length) throw new m.MarathonError(`${slug} is not merged, nothing was written – the draft does not pass the gate:${listed(errors)}${park}`);
+    if (errors.length) throw new m.MarathonError(`${slug} is not merged, nothing was written – the draft does not pass the gate:${listed(errors)}${giveUp()}`);
     const report = facts.report as a.DraftReport;
-    if (report.result === "blocked") throw new m.MarathonError(`${slug} is not merged, nothing was written – the drafter is blocked: ${report.reason}${park}`);
+    if (report.result === "blocked") throw new m.MarathonError(`${slug} is not merged, nothing was written – the drafter is blocked: ${report.reason}${giveUp()}`);
     if (revise && !facts.store.slices[slug].revise) throw new m.MarathonError(`${slug} is not marked for revision.`);
 
     const planned = state.plan?.slices.find((slice) => slice.slug === slug) ?? null;
@@ -324,7 +355,7 @@ function noRevisionUnderWay(state: a.AdoptRunState): void {
   if (dirty.length) {
     throw new m.MarathonError(
       `The revision of ${revision.slug} is under way (${dirty.slice(0, 5).join(", ")}${dirty.length > 5 ? ", …" : ""}) – ` +
-        `\`${SCRIPT} revise-next\` says how it goes on; merge and commit it, or revert its files and run \`${SCRIPT} sync\`.`,
+        `\`${SCRIPT} revise-next\` says how it goes on; merge and commit it, or set it aside with \`${SCRIPT} revise-skip ${revision.slug} --reason "<why>"\`.`,
     );
   }
   a.dropRevision();
@@ -524,12 +555,16 @@ function applied(ids: string[], also: q.Elements): void {
 }
 
 function reviseNext(): void {
+  let aside: { slug: string; reason: string }[] = [];
   const out = update<{ slug: string; because: string[]; startCommit: string; file: string; underWay: boolean } | null>((state) => {
     answering(state);
     const store = storeOf(state);
-    const slug = q.reviseOrder(store, state.plan ?? { slices: [] })[0];
+    const pass = state.answerPasses ?? 0;
+    const marked = q.reviseOrder(store, state.plan ?? { slices: [] });
+    aside = marked.filter((slug) => q.isSetAside(store.slices[slug], pass)).map((slug) => ({ slug, reason: store.slices[slug].revise!.skipped!.reason }));
+    const slug = marked.find((entry) => !q.isSetAside(store.slices[entry], pass));
     if (!slug) return { state, out: null };
-    const mark = store.slices[slug].revise!;
+    const { skipped: _earlier, ...mark } = store.slices[slug].revise!;
     const head = a.headCommit()!;
     const file = a.workPath(state.run, slug, "revise.json");
     const dirty = m.dirtyPaths();
@@ -560,8 +595,9 @@ function reviseNext(): void {
     return { state, out: { slug, because: mark.because, startCommit: head, file, underWay } };
   });
 
+  for (const entry of aside) say("SKIPPED", `${entry.slug} – set aside: ${entry.reason}; it stays drafted`);
   if (!out) {
-    say("NONE", "no slice is marked for revision");
+    say("NONE", `no ${aside.length ? "other " : ""}slice is marked for revision`);
     say("NEXT", `\`${SCRIPT} frontier\``);
     return;
   }
@@ -570,6 +606,47 @@ function reviseNext(): void {
   say("ANSWERS", file);
   say("NEXT", `start the slice-drafter for ${slug} in revise mode`);
   say("THEN", `\`${SCRIPT} merge ${slug} --revise\``);
+}
+
+function reviseSkip(slug: string, reason: string): void {
+  const out = update<{ already: boolean }>((state) => {
+    answering(state);
+    const store = storeOf(state);
+    const slice = store.slices[slug];
+    if (!slice) throw new m.MarathonError(`The store has no slice '${slug}' (it has: ${Object.keys(store.slices).join(", ")}).`);
+    if (!slice.revise) throw new m.MarathonError(`${slug} is not marked for revision – there is nothing to set aside.`);
+    const pass = state.answerPasses ?? 0;
+    if (q.isSetAside(slice, pass)) return { state, out: { already: true } };
+
+    // The revision started for this mark: one that was merged since has counted `revisions` up.
+    const recorded = a.readRevision(state.run);
+    const open = recorded?.slug === slug && a.storeAt(recorded.startCommit, state.run)?.slices[slug]?.revisions === slice.revisions ? recorded : null;
+    if (open && open.startCommit !== a.headCommit()) {
+      throw new m.MarathonError(
+        `HEAD moved since the revision of ${slug} started, and what was committed since has passed no gate: show the user ` +
+          `\`git log --stat ${open.startCommit.slice(0, 7)}..HEAD\`. \`${SCRIPT} revise-next\` then starts the revision again.`,
+      );
+    }
+    const dirty = m.dirtyPaths().filter((path) => path !== a.questionsPath(state.run, "md"));
+    if (dirty.length) {
+      const named = `${dirty.slice(0, 5).join(", ")}${dirty.length > 5 ? ", …" : ""}`;
+      if (dirty.includes(a.questionsPath(state.run))) {
+        throw new m.MarathonError(`Answers are recorded and not committed (${named}) – commit them first: git add -A && git commit -m "adopt answers: sync"`);
+      }
+      if (!open) {
+        throw new m.MarathonError(`The tree holds changes no revision of ${slug} made (${named}) – \`${SCRIPT} revise-next\` says how it goes on.`);
+      }
+      throw new m.MarathonError(`${slug} is not set aside yet: its revision left files (${named}) – park them, then repeat:\n  ${parkRevision(state, slug)}`);
+    }
+    save(state, q.skipRevision(store, slug, reason, pass), modelNow());
+    a.dropRevision();
+    return { state, out: { already: false } };
+  });
+  say("SKIPPED", out.already ? `${slug} – set aside already` : `${slug} – ${oneLine(reason)}; it stays drafted, the next pass of the answers tries it again`);
+  if (!out.already || m.dirtyPaths().length) {
+    say("NEXT", `git add -A && git commit -m "adopt ${slug}: revision set aside"`);
+    say("THEN", `\`${SCRIPT} revise-next\``);
+  } else say("NEXT", `\`${SCRIPT} revise-next\``);
 }
 
 function add(source: string): void {
@@ -652,6 +729,10 @@ function sayFinishing(store: q.QuestionStore, model: d.Obj | null, label: "NEXT"
   } else say(label, `\`${SCRIPT} render\`, commit what it writes, then \`${STATE_SCRIPT} finish\``);
 }
 
+/** What a revise mark says about a slice: still to do, or set aside in this pass. */
+const toRevise = (state: a.AdoptRunState, slice: q.SliceRecord): string =>
+  q.isSetAside(slice, state.answerPasses ?? 0) ? `to revise, set aside: ${slice.revise!.skipped!.reason}` : "to revise";
+
 function closable(): void {
   const state = loaded();
   onRunBranch(state);
@@ -664,7 +745,7 @@ function closable(): void {
     if (isClosable(store, slice, model)) {
       say("CLOSABLE", `${slice.slug} – ${a.adoptionMarks(slice, map).map((mark) => mark.command).join(" && ")}`);
     } else {
-      say("DRAFTED", `${slice.slug} – ${[open.length ? `open: ${open.join(", ")}` : "", slice.revise ? "to revise" : ""].filter(Boolean).join(" · ")}`);
+      say("DRAFTED", `${slice.slug} – ${[open.length ? `open: ${open.join(", ")}` : "", slice.revise ? toRevise(state, slice) : ""].filter(Boolean).join(" · ")}`);
     }
   }
   if (!drafted.some((slice) => isClosable(store, slice, model))) say("NONE", "no slice can be finished now");
@@ -683,7 +764,11 @@ function adopted(slug: string): void {
     const errors: string[] = [];
     const open = q.openOfSlice(store, slug, model).map((question) => question.id);
     if (open.length) errors.push(`open questions: ${open.join(", ")}`);
-    if (slice.revise) errors.push(`it is marked for revision – \`${SCRIPT} revise-next\``);
+    if (slice.revise) {
+      errors.push(q.isSetAside(slice, state.answerPasses ?? 0)
+        ? `its revision was set aside – the next pass of the answers tries it again`
+        : `it is marked for revision – \`${SCRIPT} revise-next\``);
+    }
     const unmarked = a.adoptionMarks(slice, mapNow()).filter((mark) => !mark.marked);
     if (unmarked.length) errors.push(`the repository map does not say it is adopted – run: ${unmarked.map((mark) => mark.command).join(" && ")}`);
     const report = a.sliceReport(state.base, slug);
@@ -787,7 +872,12 @@ try {
   if (command === "merge") merge(word("the slug of a slice", SLUG), args.flags.has("--revise"));
   else if (command === "render") {
     word(null);
-    loaded();
+    const run = loaded();
+    // A run that drafted nothing has no store, and its end needs no condition.
+    if (!a.storeOfRun(run) && !Object.values(run.slices).some((result) => result.outcome === "drafted")) {
+      say("NONE", `no slice of run ${run.run} is drafted – there is no document to render`);
+      process.exit(0);
+    }
     const written = update((state) => {
       onRunBranch(state);
       const stored = storeOf(state);
@@ -818,6 +908,10 @@ try {
     word(null);
     loaded();
     reviseNext();
+  } else if (command === "revise-skip") {
+    const slug = word("the slug of a slice", SLUG);
+    loaded();
+    reviseSkip(slug, args.values.get("--reason") || usage("revise-skip needs --reason: why the revision cannot be done."));
   } else if (command === "add") {
     word(null);
     loaded();

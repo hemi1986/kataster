@@ -673,8 +673,14 @@ test("merge: a red gate, a blocked report or another session writes nothing", ()
   write(dir, "docs/domain/gap-register.md", register);
 
   fileReport(dir, "shared-kernel", { result: "blocked", reason: "the scope is two domains" });
-  no(qs(dir, "merge", "shared-kernel"), 1, /the drafter is blocked: the scope is two domains[^]*failed --reason/);
+  no(qs(dir, "merge", "shared-kernel"), 1, /the drafter is blocked: the scope is two domains[^]*parked and recorded as failed:[^]*git commit[^]*failed --reason/);
   nothing();
+  // A drafter that is blocked before it wrote anything leaves nothing a commit could park.
+  git(dir, "stash", "-q", "-u");
+  fileReport(dir, "shared-kernel", { result: "blocked", reason: "the scope is two domains" });
+  const clean = no(qs(dir, "merge", "shared-kernel"), 1, /cannot be repaired is recorded as failed:\n {2}.*slice shared-kernel failed --reason/);
+  assert.doesNotMatch(clean, /git commit|git switch/);
+  git(dir, "stash", "pop", "-q");
   write(dir, `.kataster/adopt/${RUN}/shared-kernel/report.json`, JSON.stringify(report));
   no(qs(dir, "merge", "shared-kernel", "--revise"), 1, /revised while the answers are applied/);
   ok(st(dir, "resume", "--caller", "claude-code:first"));

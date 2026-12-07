@@ -450,6 +450,8 @@ export interface AdoptRunState {
   plan: AdoptionPlan | null;
   claim: AdoptClaim | null;
   slices: Record<string, AdoptSliceResult>;
+  /** Passes of the answers so far; a revision that was set aside is tried again in the next one. */
+  answerPasses?: number;
   /** Why drafting ended, and the pull request once there is one. */
   stop?: { reason: string; at: string; pr: string | null };
 }
@@ -506,6 +508,7 @@ const STATE_SCHEMA = closed(
       type: ["object", "null"],
     },
     slices: { type: "object" },
+    answerPasses: whole,
     stop: closed(["reason", "at", "pr"], { reason: { type: "string" }, at: text, pr: { type: ["string", "null"] } }),
   },
 );
@@ -733,6 +736,28 @@ export function applyDrafted(state: AdoptRunState, slug: string, facts: DraftedF
 /** The branch a failed draft is kept on. */
 export const parkedBranch = (branch: string, slug: string): string => `${branch}-failed-${slug}`;
 
+/**
+ * The git commands that park the files of a draft or a revision on a branch of their own, in order – the scripts commit
+ * nothing themselves. Empty when there is nothing to commit and the checkout is not on that branch.
+ */
+export function parkSteps(opts: {
+  branch: string;
+  parked: string;
+  current: string | null;
+  /** Uncommitted paths that belong to what is parked. */
+  dirty: readonly string[];
+  /** The branch `parked` is there already. */
+  exists: boolean;
+  message: string;
+  /** A file with uncommitted changes that stays with the run branch. */
+  keep?: string;
+}): string[] {
+  const commit = [opts.keep ? `git add -A -- . ':!${opts.keep}'` : "git add -A", `git commit -m "${opts.message}"`];
+  const back = `git switch ${opts.branch}`;
+  if (opts.current === opts.parked) return [...(opts.dirty.length ? commit : []), back];
+  return opts.dirty.length ? [`git switch ${opts.exists ? "" : "-c "}${opts.parked}`, ...commit, back] : [];
+}
+
 /** What `slice … failed` is checked against. */
 export interface FailedFacts {
   current: string | null;
@@ -751,8 +776,11 @@ export function applyFailed(state: AdoptRunState, slug: string, reason: string, 
   if (facts.current !== state.branch) errors.push(`the checkout is on '${facts.current ?? "?"}', not on the run branch '${state.branch}'`);
   if (facts.dirty.length) errors.push(`uncommitted changes: ${facts.dirty.slice(0, 5).join(", ")}${facts.dirty.length > 5 ? ", …" : ""}`);
   if (facts.head !== claim.startCommit) errors.push(`'${state.branch}' is not at the slice's start commit ${claim.startCommit}`);
-  const park = `git switch -c ${parkedBranch(state.branch, slug)} && git add -A && git commit -m "adopt ${slug}: failed draft" && git switch ${state.branch}`;
-  if (errors.length) errors.push(`park the draft first: ${park}`);
+  const park = parkSteps({
+    branch: state.branch, parked: parkedBranch(state.branch, slug), current: facts.current, dirty: facts.dirty,
+    exists: facts.parked !== null, message: `adopt ${slug}: failed draft`,
+  });
+  if (errors.length && park.length) errors.push(`park the draft first: ${park.join(" && ")}`);
   refuseAll(`${slug} cannot be recorded as failed yet`, errors);
 
   const next = structuredClone(state);
@@ -838,7 +866,9 @@ export function applyAnswersStart(state: AdoptRunState, _now: string): AdoptRunS
   if (state.status === "running" && state.phase === "draft") {
     throw new MarathonError(`run ${state.run} is still drafting – go on with /adopt --marathon resume, or end it with adopt-state.ts finish`);
   }
-  return { ...structuredClone(state), status: "running", phase: "answers" };
+  // A pass that was cut off is taken up, not counted again.
+  const pass = state.status === "waiting" ? { answerPasses: (state.answerPasses ?? 0) + 1 } : {};
+  return { ...structuredClone(state), ...pass, status: "running", phase: "answers" };
 }
 
 /**
@@ -988,6 +1018,15 @@ export function renderSummary(state: AdoptRunState, store: QuestionStore | null,
 
   if (left.length) out.push("## Left", "", ...left, "");
   if (state.plan?.notes.length) out.push("## Plan notes", "", ...state.plan.notes.map((note) => `- ${note}`), "");
+
+  const unrevised = Object.values(store?.slices ?? {}).filter((slice) => slice.revise);
+  if (unrevised.length) {
+    out.push("## Not revised", "", "These drafts do not follow every applied answer yet:", "");
+    for (const { slug, revise } of unrevised) {
+      out.push(`- ${code(slug)} – because of ${revise!.because.join(", ")}${revise!.skipped ? `; set aside: ${revise!.skipped.reason}` : ""}`);
+    }
+    out.push("");
+  }
 
   out.push("## Questions", "");
   if (!store?.questions.length) out.push("There are none.", "");

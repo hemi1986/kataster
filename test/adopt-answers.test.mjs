@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -423,6 +423,84 @@ test("the answers of the example: sync, apply, revise, the live round, the slice
   assert.match(done, /PR {11}every slice is adopted: push adopt\/2026-12-07, open the pull request, then `.*finish --pr <url>`/);
   assert.doesNotMatch(done, /ASK/);
   assert.equal(runState(dir).status, "finished");
+});
+
+/** Runs a command line as the scripts print it. */
+function shell(dir, line) {
+  const who = { GIT_AUTHOR_NAME: "Adopt", GIT_AUTHOR_EMAIL: "adopt@example.test", GIT_COMMITTER_NAME: "Adopt", GIT_COMMITTER_EMAIL: "adopt@example.test" };
+  const r = spawnSync("sh", ["-c", line], { cwd: dir, encoding: "utf8", env: { ...process.env, ...who } });
+  assert.equal(r.status, 0, `${line}: ${r.stdout}${r.stderr}`);
+}
+const printed = (out) => /^ {2}(git switch -c .*)$/m.exec(out)[1];
+
+test("a revision that is blocked or refused is set aside, the later ones go on, and the next pass tries it again", () => {
+  const dir = started(example((s) => {
+    for (const slug of ["order", "billing"]) s.slices[slug].revise = { because: ["Q-001"], ids: [], terms: [] };
+  }));
+  const report = (slug, more) => write(dir, `.kataster/adopt/${RUN}/${slug}/report.json`, JSON.stringify({ report: "adopt-drafter", slice: slug, mode: "revise", ...more }));
+  const empty = { result: "drafted", withdrawn: [], drafted: { ids: [], terms: [], adrs: [], docs: [] }, hotspots: [], builtOn: [], questions: [] };
+  no(qs(dir, "revise-skip", "shared-kernel", "--reason", "x"), 1, /shared-kernel is not marked for revision/);
+  no(qs(dir, "revise-skip", "order"), 2, /needs --reason/);
+
+  assert.match(ok(qs(dir, "revise-next")), /^REVISE {7}order/);
+  // The drafter wrote something and gave up; meanwhile the user types into the document.
+  write(dir, "docs/engineering/conventions.md", "# half a revision\n");
+  answerIn(dir, { "Q-003": "ok" });
+  report("order", { result: "blocked", reason: "two readings" });
+  const refused = no(qs(dir, "merge", "order", "--revise"), 1, /the drafter is blocked: two readings\nA revision that cannot be repaired is set aside:/);
+  assert.match(refused, /revise-skip order --reason "<why>"/);
+  const park = printed(refused);
+  assert.match(park, /^git switch -c adopt\/2026-12-07-failed-order-revision && git add -A -- \. ':!docs\/domain\/adoption\/questions-2026-12-07\.md' && git commit -m "adopt order: refused revision" && git switch adopt\/2026-12-07$/);
+  assert.equal(printed(no(qs(dir, "revise-skip", "order", "--reason", "two readings"), 1, /order is not set aside yet: its revision left files \(docs\/engineering\/conventions\.md\)/)), park);
+  shell(dir, park);
+  assert.equal(parseAnswers(read(dir, PAGE)).answers.get("Q-003"), "ok", "what was typed stays with the run branch");
+  assert.match(git(dir, "show", "--stat", `${BRANCH}-failed-order-revision`), /conventions\.md/);
+
+  const skipped = ok(qs(dir, "revise-skip", "order", "--reason", "two readings"));
+  assert.match(skipped, /^SKIPPED {6}order – two readings; it stays drafted[^\n]*\nNEXT {9}git add -A && git commit -m "adopt order: revision set aside"\nTHEN {9}`.*revise-next`/);
+  assert.deepEqual(readStore(dir).slices.order.revise, { because: ["Q-001"], ids: [], terms: [], skipped: { pass: 1, reason: "two readings" } });
+  assert.match(read(dir, PAGE), /\| `order` \|[^|]*\| drafted, to revise \(set aside\) \|/);
+  assert.ok(!existsSync(join(dir, REVISION)));
+  assert.match(ok(qs(dir, "revise-skip", "order", "--reason", "again")), /set aside already/);
+  commit(dir, "adopt order: revision set aside");
+
+  // The later slice is revised; the one set aside is named and not offered.
+  assert.match(ok(qs(dir, "revise-next")), /^SKIPPED {6}order – set aside: two readings; it stays drafted\nREVISE {7}billing/);
+  report("billing", empty);
+  ok(qs(dir, "merge", "billing", "--revise"));
+  commit(dir, "adopt billing: revision");
+  assert.match(ok(qs(dir, "revise-next")), /^SKIPPED {6}order[^\n]*\nNONE {9}no other slice is marked for revision\nNEXT {9}`.*frontier`/);
+  assert.match(ok(qs(dir, "closable")), /DRAFTED {6}order – open: [^\n]* · to revise, set aside: two readings\n/);
+  no(qs(dir, "adopted", "order"), 1, /its revision was set aside – the next pass/);
+  assert.match(ok(st(dir, "summary")), /## Not revised\n[^]*- `order` – because of Q-001; set aside: two readings/);
+
+  // A cut-off pass is the same pass; the next one tries again.
+  ok(st(dir, "answers-start"));
+  assert.match(ok(qs(dir, "revise-next")), /NONE {9}no other slice/);
+  ok(st(dir, "finish"));
+  started(dir);
+  assert.match(ok(qs(dir, "revise-next")), /^REVISE {7}order – because of Q-001/);
+  assert.equal(JSON.parse(read(dir, `.kataster/adopt/${RUN}/order/revise.json`)).skipped, undefined);
+
+  // Blocked before anything was written: nothing to park.
+  report("order", { result: "blocked", reason: "still two readings" });
+  assert.doesNotMatch(no(qs(dir, "merge", "order", "--revise"), 1, /set aside:/), /git switch|git commit/);
+  ok(qs(dir, "revise-skip", "order", "--reason", "still two readings"));
+  commit(dir, "adopt order: revision set aside again");
+  assert.equal(readStore(dir).slices.order.revise.skipped.pass, 2);
+});
+
+test("revise-skip refuses what it would leave unchecked, and a second attempt is parked beside the first", () => {
+  const dir = started(example((s) => { s.slices.order.revise = { because: ["Q-001"], ids: [], terms: [] }; }));
+  ok(qs(dir, "revise-next"));
+  git(dir, "branch", `${BRANCH}-failed-order-revision`);
+  write(dir, "docs/engineering/conventions.md", "# half a revision\n");
+  assert.match(no(qs(dir, "revise-skip", "order", "--reason", "x"), 1, /park them/), /git switch -c adopt\/2026-12-07-failed-order-revision-2 && git add -A &&/);
+  commit(dir, "the drafter committed");
+  no(qs(dir, "revise-skip", "order", "--reason", "x"), 1, /HEAD moved since the revision of order started[^]*git log --stat [0-9a-f]{7}\.\.HEAD/);
+  write(dir, "notes.txt", "x\n");
+  rmSync(join(dir, REVISION));
+  no(qs(dir, "revise-skip", "order", "--reason", "x"), 1, /changes no revision of order made \(notes\.txt\)/);
 });
 
 test("a rename applied for Q-002 marks `billing` and rechecks the applied answer that stood on it", () => {

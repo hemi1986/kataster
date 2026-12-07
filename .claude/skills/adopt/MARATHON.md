@@ -89,7 +89,7 @@ report or a missing report → *A slice that failed*; any other refusal is fixed
 ### A slice that failed
 
 The run branch goes back to the slice's start commit and the draft is **parked** on a branch of its own, where the
-user can look at it. When `git status` lists changes:
+user can look at it. A refused merge prints these commands; when `git status` lists changes:
 
 ```bash
 git switch -c adopt/<run>-failed-<slug>
@@ -106,8 +106,7 @@ Then, with changes or without:
 On `STOP`, exit 3, or when the user ends the run. A claimed slice is finished first; when the user ends the run in the
 middle of one: `adopt-state.ts release <slug>` while nothing is written, otherwise *A slice that failed*.
 
-1. At least one slice drafted: `node .claude/skills/adopt/scripts/adopt-questions.ts render`; when it says `WRITTEN`,
-   commit as `adopt: questions`.
+1. `node .claude/skills/adopt/scripts/adopt-questions.ts render`; when it says `WRITTEN`, commit as `adopt: questions`.
 2. `node .claude/skills/adopt/scripts/adopt-state.ts finish` (when the user ended it: `--reason "<why>"`). The run now
    waits for the answers.
 3. `node .claude/skills/adopt/scripts/adopt-state.ts summary`, and tell the user from it: what was drafted, what failed
