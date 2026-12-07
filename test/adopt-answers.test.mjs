@@ -140,7 +140,12 @@ function node(dir, args, now = NOON) {
   const r = spawnSync(process.execPath, args, { cwd: dir, encoding: "utf8", env });
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 }
-const skill = (dir, name, args, now) => node(dir, [join(dir, ".claude", "skills", "adopt", "scripts", `${name}.ts`), ...args], now);
+/** Every adopt command a test has run: a pass of the answers must find each in ANSWERS.md. */
+const ran = new Set();
+const skill = (dir, name, args, now) => {
+  if (name.startsWith("adopt-")) ran.add(`${name}.ts ${args[0]}`);
+  return node(dir, [join(dir, ".claude", "skills", "adopt", "scripts", `${name}.ts`), ...args], now);
+};
 const st = (dir, ...args) => skill(dir, "adopt-state", args);
 const qs = (dir, ...args) => skill(dir, "adopt-questions", args);
 const ok = (r) => {
@@ -423,6 +428,16 @@ test("the answers of the example: sync, apply, revise, the live round, the slice
   assert.match(done, /PR {11}every slice is adopted: push adopt\/2026-12-07, open the pull request, then `.*finish --pr <url>`/);
   assert.doesNotMatch(done, /ASK/);
   assert.equal(runState(dir).status, "finished");
+
+  // The dry run of the skill text: this pass needed no command ANSWERS.md does not name.
+  const guide = read(root, ".claude/skills/adopt/ANSWERS.md").replace(/\s+/g, " ");
+  assert.ok(ran.size >= 10, [...ran].join(", "));
+  for (const command of ran) assert.ok(guide.includes(command), `ANSWERS.md lacks ${command}`);
+  // The end of the pass, as sub-steps 2 and 4 have it.
+  ok(qs(dir, "check"));
+  ok(st(dir, "summary", "--out", ".claude/state/adopt-marathon-pr.md"));
+  assert.match(ok(st(dir, "status")), /NEXT {9}push adopt\/2026-12-07 and open the pull request/);
+  ok(st(dir, "finish", "--pr", "https://example.test/pr/2"));
 });
 
 /** Runs a command line as the scripts print it. */

@@ -22,9 +22,6 @@ const LIMITS = {
   adopt: { "SKILL.md": 3550, "*": 1200 },
 };
 
-// Named by a SKILL.md and not written yet (step 12 of docs/specs/adopt-marathon-plan.md). The test fails once the file
-// is there, so the entry cannot outlive it.
-const PENDING = new Set(["adopt/ANSWERS.md"]);
 
 test("the split skills keep to their sizes", () => {
   for (const [skill, limits] of Object.entries(LIMITS)) {
@@ -42,10 +39,6 @@ test("every file of a split skill is named in its SKILL.md, and every file it na
     const named = [...new Set([...text.matchAll(/`(?:\.claude\/skills\/(\w[\w-]*)\/)?([A-Z]+\.md)`/g)].map((m) => [m[1] ?? skill, m[2]]))];
     for (const [dir, name] of named) {
       if (["SKILL.md", "CONTEXT.md", "AGENTS.md", "CLAUDE.md", "README.md"].includes(name)) continue;
-      if (PENDING.has(`${dir}/${name}`)) {
-        assert.ok(!existsSync(join(skills, dir, name)), `${dir}/${name} exists now – take it out of PENDING`);
-        continue;
-      }
       assert.ok(existsSync(join(skills, dir, name)), `${skill}/SKILL.md names ${dir}/${name}, which does not exist`);
     }
     for (const name of files(skill)) assert.match(text, new RegExp(`\`${name.replace(".", "\\.")}\``), `${skill}/SKILL.md never names ${name}`);
@@ -136,6 +129,7 @@ test("the files of the split skills are installed and tracked, and an upgrade br
   assert.equal(upgrade.status, 0, `${upgrade.stdout}${upgrade.stderr}`);
   assert.match(upgrade.stdout, /create\s+\.claude\/skills\/implement\/WORKER\.md/);
   assert.match(upgrade.stdout, /create\s+\.claude\/skills\/adopt\/MARATHON\.md/);
+  assert.match(upgrade.stdout, /create\s+\.claude\/skills\/adopt\/ANSWERS\.md/);
   assert.doesNotMatch(upgrade.stdout, /conflict/i);
   assert.ok(existsSync(join(dir, ".claude", "skills", "marathon", "END.md")));
 });
@@ -209,6 +203,22 @@ test("RESUME.md has a row for every line a resumed drafting run is answered with
   // SCOPE, LENS and THEN belong to the row above them.
   for (const label of labels) if (!["SCOPE", "LENS", "THEN"].includes(label)) assert.ok(rows.has(label), `RESUME.md has no row for ${label}`);
   for (const label of rows) assert.match(source, new RegExp(`(say\\(|\\? )"${label}"`), `adopt-state.ts never prints ${label}`);
+});
+
+test("ANSWERS.md names every command of the answers flow and the phases that finish a slice", () => {
+  const text = flat(adopt("ANSWERS.md"));
+  const commands = [
+    "adopt-state.ts status", "adopt-state.ts answers-start", "adopt-questions.ts sync", "adopt-questions.ts show", "adopt-questions.ts applied", "--also",
+    "adopt-questions.ts revise-next", "slice-drafter", "--revise", "adopt-questions.ts merge <slug> --revise", "adopt-questions.ts revise-skip",
+    "adopt-questions.ts frontier", "adopt-questions.ts add --file", "adopt-questions.ts closable", "adopt-questions.ts adopted",
+    "adopt-questions.ts render", "adopt-questions.ts check", "adopt-state.ts finish", "adopt-state.ts summary", "finish --pr",
+    "Phase 5", "Phase 6", "Phase 7", "validate-events.ts", "validate-stories.ts", "git push", "gh pr create", "**once**",
+  ];
+  for (const command of commands) assert.ok(text.includes(command), `ANSWERS.md lacks ${command}`);
+  // An aggregate becomes a target by the user's choice only: no other sentence may bring the word up.
+  const sentences = text.split(/(?<=[.:]) /).filter((sentence) => /target/i.test(sentence));
+  assert.ok(sentences.length > 0);
+  for (const sentence of sentences) assert.match(sentence, /`target` only when the user chose it/);
 });
 
 test("the report DRAFT.md shows passes the draft gate", async () => {
