@@ -10,7 +10,7 @@
  * changes what it was given; that section reads the facts from the checkout and keeps the files of a run.
  */
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
@@ -25,7 +25,8 @@ import { GAP_REGISTER_FILE, replaceBlock } from "./gaps.ts";
 import { gitRaw, isMetricsPath } from "./git.ts";
 import { schemaErrors } from "./json-schema.ts";
 import {
-  ADOPT_LEASE_FILE, ADOPT_REPORTS_DIR, ADOPT_STATE_FILE, isSuperseded, leaseOf, orchestratorError, readLease, takeOrchestrator,
+  ADOPT_LEASE_FILE, ADOPT_REPORTS_DIR, ADOPT_REVISION_FILE, ADOPT_STATE_FILE, isSuperseded, leaseOf, orchestratorError, readLease,
+  takeOrchestrator,
 } from "./lease.ts";
 import { acquireLock, branchExists, currentBranch, MarathonError, updateLease, writeJson } from "./marathon.ts";
 import { adrNumber, isOpenHotspot, parseAdr, type AdrInfo } from "./pack.ts";
@@ -923,7 +924,7 @@ export function planLines(plan: AdoptionPlan): [string, string][] {
 }
 
 /** The single-slice command that finishes a slice left as a draft. */
-const adoptCommand = (slice: PlannedSlice): string =>
+export const adoptCommand = (slice: Pick<PlannedSlice, "kind" | "target">): string =>
   slice.kind === "repository" ? "/adopt" : slice.kind === "cluster" ? `/adopt --cluster ${slice.target}` : `/adopt ${slice.target}`;
 
 /** How many questions the summary names to be answered first. */
@@ -1590,7 +1591,8 @@ function newLines(was: string, now: string): string[] {
   });
 }
 
-function modelAt(revision: string): Obj | null {
+/** `events.yaml` as committed at `revision`; null when it is not there or cannot be read. */
+export function modelAt(revision: string): Obj | null {
   try {
     const data = parseYaml(fileAt(revision, d.rel(d.EVENTS_FILE)) ?? "");
     return data && typeof data === "object" && !Array.isArray(data) ? (data as Obj) : null;
@@ -1691,22 +1693,85 @@ export function draftFacts(opts: {
   };
 }
 
-/** The commit a revision stands on, as `revise.json` names it. */
-export function revisionStart(run: string, slug: string): string {
-  const path = workPath(run, slug, "revise.json");
-  const text = fileNow(path);
-  if (text === null) throw new MarathonError(`${path} is missing – it names the commit the revision stands on.`);
-  let raw: { startCommit?: unknown } | null;
+/** The revision under way or last started, as `revise-next` recorded it. */
+export interface Revision {
+  run: string;
+  slug: string;
+  startCommit: string;
+}
+
+export function readRevision(run: string, file = ADOPT_REVISION_FILE): Revision | null {
   try {
-    raw = JSON.parse(text);
-  } catch (error) {
-    throw new MarathonError(`${path} is not valid JSON: ${(error as Error).message}`);
+    const raw = JSON.parse(readFileSync(file, "utf8")) as Revision;
+    return raw.run === run && typeof raw.slug === "string" && typeof raw.startCommit === "string" ? raw : null;
+  } catch {
+    return null;
   }
-  const commit = typeof raw?.startCommit === "string"
-    ? gitRaw(d.ROOT, ["rev-parse", "--verify", "--quiet", `${raw.startCommit}^{commit}`])?.trim()
-    : undefined;
-  if (!commit) throw new MarathonError(`${path} names no commit in \`startCommit\`.`);
-  return commit;
+}
+
+export const writeRevision = (revision: Revision, file = ADOPT_REVISION_FILE): void => writeJson(file, revision);
+export const dropRevision = (file = ADOPT_REVISION_FILE): void => rmSync(file, { force: true });
+
+/**
+ * The commit a revision stands on. It is read from the state directory, not from `revise.json`: that file lies where
+ * the drafter writes, and the gate stands on this commit.
+ */
+export function revisionStart(run: string, slug: string): string {
+  const revision = readRevision(run);
+  if (revision?.slug !== slug) {
+    throw new MarathonError(`${slug}: no revision was started – \`adopt-questions.ts revise-next\` starts the next one${revision ? ` (the last: ${revision.slug})` : ""}.`);
+  }
+  return revision.startCommit;
+}
+
+/**
+ * Fills in the commit of every applied answer that is committed by now: the first one of the run branch whose store
+ * holds that record. A commit cannot name itself, so this happens on a later write.
+ */
+export function stampApplied(run: string, base: string, store: QuestionStore): QuestionStore {
+  const missing = store.questions.filter((question) => question.applied && question.applied.commit === null);
+  if (!missing.length) return store;
+  const log = gitRaw(d.ROOT, ["log", "--reverse", "--format=%h", `${base}..HEAD`, "--", questionsPath(run)]) ?? "";
+  const found = new Map<string, string>();
+  for (const commit of log.split("\n").filter(Boolean)) {
+    const then = new Map((storeAt(commit, run)?.questions ?? []).map((question) => [question.id, question.applied?.at]));
+    for (const question of missing) {
+      if (!found.has(question.id) && then.get(question.id) === question.applied!.at) found.set(question.id, commit);
+    }
+    if (found.size === missing.length) break;
+  }
+  if (!found.size) return store;
+  return {
+    ...store,
+    questions: store.questions.map((question) =>
+      found.has(question.id) ? { ...question, applied: { ...question.applied!, commit: found.get(question.id)! } } : question),
+  };
+}
+
+/** What `repo-map.ts` has to say about a slice before it counts as adopted: one mark per package or concept. */
+export function adoptionMarks(
+  slice: Pick<SliceRecord, "kind" | "target" | "library">,
+  map: RepoMap,
+): { command: string; marked: boolean }[] {
+  const script = "node .claude/skills/adopt/scripts/repo-map.ts";
+  const pkg = (path: string): { command: string; marked: boolean } =>
+    ({ command: `${script} --adopt ${path}`, marked: map.packages.find((entry) => entry.path === path)?.adopted === true });
+  const own = slice.kind === "cluster"
+    ? [{ command: `${script} --adopt-slice ${slice.target}`, marked: map.slices?.find((entry) => entry.name === slice.target)?.adopted === true }]
+    : slice.kind === "package" ? [pkg(slice.target)] : map.packages.map((entry) => pkg(entry.path));
+  return [...own, ...(slice.library ? [pkg(slice.library)] : [])];
+}
+
+/** The report of Phase 7 that this run wrote for a slice, repository-relative; null when there is none. */
+export function sliceReport(base: string, slug: string): string | null {
+  const dir = join(d.ROOT, ADOPTION_DIR);
+  if (!existsSync(dir)) return null;
+  const name = new RegExp(`^\\d{4}-\\d{2}-\\d{2}-${slug}\\.md$`);
+  return readdirSync(dir)
+    .filter((file) => name.test(file) && readFileSync(join(dir, file), "utf8").trim() !== "")
+    .sort(compare)
+    .map((file) => `${ADOPTION_DIR}${file}`)
+    .find((path) => gitRaw(d.ROOT, ["cat-file", "-e", `${base}:${path}`]) === null) ?? null;
 }
 
 /** The lens reports of a slice; an empty file is no report. */

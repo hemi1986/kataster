@@ -224,7 +224,7 @@ test("a resumed run supersedes the orchestrator and the drafter before it; the o
   assert.equal(guard(dir, "main", { agent_id: "d2" }).code, 0);
 });
 
-test("a revision: the drafter of a marked slice starts and reports against the commit revise.json names", () => {
+test("a revision: the drafter of a marked slice starts and reports against the commit revise-next recorded", () => {
   const dir = claimed(planned(repository(), "--max-slices", "1"));
   write(dir, DOC, "# shared-kernel\n");
   fileReport(dir);
@@ -235,15 +235,18 @@ test("a revision: the drafter of a marked slice starts and reports against the c
   no(draft(dir, "start", SLUG), 1, /is waiting – nothing is drafted/);
   ok(st(dir, "answers-start"));
   no(draft(dir, "start", SLUG), 1, /a slice is only revised: .*start shared-kernel --revise/);
-  no(draft(dir, "start", SLUG, "--revise"), 1, /revise\.json is missing/);
-  write(dir, `.kataster/adopt/${RUN}/${SLUG}/revise.json`, JSON.stringify({ startCommit: git(dir, "rev-parse", "HEAD") }));
+  no(draft(dir, "start", SLUG, "--revise"), 1, /no revision was started – `adopt-questions\.ts revise-next`/);
+  const REVISION = ".claude/state/adopt-marathon-revision.json";
+  write(dir, REVISION, JSON.stringify({ run: RUN, slug: SLUG, startCommit: git(dir, "rev-parse", "HEAD") }));
   no(draft(dir, "start", SLUG, "--revise"), 1, /not marked for revision/);
 
   const store = json(dir, STORE);
   store.slices[SLUG].revise = { because: ["Q-001"], ids: [], terms: [] };
   write(dir, STORE, `${JSON.stringify(store, null, 2)}\n`);
   commit(dir, "adopt: Q-001 applied");
-  write(dir, `.kataster/adopt/${RUN}/${SLUG}/revise.json`, JSON.stringify({ startCommit: git(dir, "rev-parse", "HEAD") }));
+  assert.match(ok(qs(dir, "revise-next")), /REVISE {7}shared-kernel – because of Q-001/);
+  // The copy for the drafter decides nothing: it lies where the drafter writes.
+  write(dir, `.kataster/adopt/${RUN}/${SLUG}/revise.json`, JSON.stringify({ startCommit: "main" }));
   const out = ok(draft(dir, "start", SLUG, "--revise", "--caller", "claude-code:r1"));
   assert.match(out, /SLICE {8}shared-kernel – revise, pass 1[^]*REVISE {7}.*revise\.json[^]*QUESTIONS/);
 

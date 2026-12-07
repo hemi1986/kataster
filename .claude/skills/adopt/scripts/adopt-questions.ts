@@ -17,19 +17,41 @@
  *   show <Q-NNN>
  *       read-only: one question as the document shows it
  *
+ * While the answers are applied (`adopt-state.ts answers-start`):
+ *
+ *   sync
+ *       Reads the document and records the answers. Says what to apply and in which order, what goes to the live round
+ *       and what is open.
+ *   applied <Q-NNN> [<Q-NNN> …] [--also <id|term:word>,…]
+ *       After the files say what the answers say: checks the anchors, records what changed against HEAD and marks the
+ *       slices to revise and the answers to recheck. Several at once only when all accept the recommendation. `--also`
+ *       adds to what changed, for a shift of meaning no diff shows. One call, one commit.
+ *   revise-next
+ *       Starts the revision of the next marked slice, in plan order: records the commit it stands on and writes its
+ *       revise.json. NONE when no slice is marked.
+ *   add --file <question.json>
+ *       A question from the live round: the shape of a report question, with its `slice`.
+ *   frontier
+ *       read-only: what the live round has to ask
+ *   closable
+ *       read-only: the slices that have no open question and no revise mark, with their repo-map commands
+ *   adopted <slug>
+ *       Records a slice as adopted – once its questions are closed, the repository map says so and its report exists.
+ *
  * Exit codes: 0 done · 1 refused (the message says what to fix) · 2 usage · 3 the run has to stop.
  *
  * `--caller <id>` is appended by the hooks, never typed: a write from a session that is not the run's orchestrator is
  * refused.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { parseArgs } from "../../../lib/args.ts";
 import * as a from "../../../lib/adopt-marathon.ts";
 import * as q from "../../../lib/adopt-questions.ts";
 import * as d from "../../../lib/discovery.ts";
 import { GAP_REGISTER_FILE, writeGapRegister } from "../../../lib/gaps.ts";
 import * as m from "../../../lib/marathon.ts";
+import { readRepoMap } from "../../../lib/repo.ts";
 
 const SCRIPT = "node .claude/skills/adopt/scripts/adopt-questions.ts";
 const STATE_SCRIPT = "node .claude/skills/adopt/scripts/adopt-state.ts";
@@ -39,10 +61,19 @@ const USAGE = `Usage:
   ${SCRIPT} check
   ${SCRIPT} list [--open] [--slice <slug>] [--json]
   ${SCRIPT} show <Q-NNN>
+  ${SCRIPT} sync
+  ${SCRIPT} applied <Q-NNN> [<Q-NNN> …] [--also <id|term:word>,…]
+  ${SCRIPT} revise-next
+  ${SCRIPT} add --file <question.json>
+  ${SCRIPT} frontier
+  ${SCRIPT} closable
+  ${SCRIPT} adopted <slug>
 
   --revise         the report is the revision of a slice that is marked for it
   --open           only the questions nobody has closed
   --slice <slug>   only the questions of this slice
+  --also <list>    changed beyond what the diff shows: IDs and term:<word>, separated by commas
+  --file <file>    a question as JSON: slice, kind, question, evidence, options, recommended, affects, anchor, after
 
 Exit codes: 0 done · 1 refused · 2 usage · 3 the run has to stop.`;
 
@@ -53,8 +84,15 @@ const COMMANDS: Record<string, string[]> = {
   check: [],
   list: ["--open", "--slice", "--json"],
   show: [],
+  sync: [],
+  applied: ["--also"],
+  "revise-next": [],
+  add: ["--file"],
+  frontier: [],
+  closable: [],
+  adopted: [],
 };
-const VALUE_OPTIONS = ["--slice", "--caller"];
+const VALUE_OPTIONS = ["--slice", "--also", "--file", "--caller"];
 
 const [command, ...rest] = process.argv.slice(2);
 if (command === "--help" || command === "-h") {
@@ -255,7 +293,408 @@ function merge(slug: string, revise: boolean): void {
   for (const warning of warnings) say("WARNING", warning);
   say("WRITTEN", `${a.questionsPath(store.run)} and .md`);
   say("NEXT", `git add -A && git commit -m "adopt ${slug}: ${revise ? "revision" : "draft"}"`);
-  if (!revise) say("THEN", drafted);
+  say("THEN", revise ? `\`${SCRIPT} revise-next\`` : drafted);
+}
+
+// --------------------------------------------------------------------------
+// The answers
+// --------------------------------------------------------------------------
+function answering(state: a.AdoptRunState): void {
+  if (state.status !== "running" || state.phase !== "answers") {
+    throw new m.MarathonError(`The answers of run ${state.run} are not being applied – \`${STATE_SCRIPT} answers-start\`.`);
+  }
+  onRunBranch(state);
+}
+
+/** The model of the checkout; a file that cannot be read is no empty model. */
+function modelNow(): d.Obj | null {
+  const model = d.loadEventsModel();
+  if (!model && existsSync(d.EVENTS_FILE)) throw new m.MarathonError(`${d.rel(d.EVENTS_FILE)} cannot be read – repair it first.`);
+  return model;
+}
+
+/**
+ * A revision is merged from the store committed at its start, so nothing else may be recorded while one is under way.
+ * A started one that has written nothing is called off; `revise-next` starts it again.
+ */
+function noRevisionUnderWay(state: a.AdoptRunState): void {
+  const revision = a.readRevision(state.run);
+  if (!revision || revision.startCommit !== a.headCommit()) return;
+  const dirty = m.dirtyPaths().filter((path) => path !== a.questionsPath(state.run, "md"));
+  if (dirty.length) {
+    throw new m.MarathonError(
+      `The revision of ${revision.slug} is under way (${dirty.slice(0, 5).join(", ")}${dirty.length > 5 ? ", …" : ""}) – ` +
+        `\`${SCRIPT} revise-next\` says how it goes on; merge and commit it, or revert its files and run \`${SCRIPT} sync\`.`,
+    );
+  }
+  a.dropRevision();
+}
+
+/** Writes the store and the document, and refuses before the first write. `changed`: anything was written. */
+function save(state: a.AdoptRunState, next: q.QuestionStore, model: d.Obj | null): { store: q.QuestionStore; changed: boolean } {
+  const store = a.stampApplied(state.run, state.base, next);
+  const invalid = q.storeErrors(store);
+  if (invalid.length) throw new m.MarathonError(`Nothing was written – the store would be invalid:${listed(invalid)}`);
+  const document = documentFor(state.run, store, model);
+  const path = a.questionsPath(state.run);
+  const json = `${JSON.stringify(store, null, 2)}\n`;
+  const differs = readText(path) !== json;
+  if (differs) writeText(path, json);
+  if (document !== null) writeText(a.questionsPath(state.run, "md"), document);
+  return { store, changed: differs || document !== null };
+}
+
+const formOf = (question: q.Question): string => {
+  const { form, option } = question.answer!;
+  return form === "accept" ? `accept (${option})` : form === "option" ? `option ${option}` : form;
+};
+const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
+const quoted = (value: string): string => `"${oneLine(value).replaceAll('"', "'")}"`;
+
+/** `apply Q-002, then Q-001 alone – … show Q-002`, or null when no answer waits to be applied. */
+function applyStep(store: q.QuestionStore): string | null {
+  const batches = q.applyBatches(store);
+  if (!batches.length) return null;
+  const named = batches.map((batch) => {
+    const ids = batch.map((question) => question.id).join(" ");
+    return batch.length > 1 ? `${ids} together` : batch[0].answer!.form === "accept" ? ids : `${ids} alone`;
+  });
+  return `apply ${named.join(", then ")} – ${SCRIPT} show ${batches[0][0].id}`;
+}
+
+function sync(): void {
+  const { store, changed, warnings } = update((state) => {
+    answering(state);
+    noRevisionUnderWay(state);
+    const stored = storeOf(state);
+    const model = modelNow();
+    const path = a.questionsPath(state.run, "md");
+    const document = readText(path);
+    if (document === null) throw new m.MarathonError(`${path} is missing – \`${SCRIPT} render\` writes it.`);
+    const parsed = q.parseAnswers(document);
+    const recorded = q.applyAnswers(stored, parsed.answers, iso(), model);
+    const errors = [...parsed.errors, ...recorded.errors];
+    if (errors.length) throw new m.MarathonError(`Nothing was recorded – fix ${path} first:${listed(errors)}`);
+    return { state, out: { ...save(state, recorded.store, model), warnings: recorded.warnings } };
+  });
+
+  const model = d.loadEventsModel();
+  const ordered = q.orderQuestions(store);
+  const answered = ordered.filter((question) => q.isPending(question) && !question.recheck?.length);
+  if (answered.length) say("ANSWERED", answered.map((question) => `${question.id} ${formOf(question)}`).join(" · "));
+  for (const question of ordered.filter((entry) => !entry.recheck?.length && q.questionState(entry, model) === "talk")) {
+    const note = q.talkNote(question.answer!.text);
+    say("TALK", `${question.id}${note ? ` – ${quoted(note)}` : ""}`);
+  }
+  const recheck = ordered.filter((question) => question.recheck?.length && !question.withdrawn);
+  if (recheck.length) say("RECHECK", recheck.map((question) => question.id).join(" · "));
+  const closed = new Set(store.questions.filter((question) => ["applied", "withdrawn"].includes(q.questionState(question, model))).map((question) => question.id));
+  const open = ordered.filter((question) => !question.recheck?.length && q.questionState(question, model) === "open");
+  if (open.length) {
+    say("OPEN", open.map((question) => {
+      const after = question.after.filter((id) => !closed.has(id));
+      return `${question.id}${after.length ? ` (after ${after.join(", ")})` : ""}`;
+    }).join(" · "));
+  }
+  for (const warning of warnings) say("WARNING", warning);
+
+  const apply = applyStep(store);
+  if (apply) say("NEXT", apply);
+  else if (changed) {
+    say("NEXT", `git add -A && git commit -m "adopt answers: sync"`);
+    say("THEN", `\`${SCRIPT} revise-next\``);
+  } else say("NEXT", `\`${SCRIPT} revise-next\``);
+}
+
+/** `--also AGG-x,term:<word>` as elements. */
+function alsoOf(value: string | undefined): q.Elements {
+  const out: q.Elements = { ids: [], terms: [] };
+  for (const entry of (value ?? "").split(",").map((part) => part.trim()).filter(Boolean)) {
+    const term = /^term:\s*(.+)$/.exec(entry)?.[1];
+    if (term) out.terms.push(term);
+    else if (/^HS-/.test(entry)) usage(`--also: a hotspot never counts as changed (${entry}).`);
+    else if (/^[A-Z]+-[A-Za-z0-9]+$/.test(entry)) out.ids.push(entry);
+    else usage(`--also: '${entry}' is neither an ID nor term:<word>.`);
+  }
+  if (value !== undefined && !out.ids.length && !out.terms.length) usage("--also names nothing.");
+  return out;
+}
+
+const find = (store: q.QuestionStore, id: string): q.Question => {
+  const question = store.questions.find((entry) => entry.id === id);
+  if (!question) throw new m.MarathonError(`The store has no question ${id}.`);
+  return question;
+};
+
+interface Applied {
+  store: q.QuestionStore;
+  changed: q.Elements;
+  ripple: q.Ripple;
+}
+
+function applied(ids: string[], also: q.Elements): void {
+  // A usage error ends the process, so it is found before the lock is taken.
+  const before = loaded();
+  answering(before);
+  const known = storeOf(before);
+  const asked = ids.map((id) => find(known, id));
+  if (ids.length > 1) {
+    const other = asked.filter((question) => question.answer?.form !== "accept").map((question) => question.id);
+    if (other.length) usage(`Several at once only when all accept the recommendation – apply ${other.join(", ")} alone.`);
+    if (also.ids.length || also.terms.length) usage("--also belongs to one answer.");
+  }
+  const commit = `git add -A && git commit -m "adopt answers: ${ids.join(", ")}"`;
+
+  const result = update<Applied | null>((state) => {
+    answering(state);
+    noRevisionUnderWay(state);
+    const store = storeOf(state);
+    const after = modelNow();
+    const questions = ids.map((id) => find(store, id));
+    const done = questions.filter((question) =>
+      question.applied && !question.recheck?.length && !q.isPending(question) && q.questionState(question, after) === "applied");
+    if (done.length === questions.length) return { state, out: null };
+    if (done.length) throw new m.MarathonError(`${done.map((question) => question.id).join(", ")} applied already – leave it out.`);
+
+    const committed = new Map((a.storeAt("HEAD", state.run)?.questions ?? []).map((question) => [question.id, question.applied?.at]));
+    const loose = store.questions.filter((question) => question.applied && committed.get(question.id) !== question.applied.at).map((question) => question.id);
+    if (loose.length) {
+      throw new m.MarathonError(
+        `${loose.join(", ")} applied and not committed – commit first, so that what changes next is the next answer's own:\n` +
+          `  git add -A && git commit -m "adopt answers: ${loose.join(", ")}"`,
+      );
+    }
+
+    const was = a.modelAt("HEAD");
+    const validation = new d.Report();
+    if (after || was) d.validateEvents(validation);
+    const glossary = a.glossaryOf();
+    const adrs = a.adrsOf();
+    const errors = [...new Set([
+      ...validation.errors.map((error) => `events.yaml is not valid: ${error}`),
+      ...questions.flatMap((question) => a.appliedErrors({ question, before: was, after, glossary, adrs })),
+    ])];
+    if (errors.length) throw new m.MarathonError(`${ids.join(", ")} not recorded as applied:${listed(errors)}`);
+
+    const start = q.snapshot(was, a.glossaryOf("HEAD"));
+    const end = q.snapshot(after, glossary);
+    const diff = q.changedElements(start, end);
+    if (ids.length > 1 && (diff.ids.length || diff.terms.length)) {
+      throw new m.MarathonError(
+        `Accepting changes nothing, but ${[...diff.ids, ...diff.terms].join(", ")} changed – record the answers one by one, ` +
+          "the one that changed it first.",
+      );
+    }
+    const unknown = [
+      ...also.ids.filter((id) => !start.elements.has(id) && !end.elements.has(id)),
+      ...also.terms.filter((term) => !start.terms.has(term) && !end.terms.has(term)),
+    ];
+    if (unknown.length) throw new m.MarathonError(`--also names what neither events.yaml nor the glossary holds: ${unknown.join(", ")}`);
+    const changed = { ids: [...new Set([...diff.ids, ...also.ids])], terms: [...new Set([...diff.terms, ...also.terms])] };
+
+    let next = store;
+    const revise = new Map<string, q.Elements & { slug: string }>();
+    const recheck = new Set<string>();
+    for (const id of ids) {
+      const ripple = q.rippleOf(next, id, changed);
+      for (const entry of ripple.revise) revise.set(entry.slug, entry);
+      for (const other of ripple.recheck) recheck.add(other);
+      next = q.markRipple(next, id, changed, iso());
+    }
+    return { state, out: { store: save(state, next, after).store, changed, ripple: { revise: [...revise.values()], recheck: [...recheck] } } };
+  });
+
+  if (!result) {
+    say("APPLIED", `${ids.join(", ")} – recorded already, nothing to do`);
+    if (m.dirtyPaths().length) say("NEXT", commit);
+    else say("NEXT", applyStep(storeOf(loaded())) ?? `\`${SCRIPT} revise-next\``);
+    return;
+  }
+  const { store, changed, ripple } = result;
+  const all = [...changed.ids, ...changed.terms];
+  say("APPLIED", `${ids.join(", ")} – ${all.length ? `changed: ${all.join(", ")}` : "changed nothing"}`);
+  for (const entry of ripple.revise) {
+    const stands = [...entry.ids, ...entry.terms];
+    say("REVISE", `${entry.slug} – ${stands.length ? `stands on ${stands.join(", ")}` : `built on ${ids.join(", ")}`}`);
+  }
+  if (ripple.recheck.length) say("RECHECK", `${ripple.recheck.join(", ")} – their answers stood on what moved`);
+  say("WRITTEN", `${a.questionsPath(store.run)} and .md`);
+  say("NEXT", commit);
+  say("THEN", applyStep(store) ?? `\`${SCRIPT} revise-next\``);
+}
+
+function reviseNext(): void {
+  const out = update<{ slug: string; because: string[]; startCommit: string; file: string; underWay: boolean } | null>((state) => {
+    answering(state);
+    const store = storeOf(state);
+    const slug = q.reviseOrder(store, state.plan ?? { slices: [] })[0];
+    if (!slug) return { state, out: null };
+    const mark = store.slices[slug].revise!;
+    const head = a.headCommit()!;
+    const file = a.workPath(state.run, slug, "revise.json");
+    const dirty = m.dirtyPaths();
+    const open = a.readRevision(state.run);
+    const underWay = open?.slug === slug && open.startCommit === head && dirty.length > 0 && !dirty.includes(a.questionsPath(state.run));
+    if (!underWay) {
+      if (dirty.length) {
+        throw new m.MarathonError(
+          `The working tree has uncommitted changes (${dirty.slice(0, 5).join(", ")}${dirty.length > 5 ? ", …" : ""}) – commit them first: ` +
+            "a revision stands on a commit, and what is not in it would be lost in the merge.",
+        );
+      }
+      // The report of the draft, or of an earlier revision, is not this revision's.
+      rmSync(join(d.ROOT, a.workPath(state.run, slug, "report.json")), { force: true });
+      rmSync(a.draftReportFile(slug), { force: true });
+      a.writeRevision({ run: state.run, slug, startCommit: head });
+      const answers = mark.because.flatMap((id) => store.questions.filter((question) => question.id === id)).map((question) => ({
+        id: question.id,
+        slice: question.slice,
+        question: question.question,
+        answer: question.answer?.text ?? null,
+        option: q.chosenOption(question) ?? null,
+        anchor: question.anchor,
+        changed: question.applied?.changed ?? null,
+      }));
+      m.writeJson(join(d.ROOT, file), { slug, startCommit: head, ...mark, answers });
+    }
+    return { state, out: { slug, because: mark.because, startCommit: head, file, underWay } };
+  });
+
+  if (!out) {
+    say("NONE", "no slice is marked for revision");
+    say("NEXT", `\`${SCRIPT} frontier\``);
+    return;
+  }
+  const { slug, because, startCommit, file, underWay } = out;
+  say("REVISE", `${slug} – because of ${because.join(", ")}, from ${startCommit.slice(0, 7)}${underWay ? " · under way: a fresh drafter goes on from the tree" : ""}`);
+  say("ANSWERS", file);
+  say("NEXT", `start the slice-drafter for ${slug} in revise mode`);
+  say("THEN", `\`${SCRIPT} merge ${slug} --revise\``);
+}
+
+function add(source: string): void {
+  const file = isAbsolute(source) ? source : join(d.ROOT, source);
+  if (!existsSync(file)) throw new m.MarathonError(`There is no such file: ${source}`);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8"));
+  } catch (error) {
+    throw new m.MarathonError(`${source} is not valid JSON: ${(error as Error).message}`);
+  }
+  const out = update((state) => {
+    answering(state);
+    noRevisionUnderWay(state);
+    const model = modelNow();
+    let result: ReturnType<typeof q.addQuestion>;
+    try {
+      result = q.addQuestion(storeOf(state), raw, model);
+    } catch (error) {
+      throw new m.MarathonError(`The question is not added:${listed((error as Error).message.split("\n"))}`);
+    }
+    if (!result.existed) {
+      const errors = q.consistencyErrors(result.store, model ?? {}, a.glossaryOf(), a.adrsOf()).errors
+        .filter((error) => error.startsWith(`${result.id}:`))
+        .map((error) => error.slice(result.id.length + 2));
+      if (errors.length) throw new m.MarathonError(`The question is not added:${listed(errors)}`);
+      save(state, result.store, model);
+    }
+    return { state, out: result };
+  });
+  say("ADDED", `${out.id} – slice ${out.store.questions.find((question) => question.id === out.id)!.slice}${out.existed ? ", asked already" : ""}`);
+  say("NEXT", `\`${SCRIPT} show ${out.id}\`, ask it, write the answer after its **Answer:**, then \`${SCRIPT} sync\``);
+}
+
+const WHY: Record<q.LiveReason, string> = { talk: "TALK", new: "NEW", recheck: "RECHECK", free: "FREE" };
+
+function frontier(): void {
+  const state = loaded();
+  onRunBranch(state);
+  const store = storeOf(state);
+  const entries = q.frontierOf(store, modelNow());
+  if (!entries.length) {
+    say("NONE", "nothing is left for the live round");
+    say("NEXT", `\`${SCRIPT} closable\``);
+    return;
+  }
+  for (const { question, why } of entries) {
+    const text = why === "talk" ? q.talkNote(question.answer!.text)
+      : why === "free" ? question.answer!.text
+      : why === "recheck" ? question.answer?.text ?? "" : "";
+    const moved = (question.recheck ?? []).filter((id) => id !== question.id);
+    say(WHY[why], [
+      `${question.id} · slice ${question.slice} – ${oneLine(question.question)}`,
+      text ? `${why === "recheck" ? "answered " : ""}${quoted(text)}` : "",
+      moved.length ? `its basis moved: ${moved.join(", ")}` : "",
+    ].filter(Boolean).join(" · "));
+  }
+  say("NEXT", `ask them in one numbered round (the grilling skill), \`${SCRIPT} show <Q>\` for each; write every answer after its **Answer:**, then \`${SCRIPT} sync\``);
+  if (entries.some((entry) => entry.why === "recheck")) {
+    say("THEN", `an answer to recheck that stands is closed with \`${SCRIPT} applied <Q>\`, once the files say it`);
+  }
+}
+
+function mapNow(): NonNullable<ReturnType<typeof readRepoMap>> {
+  const map = readRepoMap(d.ROOT);
+  if (!map) throw new m.MarathonError("No docs/architecture/repo-map.json – run `node .claude/skills/adopt/scripts/repo-map.ts` first.");
+  return map;
+}
+
+const draftedSlices = (store: q.QuestionStore): q.SliceRecord[] => Object.values(store.slices).filter((slice) => slice.status === "drafted");
+
+const isClosable = (store: q.QuestionStore, slice: q.SliceRecord, model: d.Obj | null): boolean =>
+  !slice.revise && !q.openOfSlice(store, slice.slug, model).length;
+
+/** What comes after: the next slice to finish, or the end of the pass. */
+function sayFinishing(store: q.QuestionStore, model: d.Obj | null, label: "NEXT" | "THEN"): void {
+  const next = draftedSlices(store).find((slice) => isClosable(store, slice, model));
+  if (next) {
+    say(label, `${next.slug} – Phases 5 to 7 of SKILL.md (report: ${a.ADOPTION_DIR}<YYYY-MM-DD>-${next.slug}.md), the repo-map command(s), \`${SCRIPT} adopted ${next.slug}\``);
+  } else say(label, `\`${SCRIPT} render\`, commit what it writes, then \`${STATE_SCRIPT} finish\``);
+}
+
+function closable(): void {
+  const state = loaded();
+  onRunBranch(state);
+  const store = storeOf(state);
+  const model = modelNow();
+  const map = mapNow();
+  const drafted = draftedSlices(store);
+  for (const slice of drafted) {
+    const open = q.openOfSlice(store, slice.slug, model).map((question) => question.id);
+    if (isClosable(store, slice, model)) {
+      say("CLOSABLE", `${slice.slug} – ${a.adoptionMarks(slice, map).map((mark) => mark.command).join(" && ")}`);
+    } else {
+      say("DRAFTED", `${slice.slug} – ${[open.length ? `open: ${open.join(", ")}` : "", slice.revise ? "to revise" : ""].filter(Boolean).join(" · ")}`);
+    }
+  }
+  if (!drafted.some((slice) => isClosable(store, slice, model))) say("NONE", "no slice can be finished now");
+  sayFinishing(store, model, "NEXT");
+}
+
+function adopted(slug: string): void {
+  const out = update<{ store: q.QuestionStore; already: boolean; report: string | null }>((state) => {
+    answering(state);
+    noRevisionUnderWay(state);
+    const store = storeOf(state);
+    const slice = store.slices[slug];
+    if (!slice) throw new m.MarathonError(`The store has no slice '${slug}' (it has: ${Object.keys(store.slices).join(", ")}).`);
+    if (slice.status === "adopted") return { state, out: { store, already: true, report: null } };
+    const model = modelNow();
+    const errors: string[] = [];
+    const open = q.openOfSlice(store, slug, model).map((question) => question.id);
+    if (open.length) errors.push(`open questions: ${open.join(", ")}`);
+    if (slice.revise) errors.push(`it is marked for revision – \`${SCRIPT} revise-next\``);
+    const unmarked = a.adoptionMarks(slice, mapNow()).filter((mark) => !mark.marked);
+    if (unmarked.length) errors.push(`the repository map does not say it is adopted – run: ${unmarked.map((mark) => mark.command).join(" && ")}`);
+    const report = a.sliceReport(state.base, slug);
+    if (!report) errors.push(`there is no slice report of this run – write ${a.ADOPTION_DIR}<YYYY-MM-DD>-${slug}.md (Phase 7)`);
+    if (errors.length) throw new m.MarathonError(`${slug} is not adopted:${listed(errors)}`);
+    const next: q.QuestionStore = { ...store, slices: { ...store.slices, [slug]: { ...slice, status: "adopted" } } };
+    return { state, out: { store: save(state, next, model).store, already: false, report } };
+  });
+  say("ADOPTED", out.already ? `${slug} – recorded already` : `${slug} – ${out.report}`);
+  say("NEXT", `git add -A && git commit -m "adopt ${slug}: adopted"`);
+  sayFinishing(out.store, d.loadEventsModel(), "THEN");
 }
 
 // --------------------------------------------------------------------------
@@ -351,7 +790,11 @@ try {
     loaded();
     const written = update((state) => {
       onRunBranch(state);
-      const document = documentFor(state.run, storeOf(state), d.loadEventsModel());
+      const stored = storeOf(state);
+      // Not under a revision: its merge writes the store, and revise-next goes on only while that is untouched.
+      const store = a.readRevision(state.run)?.startCommit === a.headCommit() ? stored : a.stampApplied(state.run, state.base, stored);
+      const document = documentFor(state.run, store, d.loadEventsModel());
+      if (store !== stored) writeText(a.questionsPath(state.run), `${JSON.stringify(store, null, 2)}\n`);
       if (document !== null) writeText(a.questionsPath(state.run, "md"), document);
       return { state, out: { path: a.questionsPath(state.run, "md"), changed: document !== null } };
     });
@@ -362,6 +805,33 @@ try {
   } else if (command === "list") {
     word(null);
     list();
+  } else if (command === "sync") {
+    word(null);
+    loaded();
+    sync();
+  } else if (command === "applied") {
+    if (!words.length) usage("applied needs the ID of a question (Q-NNN).");
+    const wrong = words.find((id) => !/^Q-\d{3,}$/.test(id));
+    if (wrong) usage(`'${wrong}' is not the ID of a question (Q-NNN).`);
+    applied([...new Set(words)], alsoOf(args.values.get("--also")));
+  } else if (command === "revise-next") {
+    word(null);
+    loaded();
+    reviseNext();
+  } else if (command === "add") {
+    word(null);
+    loaded();
+    add(args.values.get("--file") || usage("add needs --file: the question as JSON."));
+  } else if (command === "frontier") {
+    word(null);
+    frontier();
+  } else if (command === "closable") {
+    word(null);
+    closable();
+  } else if (command === "adopted") {
+    const slug = word("the slug of a slice", SLUG);
+    loaded();
+    adopted(slug);
   } else show(word("the ID of a question (Q-NNN)", /^Q-\d{3,}$/));
   // No process.exit here: a long list on a pipe has to be written out.
 } catch (error) {

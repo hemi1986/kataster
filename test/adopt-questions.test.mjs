@@ -729,14 +729,13 @@ test("merge --revise: the revision is taken up and marks the later slices that s
   ok(st(dir, "finish"));
   ok(st(dir, "answers-start"));
   no(qs(dir, "merge", "shared-kernel"), 1, /applying the answers/);
-  no(qs(dir, "merge", "shared-kernel", "--revise"), 1, /revise\.json is missing/);
+  no(qs(dir, "merge", "shared-kernel", "--revise"), 1, /no revision was started/);
 
   const marked = readStore(dir);
   marked.slices["shared-kernel"].revise = { because: ["Q-001"], ids: [], terms: ["Clock"] };
   write(dir, STORE, `${JSON.stringify(marked, null, 2)}\n`);
   commit(dir, "adopt: Q-001 applied");
-  const startCommit = git(dir, "rev-parse", "HEAD");
-  write(dir, `.kataster/adopt/${RUN}/shared-kernel/revise.json`, JSON.stringify({ startCommit }));
+  assert.match(ok(qs(dir, "revise-next")), /REVISE {7}shared-kernel/);
   write(dir, "CONTEXT.md", read(dir, "CONTEXT.md").replace("**Clock**:", "**Time source**:"));
   fileReport(dir, "shared-kernel", {
     mode: "revise", withdrawn: ["Q-001"], drafted: { ids: [], terms: ["Time source"], adrs: [], docs: [] },
@@ -752,7 +751,7 @@ test("merge --revise: the revision is taken up and marks the later slices that s
   assert.deepEqual([record.revise, record.revisions, record.drafted.terms], [null, 1, ["Clock", "Time source"]]);
   assert.deepEqual(stored.slices.order.revise, { because: ["Q-001"], ids: [], terms: ["Clock"] });
   assert.equal(question(stored, "Q-001").withdrawn.at, NOON);
-  assert.equal(question(stored, "Q-005").slice, "shared-kernel");
+  assert.deepEqual([question(stored, "Q-005").slice, question(stored, "Q-005").added], ["shared-kernel", "revision"]);
   assert.deepEqual(Object.keys(stored.slices), ["shared-kernel", "order"]);
 
   const first = [read(dir, STORE), read(dir, PAGE)];

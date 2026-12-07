@@ -35,6 +35,8 @@ export const reportFile = (story: string, dir = REPORTS_DIR): string => join(dir
 export const ADOPT_STATE_FILE = join(STATE_DIR, "adopt-marathon.json");
 export const ADOPT_LEASE_FILE = join(STATE_DIR, "adopt-marathon-lease.json");
 export const ADOPT_REPORTS_DIR = join(STATE_DIR, "adopt-marathon-reports");
+/** The slice an adopt marathon is revising and the commit the revision stands on – not where the drafter writes. */
+export const ADOPT_REVISION_FILE = join(STATE_DIR, "adopt-marathon-revision.json");
 
 export type Role = "orchestrator" | "worker";
 

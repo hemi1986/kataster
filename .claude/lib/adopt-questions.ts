@@ -94,6 +94,8 @@ export interface Question {
   /** Q- IDs whose answer moved its basis. */
   recheck?: string[];
   withdrawn?: { at: string; reason: string };
+  /** Asked after the drafting run – by a revision or in the live round: the user has not met it in the document yet. */
+  added?: "revision" | "live";
 }
 
 export interface QuestionStore {
@@ -178,6 +180,7 @@ const STORE_SCHEMA: Obj = closed(["version", "run", "branch", "base", "slices", 
       applied: nullable(closed(["at", "commit", "changed"], { at: text, commit: { type: ["string", "null"] }, changed: elements })),
       recheck: { type: "array", items: questionId },
       withdrawn: closed(["at", "reason"], { at: text, reason: text }),
+      added: { enum: ["revision", "live"] },
     }),
   },
 });
@@ -293,7 +296,7 @@ export function mergeReport(store: QuestionStore, slug: string, report: DrafterR
       if (other === id || !known.has(other)) errors.push(`question ${key}: after '${other}' is neither a key of the report nor a question`);
     }
     return {
-      ...(before ?? { answer: null, applied: null }),
+      ...(before ?? { answer: null, applied: null, ...(report.mode === "revise" ? { added: "revision" as const } : {}) }),
       id,
       slice: slug,
       ...fields,
@@ -765,6 +768,101 @@ export function applyAnswers(
     }
   }
   return errors.length ? { store, errors, warnings } : { store: next, errors, warnings };
+}
+
+// --------------------------------------------------------------------------
+// The answers flow: what is to apply, what to ask live, what is done
+// --------------------------------------------------------------------------
+/** An answer is there to be applied: none was yet, or another one has been recorded since. `talk` is no answer. */
+export const isPending = (question: Question): boolean =>
+  !question.withdrawn && !!question.answer && question.answer.form !== "talk"
+  && (!question.applied || question.answer.at > question.applied.at);
+
+/**
+ * The answers in the order they are applied, each batch with its own `applied` and commit: the accepted ones of one
+ * slice together, every other answer alone, and none before one it comes after. An answer on a question that is to be
+ * rechecked is not among them – that one goes to the live round.
+ */
+export function applyBatches(store: QuestionStore): Question[][] {
+  const pending = orderQuestions(store, store.questions
+    .filter((question) => isPending(question) && !question.recheck?.length)
+    .map((question) => question.id));
+  const batches: Question[][] = [];
+  for (const question of pending) {
+    if (question.answer!.form === "accept") {
+      const at = batches.findIndex((batch) => batch[0].answer!.form === "accept" && batch[0].slice === question.slice);
+      const later = batches.slice(at + 1).flat().map((other) => other.id);
+      if (at >= 0 && !question.after.some((id) => later.includes(id))) {
+        batches[at].push(question);
+        continue;
+      }
+    }
+    batches.push([question]);
+  }
+  return batches;
+}
+
+export type LiveReason = "talk" | "new" | "recheck" | "free";
+
+function liveReason(question: Question, model: Obj | null): LiveReason | null {
+  if (question.withdrawn) return null;
+  const state = questionState(question, model);
+  // Also an applied answer whose hotspot is open again: nothing else would ever bring it up.
+  if (question.recheck?.length || (question.applied && state !== "applied" && !isPending(question) && state !== "talk")) return "recheck";
+  if (state === "talk") return "talk";
+  if (question.added && state === "open") return "new";
+  return isPending(question) && question.answer!.form === "free" ? "free" : null;
+}
+
+/**
+ * What the live round has to ask, in the order of the document: `talk` answers, questions asked since the drafting run
+ * that have no answer, answers whose basis moved, and free answers that are not applied.
+ */
+export function frontierOf(store: QuestionStore, model: Obj | null): { question: Question; why: LiveReason }[] {
+  const why = new Map(store.questions.map((question) => [question.id, liveReason(question, model)]));
+  return orderQuestions(store, [...why].filter(([, reason]) => reason).map(([id]) => id))
+    .map((question) => ({ question, why: why.get(question.id)! }));
+}
+
+/** What keeps the questions of a slice from being closed: no applied answer, one to recheck, or a newer one. */
+export const openOfSlice = (store: QuestionStore, slug: string, model: Obj | null): Question[] =>
+  store.questions.filter((question) =>
+    question.slice === slug && !question.withdrawn
+    && (questionState(question, model) !== "applied" || !!question.recheck?.length || isPending(question)));
+
+const ADDED_SCHEMA: Obj = closed(["slice", "kind", "question", "evidence", "options", "recommended", "affects", "anchor"], {
+  key: text,
+  slice: text,
+  ...questionFields,
+});
+
+/**
+ * A question from the live round: the shape of a report question, with the slice it belongs to; `after` names Q- IDs.
+ * The same question of the same slice is not asked twice. Throws with one line per problem.
+ */
+export function addQuestion(store: QuestionStore, raw: unknown, model: Obj | null): { store: QuestionStore; id: string; existed: boolean } {
+  const shape = schemaErrors(raw, ADDED_SCHEMA);
+  if (shape.length) throw new Error(shape.join("\n"));
+  const { key: _key, slice, after = [], ...fields } = raw as Omit<ReportQuestion, "after"> & { slice: string; after?: string[] };
+  if (!store.slices[slice]) throw new Error(`the store has no slice '${slice}' (it has: ${Object.keys(store.slices).join(", ")})`);
+  const same = store.questions.find((question) => question.slice === slice && !question.withdrawn && identity(question) === identity(fields));
+  if (same) return { store, id: same.id, existed: true };
+
+  const errors = optionErrors("the question", fields);
+  for (const id of after) if (!store.questions.some((question) => question.id === id)) errors.push(`after '${id}' is no question`);
+  const { hotspot } = fields.anchor;
+  if (hotspot) {
+    const found = (model?.hotspots as Obj[] | undefined)?.find((entry) => entry.id === hotspot);
+    if (!found) errors.push(`${hotspot} is not in events.yaml – open the hotspot first`);
+    else if (!isOpenHotspot(found)) errors.push(`${hotspot} is resolved – a question needs an open hotspot`);
+    const other = store.questions.find((question) => !question.withdrawn && question.anchor.hotspot === hotspot);
+    if (other) errors.push(`${hotspot} has its question already (${other.id}) – a new matter is a new hotspot`);
+  }
+  if (errors.length) throw new Error(errors.join("\n"));
+
+  const id = questionIdFor(Math.max(0, ...store.questions.map((question) => numberOf(question.id))) + 1);
+  const question: Question = { answer: null, applied: null, added: "live", id, slice, ...fields, after };
+  return { store: { ...store, questions: [...store.questions, question] }, id, existed: false };
 }
 
 // --------------------------------------------------------------------------

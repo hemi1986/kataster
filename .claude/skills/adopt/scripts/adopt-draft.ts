@@ -92,6 +92,7 @@ function passOf(state: a.AdoptRunState): Pass {
   const current = m.currentBranch();
   if (current !== state.branch) throw new m.MarathonError(`The checkout is on '${current ?? "?"}', not on the run branch '${state.branch}'.`);
   if (state.phase === "answers") {
+    // As `revise-next` recorded it, not as a file in the drafter's reach says.
     const startCommit = a.revisionStart(state.run, slug);
     const record = a.storeAt(startCommit, state.run)?.slices[slug];
     if (!record?.revise) throw new m.MarathonError(`${slug} is not marked for revision.`);

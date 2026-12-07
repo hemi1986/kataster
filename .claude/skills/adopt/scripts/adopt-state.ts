@@ -28,7 +28,8 @@
  *       `/adopt answers` takes the run over.
  *   finish [--reason <text>] [--pr <url>]
  *       Ends what is running: a drafting run waits for the answers. `--reason` also ends a waiting run nobody will
- *       answer – nothing is deleted.
+ *       answer – nothing is deleted. After a pass of the answers: `PR` when every slice is adopted, `ASK` when slices
+ *       stay drafted and the user decides – the pull request now, or later. `--pr` ends the run and names those.
  *   status [--json]          read-only: the run, its limits and the next step
  *   summary [--out <file>]   read-only: the run as Markdown
  *
@@ -160,6 +161,15 @@ function openSlices(state: a.AdoptRunState): number {
   const store = state.status === "running" && state.phase === "answers" ? a.storeOfRun(state) : null;
   if (store) return Object.values(store.slices).filter((slice) => slice.status === "drafted").length;
   return Object.values(state.slices).filter((result) => result.outcome === "drafted").length;
+}
+
+/** The slices of the run that are not adopted; none when the store cannot be read – ending a run does not need it. */
+function stillDrafted(state: a.AdoptRunState): { slug: string; kind: "package" | "cluster" | "repository"; target: string }[] {
+  try {
+    return Object.values(a.storeOfRun(state)?.slices ?? {}).filter((slice) => slice.status === "drafted");
+  } catch {
+    return [];
+  }
 }
 
 function sayNext(state: a.AdoptRunState): void {
@@ -456,7 +466,8 @@ try {
 
   if (command === "finish") {
     noWords();
-    loaded();
+    const before = loaded();
+    const answered = before.status === "running" && before.phase === "answers";
     const state = update((state) => {
       let reason = args.values.get("--reason");
       if (!reason && state.status === "running" && state.phase === "draft" && state.plan && !state.claim) {
@@ -466,8 +477,15 @@ try {
       return { state: next, out: next };
     });
     say("FINISHED", `${state.run} – ${state.stop!.reason}`);
-    if (state.stop!.pr) say("PR", state.stop!.pr);
-    else sayNext(state);
+    if (state.stop!.pr) {
+      say("PR", state.stop!.pr);
+      for (const slice of stillDrafted(state)) say("LEFT", `${slice.slug} – stays drafted: finish it with \`${a.adoptCommand(slice)}\``);
+    } else if (answered) {
+      const left = stillDrafted(state).map((slice) => slice.slug);
+      const open = `push ${state.branch}, open the pull request, then \`${SCRIPT} finish --pr <url>\``;
+      if (!left.length) say("PR", `every slice is adopted: ${open}`);
+      else say("ASK", `still drafted: ${left.join(", ")} – ask the user once: open the pull request now (${open}), or go on later with /adopt answers`);
+    } else sayNext(state);
     process.exit(0);
   }
 
