@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-**Concept slices follow ESM and directory imports.** The import graph behind `slice.ts` missed `./order.js` for a file written
-as `order.ts`, and `./order` for `order/index.ts`, so a scope could come out smaller than the code. Both are followed now.
+**Concept slices follow more imports.** The import graph behind `slice.ts` missed `./order.js` for a file written as
+`order.ts`, `./order` for `order/index.ts` and every alias such as `@/orders/service`, so a scope could come out smaller
+than the code. All three are followed now; aliases come from `paths` and `baseUrl` of the nearest `tsconfig.json` or
+`jsconfig.json` and the configs it extends by relative path.
 
 **What is finished is not read again.** `BACKLOG.md` listed every story, so it grew with the project and every read paid for
 the stories that were long done; each adoption report was one growing file that the next `/adopt` read as "existing docs".

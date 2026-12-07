@@ -293,3 +293,31 @@ test("importGraph reads ESM TypeScript specifiers and directory imports", () => 
   assert.deepEqual([...forward.get("src/a.ts")], ["src/b.ts", "src/view.tsx", "src/order/index.ts", "src/both.js"]);
   assert.deepEqual([...reverse.get("src/order/index.ts")], ["src/a.ts"]);
 });
+
+test("importGraph follows the aliases of the nearest tsconfig, through what it extends", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kataster-plan-"));
+  const files = {
+    "tsconfig.base.json": '{ "compilerOptions": { "paths": { "@/*": ["./src/*"], "@/money": ["./lib/money"] } } }\n',
+    // JSONC, as tsconfig files are: a comment, a `//` inside a string and a trailing comma.
+    "tsconfig.json": '{\n  // shared\n  "extends": "./tsconfig.base",\n  "compilerOptions": { "outDir": "out//x", },\n}\n',
+    "src/a.ts": [
+      'import { order } from "@/orders/service.js";',
+      'import { money } from "@/money";',
+      'import { react } from "react";',
+      "",
+    ].join("\n"),
+    "src/orders/service.ts": "export const order = 1;\n",
+    "lib/money.ts": "export const money = 1;\n",
+    "web/jsconfig.json": '{ "compilerOptions": { "baseUrl": "app" } }\n',
+    "web/page.js": 'import { cart } from "cart";\nimport { order } from "@/orders/service";\n',
+    "web/app/cart.js": "export const cart = 1;\n",
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content, "utf8");
+  }
+  const { forward } = importGraph(dir, Object.keys(files));
+  assert.deepEqual([...forward.get("src/a.ts")], ["src/orders/service.ts", "lib/money.ts"]);
+  // `web/` has its own config, so the root aliases do not reach it.
+  assert.deepEqual([...forward.get("web/page.js")], ["web/app/cart.js"]);
+});
