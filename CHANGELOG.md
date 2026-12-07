@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+**Concept slices follow ESM and directory imports.** The import graph behind `slice.ts` missed `./order.js` for a file written
+as `order.ts`, and `./order` for `order/index.ts`, so a scope could come out smaller than the code. Both are followed now.
+
 **What is finished is not read again.** `BACKLOG.md` listed every story, so it grew with the project and every read paid for
 the stories that were long done; each adoption report was one growing file that the next `/adopt` read as "existing docs".
 In the project the numbers were measured on (`docs/analysis/kontext-ansatz-b5.md`) `BACKLOG.md` had 3,911 words for 145 stories,

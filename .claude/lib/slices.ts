@@ -11,7 +11,7 @@
  * The resolver is evidence, not a verdict. It returns candidate files with reasons; `/adopt` confirms the scope
  * with the user. No runtime dependency, no project knowledge.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { ignoredDirs } from "./git.ts";
 import { globToRegExp } from "./glob.ts";
@@ -334,18 +334,27 @@ export function clusterSlices(
 const IMPORT_RE =
   /(?:import\s+(?:[^'"]*?\s+from\s+)?|export\s+[^'"]*?\s+from\s+|require\s*\(\s*|import\s*\(\s*)["']([^"']+)["']/g;
 
+/** TypeScript under ESM names the file it compiles to: `./order.js` is written in `order.ts`. */
+const SOURCE_EXT: Record<string, string[]> = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"] };
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function resolveRelative(root: string, file: string, specifier: string): string | undefined {
   if (!specifier.startsWith(".")) return undefined;
   const base = join(root, dirname(file), specifier);
   const candidates = [base];
+  const compiled = extname(base);
+  for (const ext of SOURCE_EXT[compiled] ?? []) candidates.push(`${base.slice(0, -compiled.length)}${ext}`);
   for (const ext of JS_EXT) candidates.push(`${base}${ext}`);
   for (const ext of JS_EXT) candidates.push(join(base, `index${ext}`));
-  for (const candidate of candidates) {
-    if (!existsSync(candidate)) continue;
-    const rel = relative(root, candidate).split("\\").join("/");
-    return rel;
-  }
-  return undefined;
+  const found = candidates.find(isFile);
+  return found === undefined ? undefined : relative(root, found).split("\\").join("/");
 }
 
 /** Who imports whom, from the relative imports of the JS/TS files. Other languages are not read. */

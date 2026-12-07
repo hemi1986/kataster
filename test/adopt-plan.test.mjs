@@ -266,3 +266,30 @@ test("importGraph and clusterEdges read the order from real imports", () => {
   const clusters = [cluster("invoice", ["src/invoiceService.ts"]), cluster("order", ["src/orderService.ts"])];
   assert.deepEqual(clusterEdges(clusters, forward), [{ cluster: "invoice", dependsOn: "order" }]);
 });
+
+test("importGraph reads ESM TypeScript specifiers and directory imports", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kataster-plan-"));
+  const files = {
+    "src/a.ts": [
+      'import { b } from "./b.js";',
+      'import { View } from "./view.jsx";',
+      'import { order } from "./order";',
+      'import { both } from "./both.js";',
+      'import { gone } from "./gone.js";',
+      "",
+    ].join("\n"),
+    "src/b.ts": "export const b = 1;\n",
+    "src/view.tsx": "export const View = 1;\n",
+    "src/order/index.ts": "export const order = 1;\n",
+    "src/both.js": "export const both = 1;\n",
+    "src/both.ts": "export const both = 1;\n",
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content, "utf8");
+  }
+  const { forward, reverse } = importGraph(dir, Object.keys(files));
+  // The file that is really named wins; a `.js` that only exists as source resolves to the source.
+  assert.deepEqual([...forward.get("src/a.ts")], ["src/b.ts", "src/view.tsx", "src/order/index.ts", "src/both.js"]);
+  assert.deepEqual([...reverse.get("src/order/index.ts")], ["src/a.ts"]);
+});
