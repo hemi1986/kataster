@@ -1,6 +1,7 @@
 # Plan: Adopt marathon
 
-Status: implementation plan for `docs/specs/adopt-marathon.md`, open questions decided, not implemented · 2026-12-07
+Status: implemented, experimental · the plan of 2026-12-07 for `docs/specs/adopt-marathon.md`, kept below as the record; where
+it differs from the code, the code holds · 2026-12-08
 
 Read the brief first. This plan decides what the brief left open, shows how the design answers its main risk, fixes
 the format of the questions document and cuts the work into steps that each leave `npm test` green. It contains

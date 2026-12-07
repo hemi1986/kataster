@@ -1,6 +1,6 @@
 # Spec: Adopt marathon
 
-Status: brief for the implementation plan, not implemented · 2026-12-07
+Status: implemented, experimental · brief of 2026-12-07, kept as written · 2026-12-08
 
 This is the handoff for planning an unattended `/adopt` run. Read it fully, then read `.claude/skills/adopt/SKILL.md`,
 `.claude/skills/marathon/SKILL.md` (+ `RESUME.md`, `END.md`), `.claude/lib/marathon.ts`, `.claude/lib/slices.ts`,

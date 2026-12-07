@@ -12,6 +12,8 @@ npx kataster init --brownfield
 /adopt --cluster order      # adopt a concept across api/, services/, repositories/
 /adopt --table orders       # start from a table and resolve the layers behind it
 /adopt --route "POST /orders"  # start from an entry point
+/adopt --marathon           # draft several slices without you, collect the questions
+/adopt answers              # apply what you answered, finish the slices
 ```
 
 ## Adopt in slices, not in one pass
@@ -21,7 +23,8 @@ A monorepo with eighty packages cannot be understood in one session. `/adopt` th
 1. **Repository map** – deterministic, no questions: which build tool drives the repository, where the packages
    are, how they depend on each other, which ones change most.
 2. **One slice** – one domain plus at most one shared library. Deep evidence, grilling, package docs, checks.
-   Then the next slice in a later session.
+   Then the next slice in a later session – or let [an adopt marathon](#adopting-several-slices-unattended) draft
+   several and answer their questions afterwards.
 
 The map is generated from manifests, source files and git history:
 
@@ -146,6 +149,128 @@ node .claude/skills/adopt/scripts/repo-map.ts --adopt-slice order
 The next session sees the progress in `AGENTS.md` and the map, and starts the next slice with
 `/adopt <scope>`.
 
+## Adopting several slices unattended
+
+> **Experimental.** Only the test suite has run this; no run with real agents yet. There is no cost or token budget:
+> the slice limit and the question limit are what bound a run. Read the first questions document critically – a
+> script checks that a question has evidence, options and a recommendation, not that it is the right question.
+
+A single-slice `/adopt` needs you for the whole session, because the grilling sits in the middle of it. The adopt
+marathon takes the two apart: it drafts first and asks in a document that you answer when you have the time.
+
+```bash
+/adopt --marathon           # up to 4 slices, on the branch adopt/<date>; nothing is pushed
+/adopt --marathon resume    # go on with a drafting run that was cut off – also from the other harness
+/adopt answers              # apply what you answered; run it as often as you like
+```
+
+Options of `/adopt --marathon`: `--max-slices 4`, `--max-questions 60`, `--max-failures 2`, `--base <branch>`.
+`--stories` is refused. A run starts from a clean, up-to-date default branch, and not while a story marathon runs or
+an earlier adopt run is unfinished. For a run you leave alone, set up
+[the permissions](../README.md#permissions-for-an-unattended-run) first.
+
+### The drafting run
+
+1. **Plan.** A script, not the model, orders the slices from the repository map: upstream first, concept clusters in
+   a layered repository, a shared library with a single consumer together with that consumer. A unit that is too
+   large or has no files is left to you. Where the dependencies cannot be read (clusters of a language other than
+   JavaScript or TypeScript; Maven, Gradle, Bazel, `setup.py` and `Gemfile` packages), the order is by score and name
+   and the plan says so.
+2. **Per slice.** The `repo-analyst` subagents file their reports under `.kataster/adopt/`, a `slice-drafter` writes
+   the draft of step 4 above from them, and the run commits it as `adopt <slug>: draft`. Where `/adopt` would ask
+   you, the drafter drafts what it recommends and files a question.
+3. **Stop.** After the slice limit, when the question limit is reached (checked between slices), after two failed
+   slices in a row, or when nothing is left. A slice that depends on a failed one is not drafted.
+
+A slice **fails** when an analyst's report stays missing, or its drafter is blocked, hands in no report or breaks
+the draft gate (a file outside the documents of a draft, a `target` aggregate, a moved `HEAD`, a red
+`validate-events.ts`, …). What was drafted is parked on `adopt/<run>-failed-<slug>`, the run branch goes back to where
+the slice started, and the summary names the command that deletes the parked branch. Nothing is reset or cleaned.
+
+The run ends with a summary and waits on its branch. Its slices are **drafted**, not adopted.
+
+### The questions document
+
+`docs/domain/adoption/questions-<run>.md`, one block per question:
+
+```markdown
+### Q-003 · boundary · slice `order` · impact 6
+
+**Does an order own its lines, or are order lines changed on their own?**
+
+Evidence
+- `src/repositories/orderRepository.ts:44` – `save(order)` writes both tables in one transaction
+- `src/api/orderLines.ts:19` – `PATCH /order-lines/:id` changes one line without loading the order
+
+Recommended: **A**
+
+Options
+- **A** – The order owns its lines.
+  → The draft stays as it is.
+- **B** – Unclear for now.
+  → No story on this aggregate can become ready until it is decided.
+
+…
+
+**Answer:**
+```
+
+| You write after `**Answer:**` | What it means |
+|---|---|
+| `ok`, `yes` or `y` | accept the recommendation – the draft already says it |
+| a letter (`B`) | that option |
+| `talk`, or `talk: <note>` | ask me live |
+| anything else | your own answer |
+| nothing | stays open |
+
+Only what stands after `**Answer:**` is read; everything else is generated again. The accept words are English
+whatever the artifact language. Questions are sorted by **impact** (other slices that depend on the answer, then
+questions that come after it, then elements named), and never before a question they come after. An option "still
+unclear" closes the question and leaves its hotspot open. The `.json` file next to the document is its source – do
+not edit it.
+
+### `/adopt answers`
+
+Run it on the run branch, in a session you attend. It
+
+1. records the answers and applies them, committing as it goes;
+2. has the `slice-drafter` **revise** the drafts that stood on a changed answer: slices that built on a question
+   whose answer changes the draft, and slices that use a renamed or removed ID or term. What changed is computed from
+   the diff, plus what the session adds for a shift of meaning;
+3. grills you briefly on what the document could not settle: `talk`, answers that need a follow-up or contradict
+   each other, new questions, and applied answers whose basis moved. An aggregate becomes `target` only when you
+   choose that;
+4. finishes every slice with no open question – safety net, gap register, report, marked adopted (steps 6 to 8
+   above);
+5. opens the pull request when every slice of the run is adopted. Otherwise it asks once: open it now, or go on
+   later with `/adopt answers`. You merge.
+
+A revision that is blocked or does not pass the gate is **set aside** (`adopt-questions.ts revise-skip`): its files
+are parked on `adopt/<run>-failed-<slug>-revision`, the slice stays drafted, and the next pass tries again.
+
+A slice that is still drafted when you merge stays a draft: finish it with a single-slice `/adopt <scope>` (the
+summary names the command). A later marathon does not plan it again, and its questions stay in the old document. A
+waiting run that nobody will answer ends with `adopt-state.ts finish --reason "<why>"`; nothing is deleted.
+
+### What a marathon never does
+
+No production code. While drafting also no tests, no checks, no stories, no hard conventions in the root `AGENTS.md`,
+no push and no pull request. It never writes `docs/domain/context-map.md` (the target), and an aggregate it drafts is
+`as-is` or `unresolved`. A slice is still one concept or domain plus at most one shared library.
+
+### Known limits
+
+- **A `SKILL.md` you edited** (`.claude/skills/adopt/SKILL.md`) is kept by `kataster upgrade` and does not route
+  `--marathon` or `answers` – merge the new paragraph *A marathon run* into it, or take the shipped file with
+  `upgrade --force`. The same upgrade rule keeps an edited `repo-analyst` agent, which then cannot file its report.
+- **Claude Code, `dontAsk` mode:** `.claude/` is a protected path, so the drafter may not be able to fill the slice
+  document `.claude/rules/<slug>.md` of a concept slice. See
+  [the permissions](../README.md#permissions-for-an-unattended-run).
+- **OpenCode and `glossary`:** the drafter's write rules name the glossary files. After changing `glossary` in
+  `.claude/project.json`, run `kataster upgrade`; `doctor` does not warn.
+- **A meaning that shifts without a rename** (a reworded definition, a changed invariant) does not show in the diff:
+  only the slices that built on the question are revised, unless the answering session adds the element.
+
 ## What lives where
 
 | File | Loaded | Contains |
@@ -163,6 +288,7 @@ The next session sees the progress in `AGENTS.md` and the map, and starts the ne
 | `docs/domain/context-map.md` | on demand | **target** contexts and relationships |
 | `docs/domain/context-map.as-is.md` | on demand | **as-is** snapshot recovered by `/adopt`, with evidence |
 | `docs/domain/gap-register.md` | on demand | generated as-is ↔ target rows and the user's decisions |
+| `docs/domain/adoption/questions-<run>.md` (+ `.json`) | on demand | the questions of an adopt marathon; you write the answers |
 
 Nested `AGENTS.md` is loaded on demand by OpenCode; Claude Code loads the nested `CLAUDE.md` when it reads or
 edits a file there. That is why every package gets both files.

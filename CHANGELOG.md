@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+**Adopt marathon (experimental): several slices drafted without you.** `/adopt` needs you for the whole session of a
+slice, because the grilling sits in the middle. Now the two can be taken apart. Only the test suite has run it – no
+run with real agents yet.
+
+```bash
+/adopt --marathon            # drafts up to 4 slices on adopt/<date>; no push, no pull request
+/adopt --marathon resume     # go on with a run that was cut off
+/adopt answers               # apply your answers, finish the slices, open the pull request
+```
+
+- A script orders the slices upstream first from the repository map. Per slice `repo-analyst` subagents file their
+  reports and a new agent, `slice-drafter`, writes the draft; every uncertainty becomes a question with evidence,
+  options and a recommendation in `docs/domain/adoption/questions-<run>.md`, sorted by how much depends on it.
+- You write `ok`, a letter, your own words or `talk` after **Answer:**. `/adopt answers` applies them, has the drafts
+  that stood on a changed ID or term revised, asks the rest live, and runs Phases 5 to 7 only for slices with no open
+  question. It can run as often as you like.
+- A draft writes documentation only – never `target`, no tests, checks or stories – and a script checks that before
+  the commit. A failed draft is parked on `adopt/<run>-failed-<slug>`, a revision that cannot be done is set aside
+  (`adopt-questions.ts revise-skip`, branch `…-revision`) and its slice stays drafted until a later pass.
+- Limits: `--max-slices 4`, `--max-questions 60`, `--max-failures 2`. **No cost or token budget yet.**
+- The single-slice `/adopt` works as before.
+
+What you notice without running one:
+
+- `package-doc.ts` and `slice-doc.ts` now say to fill the `[OPEN]` sections *from evidence and the user's answers*
+  instead of *during the grilling*.
+- `repo-analyst` can write, below `.kataster/adopt/` only.
+- `marathon-state.ts start-run` refuses while an adopt run is `running` (not while one waits for answers).
+
+**Upgrade.** Nothing to migrate. An `adopt/SKILL.md` you edited is kept and does not route `--marathon` or `answers`;
+an edited `repo-analyst` agent is kept too and cannot file its report. In OpenCode, run `kataster upgrade` after
+changing `glossary` (the drafter's write rules name the files; `doctor` does not warn), and note that an agent's `allow`
+rules win over a project `deny`. Before an unattended run read *Permissions for an unattended run* in the README,
+including what Claude Code's `dontAsk` mode refuses under `.claude/`.
+
 **Concept slices follow more imports.** The import graph behind `slice.ts` missed `./order.js` for a file written as
 `order.ts`, `./order` for `order/index.ts` and every alias such as `@/orders/service`, so a scope could come out smaller
 than the code. All three are followed now; aliases come from `paths` and `baseUrl` of the nearest `tsconfig.json` or
