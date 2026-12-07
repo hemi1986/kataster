@@ -5,26 +5,30 @@
  * A draft builds on the drafts before it, so the order is upstream first and decided here, not by a model. Pure
  * functions: the repository map, the edges between its concept clusters and the resolved scopes come in, the plan
  * comes out, and the same input in any order gives the same plan. The run is the same: the state and the facts come
- * in, the next state comes out (`adopt-state.ts` is the only writer of the file). So is what a draft may write and
- * what an applied answer has to leave behind. Up to the last section nothing reads a file or a clock and no function
+ * in, the next state comes out (`adopt-state.ts` is the only writer of the file). So is what a draft may write, how it
+ * goes into the question store and what an applied answer has to leave behind. Up to the last section nothing reads a file or a clock and no function
  * changes what it was given; that section reads the facts from the checkout and keeps the files of a run.
  */
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { parse as parseYaml } from "yaml";
 import {
-  chosenOption, consistencyErrors, impactOf, mergeReport, orderQuestions, questionState, storeErrors,
-  type DrafterReport, type Elements, type Question, type QuestionStore, type SliceRecord,
+  changedElements, chosenOption, consistencyErrors, draftedAndReused, groupedGlossary, impactOf, markRipple, mergeReport,
+  orderQuestions, questionState, rippleOf, snapshot, storeErrors,
+  type DrafterReport, type Elements, type Question, type QuestionStore, type Ripple, type SliceRecord,
 } from "./adopt-questions.ts";
+import { glossaryPaths } from "./config.ts";
 import * as d from "./discovery.ts";
+import { GAP_REGISTER_FILE, replaceBlock } from "./gaps.ts";
 import { gitRaw, isMetricsPath } from "./git.ts";
 import { schemaErrors } from "./json-schema.ts";
 import {
   ADOPT_LEASE_FILE, ADOPT_REPORTS_DIR, ADOPT_STATE_FILE, isSuperseded, leaseOf, orchestratorError, readLease, takeOrchestrator,
 } from "./lease.ts";
 import { acquireLock, branchExists, currentBranch, MarathonError, updateLease, writeJson } from "./marathon.ts";
-import { adrNumber, isOpenHotspot, type AdrInfo } from "./pack.ts";
+import { adrNumber, isOpenHotspot, parseAdr, type AdrInfo } from "./pack.ts";
 import { readRepoMap, type RepoMap, type RepoPackage } from "./repo.ts";
 import {
   clusterEdges as edgesBetween, importGraph, layerOf, packageForFile, resolveSlice, sourceFiles,
@@ -1029,13 +1033,12 @@ const DRAFTED_FILES = new Set([
 
 const ADR_PATH = /^docs\/adr\/(\d{4}-[^/]*\.md)$/;
 
-const DRAFTED_PATTERNS = [
-  ADR_PATH,
-  // Package docs: below the root, and in no hidden directory – `.claude/CLAUDE.md` is configuration.
-  /^(?:[^./][^/]*\/)+(?:AGENTS|CLAUDE)\.md$/,
-  /^\.claude\/rules\/[^/]+\.md$/,
-  /^\.kataster\/adopt\//,
-];
+// Package docs: below the root, and in no hidden directory – `.claude/CLAUDE.md` is configuration.
+const PACKAGE_DOC = /^(?:[^./][^/]*\/)+(?:AGENTS|CLAUDE)\.md$/;
+const SLICE_DOC = /^\.claude\/rules\/[^/]+\.md$/;
+const WORK_DIR = /^\.kataster\/adopt\//;
+
+const DRAFTED_PATTERNS = [ADR_PATH, PACKAGE_DOC, SLICE_DOC, WORK_DIR];
 
 /** Why a draft may not write this repository-relative path; null when it may. */
 export function draftPathError(path: string, glossaryPaths: readonly string[]): string | null {
@@ -1113,7 +1116,10 @@ export interface DraftFacts {
   head: string | null;
   /** Every path that differs from the start commit, both sides of a rename; no collected metrics. */
   changed: string[];
-  /** Of these, the `RENDERED_FILES` that hold exactly what the renderers make of the drafted model. */
+  /**
+   * Of these, the `RENDERED_FILES` that are the renderers' work: they hold exactly what the renderers make of the
+   * drafted model – the gap register differs inside its managed block only.
+   */
   rendered: string[];
   glossaryPaths: string[];
   /** The errors of `validateEvents`. */
@@ -1217,7 +1223,7 @@ export function draftErrors(facts: DraftFacts): string[] {
   errors.push(...adrErrors(facts));
 
   const previous = facts.mode === "revise" ? facts.store.slices[facts.slug]?.drafted : undefined;
-  const newAdrs = facts.adrs.filter((adr) => !facts.startAdrs.some((was) => was.file === adr.file)).map((adr) => adrNumber(adr.file));
+  const newAdrs = newAdrsOf(facts);
   const claims: [string, string[], string[]][] = [
     ["the ID", report.drafted.ids, [...facts.added.ids, ...(previous?.ids ?? [])]],
     ["the hotspot", report.hotspots, [...facts.added.ids, ...(previous?.ids ?? [])]],
@@ -1268,6 +1274,60 @@ export function draftErrors(facts: DraftFacts): string[] {
       .map((error) => error.replace(/^Q-\d+/, (id) => (keys.get(id) ? `question ${keys.get(id)}` : id))));
   }
   return errors;
+}
+
+// --------------------------------------------------------------------------
+// A draft becomes part of the store
+// --------------------------------------------------------------------------
+/** What the document says about a slice's scope, from the plan. */
+export type SliceShape = Pick<SliceRecord, "kind" | "target" | "library" | "files" | "layers">;
+
+const newAdrsOf = (facts: DraftFacts): string[] =>
+  facts.adrs.filter((adr) => !facts.startAdrs.some((was) => was.file === adr.file)).map((adr) => adrNumber(adr.file));
+
+/** What the slice drafted and reused comes from the diff; the report only adds what it built on. */
+function builtOnOf(facts: DraftFacts, report: DraftReport): string[] {
+  const standsOn = unanswered(facts.store, facts.after)
+    .filter((question) => question.slice !== facts.slug)
+    .filter((question) =>
+      question.affects.ids.some((id) => facts.reused.ids.includes(id))
+      || question.affects.terms.some((term) => facts.reused.terms.includes(term)))
+    .map((question) => question.id);
+  return [...new Set([...report.builtOn, ...standsOn])];
+}
+
+/**
+ * The store with the draft in it. Only for a draft that passed `draftErrors` and is not `blocked`. A revision keeps
+ * the slice's scope and marks the later slices that stand on what it changed (`changed`); `ripple` says which.
+ */
+export function mergeDraft(
+  facts: DraftFacts,
+  planned: SliceShape | null,
+  opts: { changed: Elements; now: string },
+): { store: QuestionStore; ripple: Ripple | null } {
+  const report = facts.report as DraftReport;
+  const previous = facts.mode === "revise" ? facts.store.slices[facts.slug] : undefined;
+  const { kind, target, library, files, layers } = previous ?? planned!;
+  const merged = mergeReport(facts.store, facts.slug, report, {
+    kind,
+    target,
+    ...(library ? { library } : {}),
+    ...(files === undefined ? {} : { files }),
+    ...(layers ? { layers } : {}),
+    commit: previous?.commit ?? facts.startCommit,
+    at: opts.now,
+    drafted: {
+      ids: facts.added.ids,
+      terms: facts.added.terms,
+      adrs: newAdrsOf(facts),
+      docs: facts.changed.filter((path) => PACKAGE_DOC.test(path) || SLICE_DOC.test(path)),
+    },
+    reused: facts.reused,
+    builtOn: builtOnOf(facts, report),
+  });
+  if (!previous?.revise) return { store: merged, ripple: null };
+  const source = { slice: facts.slug, because: previous.revise.because };
+  return { store: markRipple(merged, source, opts.changed, opts.now), ripple: rippleOf(merged, source, opts.changed) };
 }
 
 // --------------------------------------------------------------------------
@@ -1327,7 +1387,7 @@ export function appliedErrors(facts: AppliedFacts): string[] {
 }
 
 // --------------------------------------------------------------------------
-// Facts – the files of a run, git, the digest of a draft, the scopes
+// Facts – the files of a run, git, the digest and the diff of a draft, the scopes
 // --------------------------------------------------------------------------
 export const ADOPTION_DIR = "docs/domain/adoption/";
 
@@ -1482,6 +1542,132 @@ export function treeDigest(startCommit: string): string {
     hash.update(`${path}\0${contentOf(path)}\0`);
   }
   return hash.digest("hex");
+}
+
+/** The content of a repository-relative file as committed at `revision`; null when it is not there. */
+const fileAt = (revision: string, path: string): string | null => gitRaw(d.ROOT, ["show", `${revision}:${posix.normalize(path)}`]);
+
+/** The content of a file in the checkout; null when there is none. */
+function fileNow(path: string): string | null {
+  try {
+    return readFileSync(join(d.ROOT, path), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+const linesOf = (text: string): string[] => text.replaceAll("\r\n", "\n").split("\n");
+
+/** The lines `now` has and `was` does not, each as often as it is new; a line that only moved is not one. */
+function newLines(was: string, now: string): string[] {
+  const left = new Map<string, number>();
+  for (const line of linesOf(was)) left.set(line, (left.get(line) ?? 0) + 1);
+  return linesOf(now).filter((line) => {
+    const n = left.get(line) ?? 0;
+    if (n) left.set(line, n - 1);
+    return !n;
+  });
+}
+
+function modelAt(revision: string): Obj | null {
+  try {
+    const data = parseYaml(fileAt(revision, d.rel(d.EVENTS_FILE)) ?? "");
+    return data && typeof data === "object" && !Array.isArray(data) ? (data as Obj) : null;
+  } catch {
+    return null;
+  }
+}
+
+const ADR_DIR = "docs/adr/";
+
+/** The ADRs of the checkout, or as committed at `revision`. */
+export function adrsOf(revision?: string): AdrInfo[] {
+  let files: string[];
+  if (revision) files = (gitRaw(d.ROOT, ["ls-tree", "-z", "--name-only", revision, "--", ADR_DIR]) ?? "").split("\0").map((path) => path.slice(ADR_DIR.length));
+  else files = existsSync(join(d.ROOT, ADR_DIR)) ? readdirSync(join(d.ROOT, ADR_DIR)) : [];
+  return files
+    .filter((file) => /^\d{4}-.*\.md$/.test(file))
+    .sort(compare)
+    .map((file) => parseAdr(file, (revision ? fileAt(revision, `${ADR_DIR}${file}`) : fileNow(`${ADR_DIR}${file}`)) ?? ""));
+}
+
+/**
+ * The entries of every glossary file, of the checkout or as committed at `revision`. What a comment holds – the
+ * example of the template – is no entry: a draft that removes it renames nothing.
+ */
+export function glossaryOf(revision?: string): ReturnType<typeof groupedGlossary> {
+  return glossaryPaths().flatMap((path) =>
+    groupedGlossary(((revision ? fileAt(revision, path) : fileNow(path)) ?? "").replace(/<!--[\s\S]*?-->/g, "")));
+}
+
+/**
+ * Which of the changed `RENDERED_FILES` are the renderers' work: the backlog and the event storming hold exactly what
+ * they make of the model as it is; the gap register differs from the start commit inside its managed block only –
+ * the block depends on the context maps, which may have been written after it, so the merge renders it again.
+ */
+function renderedAmong(changed: string[], startCommit: string, model: Obj | null): string[] {
+  const same = (a: string, b: string): boolean => a.replaceAll("\r\n", "\n") === b.replaceAll("\r\n", "\n");
+  const outside = (text: string): string | null => replaceBlock(text.replaceAll("\r\n", "\n"), "");
+  const stories = (): d.Story[] => d.loadStories().parsed;
+  const expected: Record<string, () => string> = {
+    "docs/domain/event-storming.md": () => d.renderEventStorming(model!),
+    "docs/stories/BACKLOG.md": () => d.renderBacklog(stories(), model),
+    "docs/stories/DONE.md": () => d.renderDone(stories(), model),
+  };
+  return RENDERED_FILES.filter((path) => {
+    const now = changed.includes(path) ? fileNow(path) : null;
+    if (now === null || !model) return false;
+    if (path !== GAP_REGISTER_FILE) return same(now, expected[path]());
+    const was = outside(fileAt(startCommit, path) ?? "");
+    return was !== null && was === outside(now);
+  });
+}
+
+/**
+ * Everything the draft gate and the merge need to know about the checkout, against the commit the draft stands on.
+ * `moved` is what the diff changed of what existed before – the ripple of a revision.
+ */
+export function draftFacts(opts: {
+  run: string; branch: string; base: string; slug: string; mode: DraftFacts["mode"]; startCommit: string; report: unknown;
+}): { facts: DraftFacts; moved: Elements } {
+  const { run, branch, base, slug, mode, startCommit, report } = opts;
+  // The store and the document of the run are written by the merge, from the committed store: never the draft's.
+  const changed = changedSince(startCommit).filter((path) => path !== questionsPath(run) && path !== questionsPath(run, "md"));
+  const eventsPath = d.rel(d.EVENTS_FILE);
+  const validation = new d.Report();
+  // A repository that never had a model has nothing to validate.
+  if (existsSync(d.EVENTS_FILE) || fileAt(startCommit, eventsPath) !== null) d.validateEvents(validation);
+  const before = modelAt(startCommit);
+  const after = d.loadEventsModel();
+  const glossary = glossaryOf();
+  const was = snapshot(before, glossaryOf(startCommit));
+  const is = snapshot(after, glossary);
+  const added = changed
+    .filter((path) => !RENDERED_FILES.includes(path) && !WORK_DIR.test(path))
+    .flatMap((path) => newLines(fileAt(startCommit, path) ?? "", fileNow(path) ?? ""));
+  const { drafted, reused } = draftedAndReused(was, is, added);
+  return {
+    facts: {
+      slug,
+      mode,
+      report,
+      startCommit,
+      head: headCommit(),
+      changed,
+      rendered: validation.ok ? renderedAmong(changed, startCommit, after) : [],
+      glossaryPaths: glossaryPaths(),
+      invalid: validation.errors,
+      before,
+      after,
+      glossary,
+      startAdrs: adrsOf(startCommit),
+      adrs: adrsOf(),
+      added: drafted,
+      reused,
+      store: storeAt(startCommit, run) ?? { version: 1, run, branch, base, slices: {}, questions: [] },
+    },
+    moved: changedElements(was, is),
+  };
 }
 
 /** The lens reports of a slice; an empty file is no report. */

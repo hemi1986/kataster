@@ -1,6 +1,7 @@
 /**
  * The run of the adopt marathon: its state and transitions, the draft gate and applied answers as pure functions, and
- * `adopt-state.ts` / `adopt-plan.ts` driving a drafting run in a temporary repository without an agent.
+ * `adopt-state.ts` / `adopt-plan.ts` / `adopt-questions.ts merge` driving a drafting run in a temporary repository
+ * without an agent.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -838,28 +839,39 @@ const fileEvidence = (dir, slug, lenses = ["structure", "language", "architectur
 };
 const handDraft = (dir, slug) => write(dir, `apps/${slug}/AGENTS.md`, `# ${slug}\n`);
 
-/** What `adopt-questions.ts merge` will leave behind: the store and the claim at its commit. */
-function stubMerge(dir, slug) {
-  const file = join(dir, STORE);
-  const before = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).slices : {};
-  const slugs = [...new Set([...Object.keys(before), slug])];
-  const questions = STORE_FIXTURE.questions.filter((q) => slugs.includes(q.slice));
-  const ids = questions.map((q) => q.id);
-  const slices = Object.fromEntries(slugs.map((s) => {
-    const record = STORE_FIXTURE.slices[s] ?? { ...STORE_FIXTURE.slices["shared-kernel"], slug: s, target: `apps/${s}` };
-    return [s, { ...record, builtOn: record.builtOn.filter((id) => ids.includes(id)) }];
-  }));
-  const after = questions.map((q) => ({ ...q, after: q.after.filter((id) => ids.includes(id)) }));
-  write(dir, STORE, `${JSON.stringify({ ...STORE_FIXTURE, run: RUN, branch: BRANCH, slices, questions: after }, null, 2)}\n`);
-  inRepo(dir, `a.updateAdoptState((s) => ({ state: a.applyMergedStore(s, ${JSON.stringify(slug)}), out: null }), { caller: null, now: ${JSON.stringify(NOON)} });`);
+/** The drafter's report of a slice with one question, as its report file. */
+function fileReport(dir, slug) {
+  const report = {
+    report: "adopt-drafter", slice: slug, mode: "draft", result: "drafted",
+    drafted: { ids: [], terms: [], adrs: [], docs: [] }, hotspots: [], builtOn: [],
+    questions: [{
+      key: "q1", kind: "intent", question: `What is ${slug} for?`, evidence: [{ ref: `apps/${slug}` }],
+      options: [
+        { key: "A", answer: "What the code does.", consequence: "The draft stays.", keepsDraft: true },
+        { key: "B", answer: "Something else.", consequence: "The slice is revised.", keepsDraft: false },
+      ],
+      recommended: "A", affects: { ids: [], terms: [] }, anchor: {}, after: [],
+    }],
+  };
+  write(dir, `.kataster/adopt/${RUN}/${slug}/report.json`, JSON.stringify(report));
+  return report;
+}
+
+const questions = (dir, ...args) => script(dir, ["adopt", "scripts", "adopt-questions.ts"], args);
+
+/** The report filed and merged into the store. */
+function mergeDraft(dir, slug) {
+  fileReport(dir, slug);
+  ok(questions(dir, "merge", slug));
 }
 
 /** What `adopt-draft.ts report` will leave behind. */
 function stubReport(dir, slug, result = "drafted") {
   const { claim } = readState(dir);
+  const report = result === "blocked" ? { reason: "no entry point" } : fileReport(dir, slug);
   inRepo(dir, `a.keepDraftReport({ run: ${JSON.stringify(RUN)}, slug: ${JSON.stringify(slug)}, pass: ${claim.pass}, caller: null, at: ${JSON.stringify(NOON)},
     startCommit: ${JSON.stringify(claim.startCommit)}, digest: a.treeDigest(${JSON.stringify(claim.startCommit)}), result: ${JSON.stringify(result)},
-    report: ${JSON.stringify(result === "blocked" ? { reason: "no entry point" } : {})} });`);
+    report: ${JSON.stringify(report)} });`);
 }
 
 function draftSlice(dir, slug) {
@@ -867,7 +879,7 @@ function draftSlice(dir, slug) {
   fileEvidence(dir, slug);
   ok(st(dir, "evidence", slug));
   handDraft(dir, slug);
-  stubMerge(dir, slug);
+  mergeDraft(dir, slug);
   commit(dir, `adopt ${slug}: draft`);
   return ok(st(dir, "slice", slug, "drafted"));
 }
@@ -919,7 +931,7 @@ test("a drafting run without an agent: plan, claim, evidence, draft, commit, a p
 
   no(st(dir, "slice", "shared-kernel", "drafted"), 1, /no new commit above[^]*does not hold the slice/);
   write(dir, "libs/shared-kernel/AGENTS.md", "# shared-kernel\n");
-  stubMerge(dir, "shared-kernel");
+  mergeDraft(dir, "shared-kernel");
   no(st(dir, "slice", "shared-kernel", "drafted"), 1, /uncommitted changes/);
   commit(dir, "adopt shared-kernel: draft");
   const drafted_ = ok(st(dir, "slice", "shared-kernel", "drafted"));
@@ -1038,7 +1050,7 @@ test("resume says for every cut-off how the claim goes on", () => {
   assert.match(resume(), /CONTINUE {5}shared-kernel – .*pass 3/);
   rmSync(join(dir, "docs", "domain", "adoption"), { recursive: true });
 
-  stubMerge(dir, "shared-kernel");
+  mergeDraft(dir, "shared-kernel");
   assert.match(resume(), /COMMIT {7}shared-kernel – its report is in the store: git add -A && git commit -m "adopt shared-kernel: draft"/);
   commit(dir, "adopt shared-kernel: draft");
   assert.match(resume(), /COMMIT {7}shared-kernel – its report is in the store, and committed[^]*slice shared-kernel drafted/);
@@ -1075,7 +1087,7 @@ test("a run cut off at any sub-step resumes to the same end state", () => {
     evidence: (dir) => ok(st(dir, "evidence", SLUG)),
     draft: (dir) => write(dir, "libs/shared-kernel/AGENTS.md", "# shared-kernel\n"),
     report: (dir) => stubReport(dir, SLUG),
-    merge: (dir) => stubMerge(dir, SLUG),
+    merge: (dir) => mergeDraft(dir, SLUG),
     commit: (dir) => commit(dir, `adopt ${SLUG}: draft`),
     drafted: (dir) => ok(st(dir, "slice", SLUG, "drafted")),
   };
@@ -1226,7 +1238,8 @@ test("adopt-state.ts is the only code that writes the state", () => {
   const library = ".claude/lib/adopt-marathon.ts";
   const writer = ".claude/skills/adopt/scripts/adopt-state.ts";
   assert.deepEqual(using(/\bwriteAdoptState\(/), [library, writer]);
-  assert.deepEqual(using(/\bupdateAdoptState(?:<T>)?\(/), [library, writer]);
+  // The merge moves the claim to its commit, through the same locked call.
+  assert.deepEqual(using(/\bupdateAdoptState(?:<\w+>)?\(/), [library, ".claude/skills/adopt/scripts/adopt-questions.ts", writer]);
   // Who else names the file only reads it.
   assert.deepEqual(using(/\bADOPT_STATE_FILE\b/), [library, ".claude/lib/lease.ts", writer, ".claude/skills/marathon/scripts/marathon-state.ts"]);
   assert.doesNotMatch(readFileSync(join(root, ".claude/skills/marathon/scripts/marathon-state.ts"), "utf8"), /(?:write\w*|renameSync|rmSync)\([^)]*ADOPT_STATE_FILE/);

@@ -1,14 +1,19 @@
-/** The questions of the adopt marathon: the store, impact and order, the document and the answers coming back. */
+/**
+ * The questions of the adopt marathon: the store, impact and order, the document and the answers coming back – and
+ * `adopt-questions.ts` merging a drafter's report in a temporary repository.
+ */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const {
-  applyAnswers, classifyAnswer, consistencyErrors, impactOf, mergeReport, orderQuestions, parseAnswers,
-  questionState, renderDocument, storeErrors, talkNote,
+  applyAnswers, classifyAnswer, consistencyErrors, impactOf, keepTyped, mergeReport, orderQuestions, parseAnswers,
+  questionState, renderDocument, renderQuestion, storeErrors, talkNote,
 } = await import(pathToFileURL(resolve(here, "..", ".claude", "lib", "adopt-questions.ts")).href);
 
 const fixture = (name) => readFileSync(join(here, "fixtures", "adopt", name), "utf8").replaceAll("\r\n", "\n");
@@ -382,4 +387,378 @@ test("consistency: warnings for a hotspot resolved elsewhere and for what an ans
   const result = consistencyErrors(renamed, after, GLOSSARY, ADRS);
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.warnings, ["Q-003: affected ID 'AGG-Order' was changed by an applied answer"]);
+});
+
+test("keepTyped: a new render holds what is typed, recorded or not, and says what it could not hold", () => {
+  const typed = answered({ "Q-001": "B", "Q-003": "only for B2B", "Q-004": "talk" });
+  const { view, errors } = keepTyped(store(), typed, null);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(parseAnswers(renderDocument(view, null, GENERATED)).answers, parseAnswers(typed).answers);
+  assert.equal(question(view, "Q-004").answer.form, "talk");
+
+  const withdrawn = store();
+  question(withdrawn, "Q-004").withdrawn = { at: NOW, reason: "moot" };
+  assert.deepEqual(keepTyped(withdrawn, typed, null).errors, ["Q-004: the document holds an answer the store does not, and the question is closed"]);
+  assert.deepEqual(keepTyped(withdrawn, DOCUMENT, null).errors, []);
+  const gone = store();
+  gone.questions = gone.questions.filter((q) => q.id !== "Q-003");
+  assert.match(keepTyped(gone, typed, null).errors.join("\n"), /Q-003: .* the store has no such question/);
+  assert.match(keepTyped(store(), DOCUMENT.replace(/^\*\*Answer:\*\*$/m, "My answer"), null).errors.join("\n"), /no 'Answer:' line/);
+});
+
+test("renderQuestion: one question as the document shows it", () => {
+  const shown = renderQuestion(store(), "Q-003", null);
+  assert.ok(shown.startsWith("### Q-003 · boundary · slice `order`"));
+  assert.ok(shown.endsWith("**Answer:**"));
+  assert.ok(DOCUMENT.includes(shown));
+});
+
+// --------------------------------------------------------------------------
+// adopt-questions.ts, drafting half
+// --------------------------------------------------------------------------
+const root = resolve(here, "..");
+const NOON = "2026-12-07T12:00:00.000Z";
+const LATE = "2026-12-07T18:00:00.000Z";
+const RUN = "2026-12-07";
+const BRANCH = `adopt/${RUN}`;
+const STORE = `docs/domain/adoption/questions-${RUN}.json`;
+const PAGE = `docs/domain/adoption/questions-${RUN}.md`;
+
+function git(dir, ...args) {
+  const r = spawnSync("git", ["-c", "user.email=adopt@example.test", "-c", "user.name=Adopt", ...args], { cwd: dir, encoding: "utf8" });
+  assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stdout}${r.stderr}`);
+  return r.stdout.trim();
+}
+function write(dir, path, content) {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), content, "utf8");
+}
+const read = (dir, path) => readFileSync(join(dir, path), "utf8");
+const commit = (dir, message) => {
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", message);
+};
+
+function node(dir, args, { input, now = NOON } = {}) {
+  const r = spawnSync(process.execPath, args, {
+    cwd: dir, encoding: "utf8", input,
+    env: { ...process.env, KATASTER_MARATHON_NOW: now, KATASTER_METRICS_NOW: now, KATASTER_MARATHON_LOCK_WAIT_MS: "300" },
+  });
+  return { code: r.status, out: `${r.stdout}${r.stderr}`, stdout: r.stdout };
+}
+const skill = (dir, name, args, opts) => node(dir, [join(dir, ".claude", "skills", "adopt", "scripts", `${name}.ts`), ...args], opts);
+const st = (dir, ...args) => skill(dir, "adopt-state", args);
+const qs = (dir, ...args) => skill(dir, "adopt-questions", args);
+const ok = (r) => {
+  assert.equal(r.code, 0, r.out);
+  return r.out;
+};
+const no = (r, code, pattern) => {
+  assert.equal(r.code, code, r.out);
+  assert.match(r.out, pattern);
+  return r.out;
+};
+const readStore = (dir) => JSON.parse(read(dir, STORE));
+const claimOf = (dir) => JSON.parse(read(dir, ".claude/state/adopt-marathon.json")).claim;
+
+/** shared-kernel ← order ← billing, with a gap register from an earlier adoption. */
+let base;
+function repository() {
+  if (!base) {
+    base = mkdtempSync(join(tmpdir(), "kataster-adopt-questions-"));
+    const manifest = (name, deps = []) => JSON.stringify({ name, dependencies: Object.fromEntries(deps.map((dep) => [dep, "workspace:*"])) });
+    write(base, "package.json", JSON.stringify({ name: "shop", workspaces: ["libs/*", "apps/*"] }));
+    write(base, "libs/shared-kernel/package.json", manifest("shared-kernel"));
+    write(base, "libs/shared-kernel/src/clock.ts", "export const now = () => new Date();\n");
+    write(base, "apps/order/package.json", manifest("order", ["shared-kernel"]));
+    write(base, "apps/order/src/order.ts", "export const order = 1;\n");
+    write(base, "apps/billing/package.json", manifest("billing", ["shared-kernel", "order"]));
+    write(base, "apps/billing/src/invoice.ts", "export const invoice = 1;\n");
+    ok(node(base, [join(root, "bin", "kataster.mjs"), "init", base, "--yes", "--no-install"]));
+    mkdirSync(join(base, ".claude", "node_modules"), { recursive: true });
+    cpSync(join(root, ".claude", "node_modules", "yaml"), join(base, ".claude", "node_modules", "yaml"), { recursive: true });
+    ok(skill(base, "gap-register", []));
+    git(base, "init", "-q", "-b", "main");
+    commit(base, "base");
+  }
+  const dir = mkdtempSync(join(tmpdir(), "kataster-adopt-questions-copy-"));
+  cpSync(base, dir, { recursive: true });
+  return dir;
+}
+
+/** A planned run with its first slice claimed and its evidence filed. */
+function claimed(dir, slug = "shared-kernel") {
+  if (!existsSync(join(dir, ".claude/state/adopt-marathon.json"))) {
+    ok(st(dir, "start-run", "--max-slices", "2"));
+    ok(skill(dir, "repo-map", []));
+    commit(dir, "adopt: repository map");
+    ok(st(dir, "plan"));
+  }
+  ok(st(dir, "claim", slug));
+  for (const lens of ["structure", "language", "architecture"]) write(dir, `.kataster/adopt/${RUN}/${slug}/evidence/${lens}.md`, `# ${lens}\n`);
+  ok(st(dir, "evidence", slug));
+  return dir;
+}
+
+/** A write of events.yaml, with what the hook renders after it. */
+function writeModel(dir, model) {
+  write(dir, "docs/domain/events.yaml", `${JSON.stringify({ version: 1, domain: "shop", events: [], ...model }, null, 2)}\n`);
+  ok(node(dir, [join(dir, ".claude", "hooks", "validate-docs.ts")], { input: JSON.stringify({ cwd: dir, tool_input: { file_path: "docs/domain/events.yaml" } }) }));
+}
+
+const asked = (key, kind, text, extra = {}) => ({
+  key, kind, question: text, evidence: [{ ref: "libs/shared-kernel/src/clock.ts:1" }],
+  options: [
+    { key: "A", answer: "As drafted.", consequence: "The draft stays.", keepsDraft: true },
+    { key: "B", answer: "Otherwise.", consequence: "The slice is revised.", keepsDraft: false },
+  ],
+  recommended: "A", affects: { ids: [], terms: [] }, anchor: {}, after: [], ...extra,
+});
+
+function fileReport(dir, slug, extra) {
+  const report = {
+    report: "adopt-drafter", slice: slug, mode: "draft", result: "drafted",
+    drafted: { ids: [], terms: [], adrs: [], docs: [] }, hotspots: [], builtOn: [], questions: [], ...extra,
+  };
+  write(dir, `.kataster/adopt/${RUN}/${slug}/report.json`, JSON.stringify(report));
+  return report;
+}
+
+const KERNEL_MODEL = {
+  bounded_contexts: [{ id: "BC-SharedKernel", name: "Shared kernel", purpose: "What every part uses" }],
+  hotspots: [{ id: "HS-1", question: "Is the clock a rule?", refs: ["BC-SharedKernel"] }],
+};
+const glossary = (...entries) => `# shop\n\n## Language\n\n${entries.join("\n\n")}\n`;
+const CLOCK = "**Clock**:\nWhere the time comes from.";
+
+function draftKernel(dir) {
+  write(dir, "CONTEXT.md", glossary(CLOCK));
+  writeModel(dir, KERNEL_MODEL);
+  write(dir, "docs/adr/0007-clock.md", "---\nstatus: proposed\n---\n\n# Time is read through the clock\n");
+  write(dir, "libs/shared-kernel/AGENTS.md", "# shared-kernel\n");
+  return fileReport(dir, "shared-kernel", {
+    drafted: { ids: ["BC-SharedKernel"], terms: ["Clock"], adrs: ["0007"], docs: ["libs/shared-kernel/AGENTS.md"] },
+    hotspots: ["HS-1"],
+    questions: [
+      asked("q1", "term", "Is Clock the word?", { affects: { ids: [], terms: ["Clock"] }, anchor: { term: "Clock" } }),
+      asked("q2", "architecture", "Is the clock a decision?", { anchor: { adr: "0007" } }),
+      asked("q3", "invariant", "Is the clock a rule?", { affects: { ids: ["BC-SharedKernel"], terms: [] }, anchor: { hotspot: "HS-1" }, after: ["q1"] }),
+    ],
+  });
+}
+
+function draftOrder(dir) {
+  write(dir, "CONTEXT.md", glossary(CLOCK, "**Order**:\nWhat a customer places, stamped by the Clock."));
+  writeModel(dir, {
+    bounded_contexts: [...KERNEL_MODEL.bounded_contexts, { id: "BC-Ordering", name: "Ordering", purpose: "Taking orders" }],
+    aggregates: [{ id: "AGG-Order", name: "Order", context: "BC-Ordering", status: "as-is", evidence: ["apps/order/src/order.ts"] }],
+    hotspots: [...KERNEL_MODEL.hotspots, { id: "HS-2", question: "Who owns the lines?", refs: ["AGG-Order"] }],
+  });
+  // Written after the model: the register the hook refreshed does not link it yet.
+  write(dir, "docs/domain/context-map.as-is.md", "# As is\n\n## BC-Ordering – Ordering\n");
+  return fileReport(dir, "order", {
+    drafted: { ids: ["BC-Ordering", "AGG-Order"], terms: ["Order"], adrs: [], docs: [] },
+    hotspots: ["HS-2"],
+    questions: [asked("q1", "boundary", "Does an order own its lines?", { affects: { ids: ["AGG-Order"], terms: ["Order"] }, anchor: { hotspot: "HS-2" } })],
+  });
+}
+
+/** Merge, the commit of the orchestrator, `slice drafted`. */
+function take(dir, slug) {
+  ok(qs(dir, "merge", slug));
+  commit(dir, `adopt ${slug}: draft`);
+  ok(st(dir, "slice", slug, "drafted"));
+}
+
+test("merge: the report becomes the store and the document, and the claim waits for its commit", () => {
+  const dir = claimed(repository());
+  const startCommit = claimOf(dir).startCommit;
+  draftKernel(dir);
+  const out = ok(qs(dir, "merge", "shared-kernel"));
+  assert.match(out, /MERGED {7}shared-kernel – 3 question\(s\): Q-001, Q-002, Q-003/);
+  assert.match(out, /NEXT {9}git add -A && git commit -m "adopt shared-kernel: draft"\nTHEN {9}`.*slice shared-kernel drafted`/);
+  assert.equal(claimOf(dir).phase, "commit");
+
+  const stored = readStore(dir);
+  assert.deepEqual(storeErrors(stored), []);
+  assert.deepEqual([stored.run, stored.branch, stored.base], [RUN, BRANCH, "main"]);
+  assert.deepEqual(stored.slices["shared-kernel"], {
+    kind: "package", target: "libs/shared-kernel", files: 1, layers: stored.slices["shared-kernel"].layers, commit: startCommit,
+    drafted: { ids: ["BC-SharedKernel", "HS-1"], terms: ["Clock"], adrs: ["0007"], docs: ["libs/shared-kernel/AGENTS.md"] },
+    reused: { ids: [], terms: [] }, builtOn: [], slug: "shared-kernel", status: "drafted", revise: null, revisions: 0,
+  });
+  assert.deepEqual(stored.questions[2].after, ["Q-001"]);
+
+  const page = read(dir, PAGE);
+  assert.match(page, /^---\nkataster: adopt-questions\n[^]*generated: 2026-12-07T12:00:00Z\nopen: 3\n/);
+  assert.deepEqual([...parseAnswers(page).answers.keys()].sort(), ["Q-001", "Q-002", "Q-003"]);
+
+  // Merged again, at another time: nothing changes – before the commit and after it.
+  const files = () => [read(dir, STORE), read(dir, PAGE), read(dir, ".claude/state/adopt-marathon.json")];
+  const first = files();
+  ok(skill(dir, "adopt-questions", ["merge", "shared-kernel"], { now: LATE }));
+  assert.deepEqual(files(), first);
+  commit(dir, "adopt shared-kernel: draft");
+  assert.match(ok(qs(dir, "merge", "shared-kernel")), /merged and committed already[^]*slice shared-kernel drafted/);
+  assert.deepEqual(files(), first);
+
+  assert.match(ok(st(dir, "slice", "shared-kernel", "drafted")), /DRAFTED {6}shared-kernel – 3 question\(s\)/);
+  assert.equal(git(dir, "status", "--porcelain"), "");
+  assert.match(ok(st(dir, "status")), /3 of 60 unanswered/);
+  assert.match(ok(qs(dir, "check")), /OK {11}3 question\(s\) of 1 slice\(s\)/);
+  assert.match(ok(qs(dir, "render")), /UNCHANGED/);
+  no(qs(dir, "merge", "shared-kernel"), 1, /shared-kernel is not claimed/);
+});
+
+test("a later slice: what it reused and built on, the gap register, typed answers, list and show", () => {
+  const dir = claimed(repository());
+  assert.match(ok(qs(dir, "list", "--open")), /^No question\./);
+  draftKernel(dir);
+  take(dir, "shared-kernel");
+  // The user answers while the run goes on.
+  write(dir, PAGE, answered({ "Q-002": "ok" }, read(dir, PAGE)));
+  commit(dir, "an answer");
+
+  claimed(dir, "order");
+  assert.match(ok(qs(dir, "list", "--slice", "shared-kernel")), /Q-001 · open · term · slice shared-kernel · impact \d+\n {2}Is Clock the word\?\n {2}the draft assumes A – As drafted\.\n {2}affects terms: Clock · term Clock\n[^]*3 question\(s\)/);
+  draftOrder(dir);
+  const register = read(dir, "docs/domain/gap-register.md");
+  assert.match(ok(qs(dir, "merge", "order")), /builds on Q-001/);
+  const record = readStore(dir).slices.order;
+  assert.deepEqual(record.drafted, { ids: ["BC-Ordering", "AGG-Order", "HS-2"], terms: ["Order"], adrs: [], docs: [] });
+  assert.deepEqual([record.reused.terms, record.builtOn], [["Clock"], ["Q-001"]]);
+  assert.notEqual(read(dir, "docs/domain/gap-register.md"), register, "the merge renders the register again");
+  ok(skill(dir, "gap-register", ["--check"]));
+  assert.equal(parseAnswers(read(dir, PAGE)).answers.get("Q-002"), "ok", "a typed answer stays");
+  assert.equal(readStore(dir).questions[1].answer, null, "and is not recorded by a merge");
+  commit(dir, "adopt order: draft");
+  ok(st(dir, "slice", "order", "drafted"));
+  assert.equal(git(dir, "status", "--porcelain"), "");
+
+  const listed = JSON.parse(ok(qs(dir, "list", "--slice", "order", "--json")));
+  assert.deepEqual(listed.map((q) => [q.id, q.slice, q.state, q.anchor.hotspot, q.assumes.key]), [["Q-004", "order", "open", "HS-2", "A"]]);
+  assert.match(ok(qs(dir, "list", "--open", "--caller", "claude-code:drafter")), /4 question\(s\)/);
+  assert.match(ok(qs(dir, "show", "Q-004")), /^STATE {8}open\n### Q-004 · boundary · slice `order`[^]*\*\*Answer:\*\*\n$/);
+  no(qs(dir, "show", "Q-099"), 1, /no question Q-099/);
+  no(qs(dir, "show", "4"), 2, /not the ID of a question/);
+  no(qs(dir, "list", "--slice", "billing"), 1, /no slice 'billing' \(it has: shared-kernel, order\)/);
+  no(qs(dir, "check", "--open"), 2, /check takes no --open/);
+  no(qs(dir, "sync-all"), 2, /Unknown command/);
+  assert.match(ok(qs(dir, "merge", "--help")), /^Usage:/);
+});
+
+test("merge: a red gate, a blocked report or another session writes nothing", () => {
+  const dir = claimed(repository());
+  const nothing = () => {
+    assert.ok(!existsSync(join(dir, "docs", "domain", "adoption")), "nothing written");
+    assert.equal(claimOf(dir).phase, "draft");
+  };
+  no(qs(dir, "merge", "order"), 1, /order is not claimed/);
+  no(qs(dir, "merge", "shared-kernel"), 1, /no report of the drafter: .*shared-kernel\/report\.json/);
+  const report = draftKernel(dir);
+  write(dir, "libs/shared-kernel/src/clock.ts", "export const now = () => 0;\n");
+  write(dir, "docs/stories/BACKLOG.md", "# by hand\n");
+  const red = no(qs(dir, "merge", "shared-kernel"), 1, /does not pass the gate:\n {2}- /);
+  assert.match(red, /clock\.ts: a draft changes no code/);
+  assert.match(red, /BACKLOG\.md: a draft writes no stories/);
+  assert.match(red, /git switch -c adopt\/2026-12-07-failed-shared-kernel[^]*slice shared-kernel failed --reason/);
+  nothing();
+  git(dir, "checkout", "--", "libs/shared-kernel/src/clock.ts");
+  rmSync(join(dir, "docs", "stories", "BACKLOG.md"));
+
+  // The managed block of the gap register is the renderer's; the rest of the file is not a draft's.
+  const register = read(dir, "docs/domain/gap-register.md");
+  write(dir, "docs/domain/gap-register.md", `${register}- decided by the drafter\n`);
+  no(qs(dir, "merge", "shared-kernel"), 1, /gap-register\.md: the gap register comes with \/adopt answers/);
+  write(dir, "docs/domain/gap-register.md", register);
+
+  fileReport(dir, "shared-kernel", { result: "blocked", reason: "the scope is two domains" });
+  no(qs(dir, "merge", "shared-kernel"), 1, /the drafter is blocked: the scope is two domains[^]*failed --reason/);
+  nothing();
+  write(dir, `.kataster/adopt/${RUN}/shared-kernel/report.json`, JSON.stringify(report));
+  no(qs(dir, "merge", "shared-kernel", "--revise"), 1, /revised while the answers are applied/);
+  ok(st(dir, "resume", "--caller", "claude-code:first"));
+  no(qs(dir, "merge", "shared-kernel", "--caller", "claude-code:other"), 1, /claude-code:first is the orchestrator/);
+  git(dir, "stash", "-q", "-u");
+  git(dir, "switch", "-q", "main");
+  no(qs(dir, "merge", "shared-kernel"), 1, /not on the run branch/);
+  git(dir, "switch", "-q", BRANCH);
+  git(dir, "stash", "pop", "-q");
+  nothing();
+  ok(qs(dir, "merge", "shared-kernel", "--caller", "claude-code:first"));
+});
+
+test("check and render: a tampered document is named, and nothing typed is overwritten", () => {
+  const dir = claimed(repository());
+  no(qs(dir, "check"), 1, /no question store yet/);
+  draftKernel(dir);
+  take(dir, "shared-kernel");
+  const page = read(dir, PAGE);
+  const checked = (content, pattern) => {
+    write(dir, PAGE, content);
+    no(qs(dir, "check"), 1, pattern);
+  };
+  checked(answered({ "Q-001": "Z" }, page), /ERROR {8}Q-001: 'Z' is no option/);
+  checked(page.replace("### Q-002 ", "### Q-009 "), /Q-009: the store has no such question[^]*Q-002: its block is missing/);
+  checked(`${page}\n### Q-001 · term\n\n**Answer:**\n`, /Q-001: two blocks with this ID/);
+  rmSync(join(dir, PAGE));
+  no(qs(dir, "check"), 1, /questions-2026-12-07\.md is missing/);
+  assert.match(ok(qs(dir, "render")), /WRITTEN/);
+
+  write(dir, PAGE, answered({ "Q-003": "yes" }, page));
+  assert.match(ok(qs(dir, "check")), /WARNING {6}Q-003 is answered before Q-001[^]*OK/);
+  // Everything but the answers is regenerated.
+  write(dir, PAGE, answered({ "Q-003": "yes" }, page).replace("## Open", "## Open\n\nmy notes"));
+  ok(qs(dir, "render"));
+  assert.doesNotMatch(read(dir, PAGE), /my notes/);
+  assert.equal(parseAnswers(read(dir, PAGE)).answers.get("Q-003"), "yes");
+
+  const broken = read(dir, PAGE).replace("**Answer:** yes", "yes");
+  write(dir, PAGE, broken);
+  no(qs(dir, "render"), 1, /is not overwritten[^]*no 'Answer:' line/);
+  assert.equal(read(dir, PAGE), broken);
+});
+
+test("merge --revise: the revision is taken up and marks the later slices that stand on what it changed", () => {
+  const dir = claimed(repository());
+  draftKernel(dir);
+  take(dir, "shared-kernel");
+  claimed(dir, "order");
+  draftOrder(dir);
+  take(dir, "order");
+  ok(st(dir, "finish"));
+  ok(st(dir, "answers-start"));
+  no(qs(dir, "merge", "shared-kernel"), 1, /applying the answers/);
+  no(qs(dir, "merge", "shared-kernel", "--revise"), 1, /revise\.json is missing/);
+
+  const marked = readStore(dir);
+  marked.slices["shared-kernel"].revise = { because: ["Q-001"], ids: [], terms: ["Clock"] };
+  write(dir, STORE, `${JSON.stringify(marked, null, 2)}\n`);
+  commit(dir, "adopt: Q-001 applied");
+  const startCommit = git(dir, "rev-parse", "HEAD");
+  write(dir, `.kataster/adopt/${RUN}/shared-kernel/revise.json`, JSON.stringify({ startCommit }));
+  write(dir, "CONTEXT.md", read(dir, "CONTEXT.md").replace("**Clock**:", "**Time source**:"));
+  fileReport(dir, "shared-kernel", {
+    mode: "revise", withdrawn: ["Q-001"], drafted: { ids: [], terms: ["Time source"], adrs: [], docs: [] },
+    questions: [asked("q1", "term", "Is Time source the word?", { affects: { ids: [], terms: ["Time source"] }, anchor: { term: "Time source" } })],
+  });
+
+  const out = ok(qs(dir, "merge", "shared-kernel", "--revise"));
+  assert.match(out, /MERGED {7}shared-kernel – 4 question\(s\)/);
+  assert.match(out, /REVISE {7}order – Clock/);
+  assert.match(out, /NEXT {9}git add -A && git commit -m "adopt shared-kernel: revision"/);
+  const stored = readStore(dir);
+  const record = stored.slices["shared-kernel"];
+  assert.deepEqual([record.revise, record.revisions, record.drafted.terms], [null, 1, ["Clock", "Time source"]]);
+  assert.deepEqual(stored.slices.order.revise, { because: ["Q-001"], ids: [], terms: ["Clock"] });
+  assert.equal(question(stored, "Q-001").withdrawn.at, NOON);
+  assert.equal(question(stored, "Q-005").slice, "shared-kernel");
+  assert.deepEqual(Object.keys(stored.slices), ["shared-kernel", "order"]);
+
+  const first = [read(dir, STORE), read(dir, PAGE)];
+  ok(skill(dir, "adopt-questions", ["merge", "shared-kernel", "--revise"], { now: LATE }));
+  assert.deepEqual([read(dir, STORE), read(dir, PAGE)], first);
+  commit(dir, "adopt shared-kernel: revision");
+  ok(qs(dir, "check"));
+  no(qs(dir, "merge", "shared-kernel", "--revise"), 1, /HEAD is '\w+', not the slice's start commit/);
 });

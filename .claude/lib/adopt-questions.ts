@@ -68,7 +68,7 @@ export interface SliceRecord {
   files?: number;
   layers?: string[];
   status: "drafted" | "adopted";
-  /** The `adopt <slug>: draft` commit. */
+  /** The commit the draft stands on; the next one is its `adopt <slug>: draft`, which the store is part of. */
   commit: string;
   drafted: { ids: string[]; terms: string[]; adrs: string[]; docs: string[] };
   reused: Elements;
@@ -536,6 +536,13 @@ function questionBlock(store: QuestionStore, question: Question, model: Obj | nu
   ];
 }
 
+/** One question as the document shows it, without the rule below it. */
+export function renderQuestion(store: QuestionStore, id: string, model: Obj | null): string {
+  const question = store.questions.find((entry) => entry.id === id);
+  if (!question) throw new Error(`unknown question '${id}'`);
+  return questionBlock(store, question, model).join("\n").replace(/\n+---\n*$/, "");
+}
+
 function closedLine(question: Question, model: Obj | null): string {
   const head = `- ${question.id} · slice ${code(question.slice)}`;
   if (question.withdrawn) return `${head} – withdrawn: ${oneLine(question.withdrawn.reason)}`;
@@ -679,6 +686,34 @@ export function classifyAnswer(answer: string, question: Pick<Question, "options
 
 /** The note after `talk`, empty when there is none. */
 export const talkNote = (answer: string): string => answer.trim().replace(/^talk[\s:.,;–—-]*/i, "").trim();
+
+/**
+ * What to render over a document that exists, so that no typed answer is lost: the store as given, with what stands
+ * after `Answer:` in `markdown` – recorded or not. The result is only for rendering; recording is `applyAnswers`.
+ * `errors`: what the new document could not hold.
+ */
+export function keepTyped(store: QuestionStore, markdown: string, model: Obj | null): { view: QuestionStore; errors: string[] } {
+  const { answers, errors } = parseAnswers(markdown);
+  const known = new Set(store.questions.map((question) => question.id));
+  for (const [id, typed] of answers) {
+    if (typed && !known.has(id)) errors.push(`${id}: the document holds an answer, but the store has no such question`);
+  }
+  const questions = store.questions.map((question): Question => {
+    const typed = answers.get(question.id);
+    if (typed === undefined || typed === (question.answer?.text ?? "")) return question;
+    const state = questionState(question, model);
+    if (state === "withdrawn" || (state === "applied" && !question.recheck?.length)) {
+      if (typed) errors.push(`${question.id}: the document holds an answer the store does not, and the question is closed`);
+      return question;
+    }
+    const classified = classifyAnswer(typed, question);
+    // An emptied line stays empty; what was applied keeps its record.
+    if (!classified) return state === "applied" ? question : { ...question, answer: null };
+    const answer = "error" in classified ? { form: "free" as const, text: typed } : classified;
+    return { ...question, answer: { ...answer, at: question.answer?.at ?? "" } };
+  });
+  return { view: { ...store, questions }, errors };
+}
 
 /**
  * Records the parsed answers. With an error the store comes back unchanged. An answer to an applied question that
