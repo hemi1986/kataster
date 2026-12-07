@@ -6,6 +6,9 @@
  * - The marathon state (.claude/state/marathon.json and its archive) → blocked; marathon-state.ts is its only writer.
  *   The same for the run's lease and its kept worker reports (marathon-lease.json, marathon-reports/) – the scripts
  *   write them, a session that edits them could make itself the orchestrator.
+ * - The same files of an adopt marathon (.claude/state/adopt-marathon*) → blocked; adopt-state.ts is their writer.
+ * - The question store of an adopt marathon (docs/domain/adoption/questions-*.json) → blocked; adopt-questions.ts
+ *   writes it, and answers are typed into the document next to it.
  * - Accepted ADRs are not edited, only superseded. Two changes are allowed:
  *   - `status: accepted` → `status: superseded by ADR-NNNN`, nothing else,
  *   - an editorial change (typo, outdated path, formatting) that keeps `status: accepted`, keeps every earlier entry
@@ -63,6 +66,13 @@ if (/^docs\/stories\/metrics\/[^/]+\.json$/.test(r)) {
 
 if (/^\.claude\/state\/marathon(?:\.json|\/[^/]+\.json|-lease\.json|-reports\/[^/]+\.json)$/.test(r)) {
   block(`'${r}' is the state of a marathon run – it changes only through \`node .claude/skills/marathon/scripts/marathon-state.ts\` (locked, atomic, validated).`);
+}
+
+if (r.startsWith(".claude/state/adopt-marathon")) {
+  block(`'${r}' is the state of an adopt marathon – it changes only through \`node .claude/skills/adopt/scripts/adopt-state.ts\` (locked, atomic, validated).`);
+}
+if (/^docs\/domain\/adoption\/questions-[^/]+\.json$/.test(r)) {
+  block(`'${r}' is the question store of an adopt marathon – only \`adopt-questions.ts\` writes it; answers go into the .md next to it.`);
 }
 
 if (/^docs\/adr\/\d{4}-.*\.md$/.test(r) && existsSync(path)) {

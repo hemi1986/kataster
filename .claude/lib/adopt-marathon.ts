@@ -6,20 +6,30 @@
  * functions: the repository map, the edges between its concept clusters and the resolved scopes come in, the plan
  * comes out, and the same input in any order gives the same plan. The run is the same: the state and the facts come
  * in, the next state comes out (`adopt-state.ts` is the only writer of the file). So is what a draft may write and
- * what an applied answer has to leave behind. Nothing here reads a file or a clock, and no function changes what it
- * was given.
+ * what an applied answer has to leave behind. Up to the last section nothing reads a file or a clock and no function
+ * changes what it was given; that section reads the facts from the checkout and keeps the files of a run.
  */
-import { posix } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   chosenOption, consistencyErrors, impactOf, mergeReport, orderQuestions, questionState, storeErrors,
-  type DrafterReport, type Elements, type Question, type QuestionStore,
+  type DrafterReport, type Elements, type Question, type QuestionStore, type SliceRecord,
 } from "./adopt-questions.ts";
+import * as d from "./discovery.ts";
+import { gitRaw, isMetricsPath } from "./git.ts";
 import { schemaErrors } from "./json-schema.ts";
-import { MarathonError } from "./marathon.ts";
+import {
+  ADOPT_LEASE_FILE, ADOPT_REPORTS_DIR, ADOPT_STATE_FILE, isSuperseded, leaseOf, orchestratorError, readLease, takeOrchestrator,
+} from "./lease.ts";
+import { acquireLock, branchExists, currentBranch, MarathonError, updateLease, writeJson } from "./marathon.ts";
 import { adrNumber, isOpenHotspot, type AdrInfo } from "./pack.ts";
-import type { RepoMap, RepoPackage } from "./repo.ts";
-import type { ClusterEdge, SliceSuggestion } from "./slices.ts";
+import { readRepoMap, type RepoMap, type RepoPackage } from "./repo.ts";
+import {
+  clusterEdges as edgesBetween, importGraph, layerOf, packageForFile, resolveSlice, sourceFiles,
+  type ClusterEdge, type SliceSuggestion,
+} from "./slices.ts";
 
 export interface SliceUnit {
   /** Kebab-case, unique in the run. */
@@ -137,7 +147,7 @@ function packageOf(map: RepoMap, file: string): RepoPackage | undefined {
     .sort((a, b) => b.path.length - a.path.length)[0];
 }
 
-function candidates(map: RepoMap, edges: ClusterEdge[], drafted: ReadonlySet<string>): Candidate[] {
+function candidates(map: RepoMap, edges: ClusterEdge[], drafted: ReadonlySet<string>, ride = true): Candidate[] {
   const layered = isLayered(map);
   const packages = [...map.packages].sort((a, b) => compare(a.path, b.path));
   const clusters = layered ? clustersOf(map) : [];
@@ -185,7 +195,7 @@ function candidates(map: RepoMap, edges: ClusterEdge[], drafted: ReadonlySet<str
     });
   }
 
-  return rideAlong(units, drafted);
+  return ride ? rideAlong(units, drafted) : units;
 }
 
 /**
@@ -214,9 +224,9 @@ function rideAlong(units: Candidate[], drafted: ReadonlySet<string>): Candidate[
   return units.filter((unit) => bySlug.has(unit.slug));
 }
 
-/** Every unit of the repository, adopted ones included. */
-export function sliceUnits(map: RepoMap, clusterEdges: ClusterEdge[]): { units: SliceUnit[]; layered: boolean } {
-  const units = candidates(map, clusterEdges, new Set()).map(({ slug, kind, target, library, dependsOn }) => ({
+/** Every unit of the repository, adopted ones included. A library drafted earlier rides along with nobody. */
+export function sliceUnits(map: RepoMap, clusterEdges: ClusterEdge[], drafted: readonly string[] = []): { units: SliceUnit[]; layered: boolean } {
+  const units = candidates(map, clusterEdges, new Set(drafted)).map(({ slug, kind, target, library, dependsOn }) => ({
     slug,
     kind,
     target,
@@ -224,6 +234,17 @@ export function sliceUnits(map: RepoMap, clusterEdges: ClusterEdge[]): { units: 
     dependsOn,
   }));
   return { units, layered: isLayered(map) };
+}
+
+/**
+ * The slugs of the units an earlier run drafted. Matched by what a unit is, not by its name: a slug can change when
+ * the repository does. The library that rode along was drafted with its slice.
+ */
+export function draftedUnits(map: RepoMap, clusterEdges: ClusterEdge[], records: readonly Pick<SliceRecord, "kind" | "target" | "library">[]): string[] {
+  const drafted = candidates(map, clusterEdges, new Set(), false).filter((unit) =>
+    records.some((record) => (record.kind === unit.kind && record.target === unit.target) || (unit.kind === "package" && record.library === unit.target)),
+  );
+  return sorted(drafted.map((unit) => unit.slug));
 }
 
 /** Everything upstream of a unit among the open ones. */
@@ -760,20 +781,24 @@ export interface OrphanFacts {
   reported: boolean;
   /** The file names in the slice's `evidence/`. */
   lensFiles: readonly string[];
+  /** The branch for the failed draft exists: the slice was being given up. */
+  parked?: boolean;
 }
 
 /**
  * What a claim becomes when its run resumes:
+ *   park     – the draft was being parked: finish that and record the slice as failed
  *   commit   – the store is merged: commit what is not committed, then record the slice as drafted
  *   report   – the drafter's kept report covers the tree: go on with the merge, no new pass
  *   continue – the tree holds work no report covers: a fresh drafter goes on, as a pass after a cut-off
  *   evidence – nothing is drafted but there is evidence: start the analysts whose report is missing, then the drafter
  *   release  – nothing was written: the slice goes back into the plan
  */
-export type OrphanAction = "release" | "evidence" | "continue" | "report" | "commit";
+export type OrphanAction = "release" | "evidence" | "continue" | "report" | "commit" | "park";
 
 export function orphanAction(claim: AdoptClaim, facts: OrphanFacts): OrphanAction {
   const written = facts.dirty.length > 0 || (!!facts.head && facts.head !== claim.startCommit);
+  if (facts.parked) return "park";
   if (claim.phase === "commit" && written) return "commit";
   if (facts.reported) return "report";
   if (written) return "continue";
@@ -814,11 +839,12 @@ export function applyAnswersStart(state: AdoptRunState, _now: string): AdoptRunS
 /**
  * Ends what is running. A drafting run waits for the answers, or is finished when it drafted nothing. A pass of the
  * answers waits again while slices are still drafted. A pull request always finishes the run, and is recorded on a
- * finished one once it is open. `openSlices`: slices of the run that are drafted and not adopted.
+ * finished one once it is open. A waiting run nobody will answer is finished with a reason, kept next to why drafting
+ * ended. `openSlices`: slices of the run that are drafted and not adopted.
  */
 export function applyFinish(state: AdoptRunState, opts: { reason?: string; pr?: string; openSlices: number }, now: string): AdoptRunState {
   const next = structuredClone(state);
-  const reason = opts.reason ?? state.stop?.reason;
+  let reason = opts.reason ?? state.stop?.reason;
   const pr = opts.pr ?? null;
   if (state.status === "finished") {
     if (!opts.pr) throw new MarathonError(`run ${state.run} is finished already (${state.stop?.reason ?? ""}) – pass --pr <url> to record its pull request`);
@@ -827,7 +853,10 @@ export function applyFinish(state: AdoptRunState, opts: { reason?: string; pr?: 
   }
   if (state.claim) throw new MarathonError(`${state.claim.slug} is still claimed – record it as drafted or failed, or release it before the run ends`);
   if (state.status === "waiting") {
-    if (!opts.pr) throw new MarathonError(`run ${state.run} waits for the answers already – /adopt answers, or pass --pr <url> to end it`);
+    if (!opts.pr && !opts.reason) {
+      throw new MarathonError(`run ${state.run} waits for the answers already – /adopt answers, or end it with --pr <url> or --reason <text>`);
+    }
+    if (opts.reason && state.stop?.reason) reason = `${state.stop.reason}; ended: ${opts.reason}`;
     next.status = "finished";
   } else if (state.phase === "draft") {
     if (opts.pr) throw new MarathonError("a drafting run opens no pull request – the answers come first");
@@ -876,6 +905,18 @@ const scopeOf = (slice: PlannedSlice): string =>
   slice.kind === "repository"
     ? "the whole repository"
     : `${slice.kind === "cluster" ? "concept" : "package"} ${code(slice.target)}${slice.library ? ` + library ${code(slice.library)}` : ""}`;
+
+/** The plan as `[label, text]` lines for the scripts that show it. */
+export function planLines(plan: AdoptionPlan): [string, string][] {
+  return [
+    ...plan.slices.map((slice): [string, string] => [
+      "PLAN",
+      `${slice.position}. ${slice.slug} – ${scopeOf(slice)} · ${counted(slice.files, "file")}, ${slice.lenses} lenses · ${slice.reasons.join("; ")}`,
+    ]),
+    ...plan.notes.map((note): [string, string] => ["PLAN", note]),
+    ...plan.left.map((entry): [string, string] => ["LEFT", `${entry.slug} – ${entry.reason}`]),
+  ];
+}
 
 /** The single-slice command that finishes a slice left as a draft. */
 const adoptCommand = (slice: PlannedSlice): string =>
@@ -1283,4 +1324,284 @@ export function appliedErrors(facts: AppliedFacts): string[] {
     }
   }
   return errors;
+}
+
+// --------------------------------------------------------------------------
+// Facts – the files of a run, git, the digest of a draft, the scopes
+// --------------------------------------------------------------------------
+export const ADOPTION_DIR = "docs/domain/adoption/";
+
+/** The question store of a run, or its document; repository-relative. */
+export const questionsPath = (run: string, extension: "json" | "md" = "json"): string => `${ADOPTION_DIR}questions-${run}.${extension}`;
+
+/** The git-ignored work files of a slice; repository-relative. */
+export const workPath = (run: string, slug: string, ...rest: string[]): string => posix.join(".kataster/adopt", run, slug, ...rest);
+
+/** The state as it is on disk, or null. A broken file ends the caller: nothing is planned or written from a guess. */
+export function readAdoptState(path = ADOPT_STATE_FILE): AdoptRunState | null {
+  if (!existsSync(path)) return null;
+  let errors: string[];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+    errors = adoptStateErrors(raw);
+  } catch (error) {
+    errors = [`not valid JSON: ${(error as Error).message}`];
+  }
+  if (errors.length) {
+    throw new MarathonError(
+      `${d.rel(path)} is invalid:\n  - ${errors.join("\n  - ")}\n\nThe state is never overwritten while it is broken: repair it by hand ` +
+        "(git and the run branch are the facts), or move it away to give the run up.",
+    );
+  }
+  return raw as AdoptRunState;
+}
+
+/** Validates and writes the state, atomically. */
+export function writeAdoptState(state: AdoptRunState, path = ADOPT_STATE_FILE): void {
+  const errors = adoptStateErrors(state);
+  if (errors.length) throw new Error(`refusing to write an invalid adopt state:\n  - ${errors.join("\n  - ")}`);
+  writeJson(path, state);
+}
+
+/** Where a finished run's state is kept once the next run starts. */
+export const adoptArchiveFile = (run: string, path = ADOPT_STATE_FILE): string => join(dirname(path), "adopt-marathon", `${run}.json`);
+
+/** The lock of the state names the script that writes it. */
+export const ADOPT_LOCK = { owner: "adopt-state.ts" };
+
+export const updateAdoptLease = (change: Parameters<typeof updateLease>[0]): ReturnType<typeof updateLease> =>
+  updateLease(change, ADOPT_LEASE_FILE, ADOPT_LOCK);
+
+/**
+ * Reads, changes and writes the state under its lock. A running run is written by its orchestrator only, and the first
+ * session that writes to one without an orchestrator becomes it; a session another one replaced writes nothing. A run
+ * that is not running has no orchestrator. `takeover` skips both: the caller takes the run over itself.
+ */
+export function updateAdoptState<T>(
+  change: (state: AdoptRunState) => { state: AdoptRunState; out: T },
+  opts: { caller: string | null; now: string; takeover?: boolean },
+): T {
+  const release = acquireLock(ADOPT_STATE_FILE, ADOPT_LOCK);
+  try {
+    const current = readAdoptState();
+    if (!current) throw new MarathonError(`No adopt run: ${d.rel(ADOPT_STATE_FILE)} does not exist – adopt-state.ts start-run starts one.`);
+    const lease = readLease(ADOPT_LEASE_FILE);
+    if (!opts.takeover) {
+      const refused = orchestratorError(lease, current.run, opts.caller, "adopt-state.ts resume");
+      const replaced = lease?.run === current.run && isSuperseded(lease, opts.caller);
+      if (refused && (current.status === "running" || replaced)) throw new MarathonError(refused);
+    }
+    const { state, out } = change(current);
+    writeAdoptState(state);
+    const { caller } = opts;
+    if (caller && !opts.takeover && state.status === "running" && !leaseOf(lease, state.run).orchestrator) {
+      updateAdoptLease((held) => takeOrchestrator(held, state.run, caller, opts.now));
+    }
+    return out;
+  } finally {
+    release();
+  }
+}
+
+/** The drafter's report as `adopt-draft.ts report` keeps it for a resumed run. */
+export interface KeptDraftReport {
+  run: string;
+  slug: string;
+  pass: number;
+  caller: string | null;
+  at: string;
+  startCommit: string;
+  /** `treeDigest` when the report was made – later work makes the report stale. */
+  digest: string;
+  result: DraftReport["result"];
+  report: Record<string, unknown>;
+}
+
+export const draftReportFile = (slug: string, dir = ADOPT_REPORTS_DIR): string => join(dir, `${slug}.json`);
+
+export function keepDraftReport(report: KeptDraftReport, dir = ADOPT_REPORTS_DIR): string {
+  const file = draftReportFile(report.slug, dir);
+  writeJson(file, report);
+  return file;
+}
+
+export function readDraftReport(slug: string, dir = ADOPT_REPORTS_DIR): KeptDraftReport | null {
+  try {
+    return JSON.parse(readFileSync(draftReportFile(slug, dir), "utf8")) as KeptDraftReport;
+  } catch {
+    return null;
+  }
+}
+
+/** Is this the report of the claim's pass, and of the tree as it is? */
+export const draftReportCovers = (kept: KeptDraftReport | null, run: string, claim: AdoptClaim, digest: string): boolean =>
+  kept !== null && kept.run === run && kept.slug === claim.slug && kept.pass === claim.pass
+  && kept.startCommit === claim.startCommit && kept.digest === digest;
+
+export const headCommit = (): string | null => gitRaw(d.ROOT, ["rev-parse", "HEAD"])?.trim() ?? null;
+
+/** `revision` is a new commit on top of `start`, a full hash. */
+export function isAbove(start: string, revision: string): boolean {
+  const commit = gitRaw(d.ROOT, ["rev-parse", "--verify", "--quiet", `${revision}^{commit}`])?.trim();
+  return !!commit && commit !== start && gitRaw(d.ROOT, ["merge-base", "--is-ancestor", start, commit]) !== null;
+}
+
+/**
+ * Every path that differs from the start commit – committed, staged, modified, deleted or untracked; a rename counts
+ * as both its sides. Collected metrics are left out.
+ */
+export function changedSince(startCommit: string): string[] {
+  const outputs = [
+    gitRaw(d.ROOT, ["diff", "--name-only", "--no-renames", "-z", startCommit, "--"]),
+    gitRaw(d.ROOT, ["ls-files", "-z", "--others", "--exclude-standard"]),
+  ];
+  if (outputs.includes(null)) throw new MarathonError(`git cannot say what changed since '${startCommit}'`);
+  return sorted(outputs.flatMap((out) => out!.split("\0")).filter((path) => path && !isMetricsPath(path)));
+}
+
+function contentOf(path: string): string {
+  const file = join(d.ROOT, path);
+  try {
+    const stats = lstatSync(file);
+    if (stats.isSymbolicLink()) return `link ${readlinkSync(file)}`;
+    if (!stats.isFile()) return "no file";
+    return `${stats.mode & 0o111 ? "x" : "-"} ${createHash("sha256").update(readFileSync(file)).digest("hex")}`;
+  } catch {
+    return "deleted";
+  }
+}
+
+/**
+ * What a draft left in the checkout, as one hash: the same whether it is staged or not. The store and the document are
+ * left out – the merge writes them, and a run cut off inside it goes on with the report.
+ */
+export function treeDigest(startCommit: string): string {
+  const hash = createHash("sha256");
+  for (const path of changedSince(startCommit).filter((p) => !p.startsWith(ADOPTION_DIR))) {
+    hash.update(`${path}\0${contentOf(path)}\0`);
+  }
+  return hash.digest("hex");
+}
+
+/** The lens reports of a slice; an empty file is no report. */
+export function lensFilesOf(run: string, slug: string): string[] {
+  const dir = join(d.ROOT, workPath(run, slug, "evidence"));
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => statSync(join(dir, name)).isFile() && readFileSync(join(dir, name), "utf8").trim() !== "")
+    .sort(compare);
+}
+
+function parseStore(text: string, where: string): QuestionStore {
+  let raw: unknown;
+  let errors: string[];
+  try {
+    raw = JSON.parse(text);
+    errors = storeErrors(raw);
+  } catch (error) {
+    errors = [`not valid JSON: ${(error as Error).message}`];
+  }
+  if (errors.length) throw new MarathonError(`${where} is no question store:\n  - ${errors.slice(0, 10).join("\n  - ")}`);
+  return raw as QuestionStore;
+}
+
+/** The store of a run as committed at `revision`; null when it is not there. */
+export function storeAt(revision: string, run: string): QuestionStore | null {
+  const text = gitRaw(d.ROOT, ["show", `${revision}:${questionsPath(run)}`]);
+  return text === null ? null : parseStore(text, `${questionsPath(run)} at ${revision}`);
+}
+
+/** The store of a run: the file while its branch is checked out, otherwise what the branch holds. */
+export function storeOfRun(state: Pick<AdoptRunState, "run" | "branch">): QuestionStore | null {
+  if (currentBranch() !== state.branch) return storeAt(state.branch, state.run);
+  const file = join(d.ROOT, questionsPath(state.run));
+  return existsSync(file) ? parseStore(readFileSync(file, "utf8"), questionsPath(state.run)) : null;
+}
+
+/** The slices that stores in this checkout still hold as drafts. */
+function draftedRecords(): SliceRecord[] {
+  const dir = join(d.ROOT, ADOPTION_DIR);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => /^questions-.+\.json$/.test(name))
+    .sort(compare)
+    .flatMap((name) => Object.values(parseStore(readFileSync(join(dir, name), "utf8"), `${ADOPTION_DIR}${name}`).slices))
+    .filter((record) => record.status === "drafted");
+}
+
+/**
+ * Is a run name used up? By its branch, by a parked draft, by the work files or the state of an earlier run, or by a
+ * question store – here or on the base – that a second run of the day would overwrite.
+ */
+export function runTaken(branch: string, base: string, previous: string | null): boolean {
+  const run = branch.slice(branch.indexOf("/") + 1);
+  return run === previous
+    || branchExists(branch)
+    || (gitRaw(d.ROOT, ["for-each-ref", "--format=%(refname)", `refs/heads/${parkedBranch(branch, "*")}`]) ?? "").trim() !== ""
+    || existsSync(adoptArchiveFile(run))
+    || existsSync(join(d.ROOT, ".kataster/adopt", run))
+    || existsSync(join(d.ROOT, questionsPath(run)))
+    || gitRaw(d.ROOT, ["cat-file", "-e", `${base}:${questionsPath(run)}`]) !== null;
+}
+
+/** More files than this are no slice – the cap `slice.ts` puts on a candidate set. */
+const MAX_SCOPE_FILES = 200;
+
+/** What the analysts and the drafter of a planned slice are given, as `scope.json`. */
+export interface SliceScope {
+  files: string[];
+  byLayer: Record<string, string[]>;
+  warnings: string[];
+}
+
+function scopeFor(unit: SliceUnit, map: RepoMap, all: string[]): { scope: SliceScope; facts: ScopeFacts } {
+  const inPackage = (path: string): string[] => all.filter((file) => packageForFile(map.packages, file)?.path === path);
+  let own: string[];
+  let seeds: number;
+  let warnings: string[] = [];
+  if (unit.kind === "cluster") {
+    const resolved = resolveSlice(d.ROOT, map, { cluster: unit.target, maxFiles: Number.MAX_SAFE_INTEGER });
+    own = resolved.files.map((entry) => entry.file);
+    seeds = resolved.seeds.length;
+    warnings = resolved.warnings;
+  } else {
+    own = unit.kind === "repository" ? all : inPackage(unit.target);
+    seeds = own.length;
+  }
+  const files = sorted([...own, ...(unit.library ? inPackage(unit.library) : [])]);
+  const byLayer: Record<string, string[]> = {};
+  for (const file of files) (byLayer[layerOf(file)] ??= []).push(file);
+  return {
+    scope: { files, byLayer, warnings },
+    facts: { files: files.length, seeds, truncated: own.length > MAX_SCOPE_FILES, layers: Object.keys(byLayer) },
+  };
+}
+
+/** The plan for this checkout, from its repository map, and the scope of every planned slice. */
+export function planFromRepo(): { plan: AdoptionPlan; scopes: Record<string, SliceScope> } {
+  const map = readRepoMap(d.ROOT);
+  if (!map) throw new MarathonError("No docs/architecture/repo-map.json – run `node .claude/skills/adopt/scripts/repo-map.ts` and commit it first.");
+  const all = sourceFiles(d.ROOT);
+  const edges = edgesBetween((map.slices ?? []).filter((slice) => slice.files.length > 0), importGraph(d.ROOT, all).forward);
+  const drafted = draftedUnits(map, edges, draftedRecords());
+  const scopes: Record<string, SliceScope> = {};
+  const facts: Record<string, ScopeFacts> = {};
+  for (const unit of sliceUnits(map, edges, drafted).units) {
+    if (drafted.includes(unit.slug)) continue;
+    ({ scope: scopes[unit.slug], facts: facts[unit.slug] } = scopeFor(unit, map, all));
+  }
+  const plan = planAdoption({ map, clusterEdges: edges, drafted, scopes: facts });
+  return { plan, scopes: Object.fromEntries(plan.slices.map((slice) => [slice.slug, scopes[slice.slug]])) };
+}
+
+/** Writes `scope.json` for every planned slice. */
+export function writeScopes(run: string, plan: AdoptionPlan, scopes: Record<string, SliceScope>): void {
+  for (const slice of plan.slices) {
+    const { slug, kind, target, library, dependsOn, cycleWith, lenses } = slice;
+    mkdirSync(join(d.ROOT, workPath(run, slug, "evidence")), { recursive: true });
+    writeJson(join(d.ROOT, workPath(run, slug, "scope.json")), {
+      slug, kind, target, library, dependsOn, cycleWith, lenses: LENSES[lenses], ...scopes[slug],
+    });
+  }
 }

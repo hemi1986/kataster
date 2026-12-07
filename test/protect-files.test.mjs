@@ -86,3 +86,26 @@ test("a proposed ADR can be edited freely", () => {
   const proposed = ADR.replace("status: accepted", "status: proposed");
   assert.equal(hook(proposed, { old: "`src/orders/`", new: "`apps/orders/`" }).code, 0);
 });
+
+test("the files of an adopt marathon are written by its scripts, never by hand", () => {
+  const edit = (path) => spawnSync(process.execPath, [join(dir, ".claude", "hooks", "protect-files.ts")], {
+    input: JSON.stringify({ tool_name: "Write", tool_input: { file_path: join(dir, path), content: "{}" }, cwd: dir }),
+    encoding: "utf8",
+  });
+  for (const path of [
+    ".claude/state/adopt-marathon.json",
+    ".claude/state/adopt-marathon/2026-12-07.json",
+    ".claude/state/adopt-marathon-lease.json",
+    ".claude/state/adopt-marathon-reports/order.json",
+  ]) {
+    const r = edit(path);
+    assert.equal(r.status, 2, path);
+    assert.match(r.stderr, /changes only through `node \.claude\/skills\/adopt\/scripts\/adopt-state\.ts`/);
+  }
+  const store = edit("docs/domain/adoption/questions-2026-12-07.json");
+  assert.equal(store.status, 2);
+  assert.match(store.stderr, /only `adopt-questions\.ts` writes it/);
+  // The answers are typed into the document, and a slice report is written as before.
+  assert.equal(edit("docs/domain/adoption/questions-2026-12-07.md").status, 0);
+  assert.equal(edit("docs/domain/adoption/2026-12-07-order.md").status, 0);
+});

@@ -171,12 +171,12 @@ export function writeJson(path: string, value: unknown): void {
 }
 
 /** Reads, changes and writes the lease under its own lock (always taken after the state's lock, never before). */
-export function updateLease(change: (lease: Lease | null) => Lease, path = LEASE_FILE): Lease {
+export function updateLease(change: (lease: Lease | null) => Lease, path = LEASE_FILE, opts: LockOptions = {}): Lease {
   return withStateLock(path, () => {
     const next = change(readLease(path));
     writeJson(path, next);
     return next;
-  });
+  }, opts);
 }
 
 /** Keeps a worker's report for the run: a resumed orchestrator reads it instead of starting another pass. */

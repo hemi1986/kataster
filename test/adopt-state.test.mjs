@@ -1,6 +1,10 @@
-/** The run of the adopt marathon: its state and transitions, the draft gate and applied answers, as pure functions. */
+/**
+ * The run of the adopt marathon: its state and transitions, the draft gate and applied answers as pure functions, and
+ * `adopt-state.ts` / `adopt-plan.ts` driving a drafting run in a temporary repository without an agent.
+ */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -271,6 +275,11 @@ test("a drafting run ends waiting for the answers, or finished when it drafted n
     () => a.applyPlan(waiting, PLAN),
   ]) refused(next, /waits for the answers/);
   refused(() => a.applyFinish(waiting, { openSlices: 1 }, LATER), /waits for the answers already/);
+
+  // A run nobody answers is ended with a reason, so that it does not block every later one.
+  const given = ended(waiting, 1, "the user gave it up");
+  assert.deepEqual([given.status, given.stop.reason, given.stop.pr], ["finished", "limit; ended: the user gave it up", null]);
+  assert.deepEqual(given.slices, waiting.slices, "nothing is deleted");
   refused(() => a.applyClaim(nothing, "order", "c1", NOW), /is finished/);
 });
 
@@ -693,4 +702,532 @@ test("appliedErrors: target only through a boundary answer that names the aggreg
   assert.match(appliedTo(wantIt, second), /AGG-OrderLine became `target`/);
   const already = { before: { aggregates: [{ ...ORDER, status: "target" }] }, ...target, question: { kind: "term" } };
   assert.equal(appliedTo(accept, already), "", "it was target before");
+});
+
+test("orphanAction: a draft that was being parked is given up, whatever else the checkout says", () => {
+  const claim = { slug: "order", start: NOW, startCommit: "c0", phase: "draft", pass: 1 };
+  const facts = { head: "c0", dirty: [], reported: true, lensFiles: LENS_FILES, parked: true };
+  assert.equal(a.orphanAction(claim, facts), "park");
+  assert.equal(a.orphanAction({ ...claim, phase: "commit" }, { ...facts, dirty: ["CONTEXT.md"] }), "park");
+  const resumed = apply("applyResume", inDraft(withPlan(), "kernel"), facts, LATER);
+  assert.equal(resumed.action, "park");
+  assert.equal(resumed.state.claim.phase, "draft");
+});
+
+test("draftedUnits matches what an earlier run drafted by what it is, the library that rode along included", () => {
+  const pkg = (path, kind, internalDeps = [], role = "domain") => ({
+    name: path.split("/").pop(), path, kind, role, internalDeps, adopted: false, manifest: `${path}/package.json`,
+  });
+  const map = {
+    version: 1,
+    tooling: { kind: "npm", monorepo: true },
+    packages: [pkg("libs/money", "library", [], "shared"), pkg("apps/shop", "app", ["money"])],
+    ranking: [],
+    slices: [],
+  };
+  assert.deepEqual(a.draftedUnits(map, [], [{ kind: "package", target: "apps/gone" }]), []);
+  assert.deepEqual(a.draftedUnits(map, [], [{ kind: "package", target: "apps/shop", library: "libs/money" }]), ["money", "shop"]);
+  assert.equal(a.sliceUnits(map, []).units.find((unit) => unit.slug === "shop").library, "libs/money");
+  assert.deepEqual(a.sliceUnits(map, [], ["money"]).units.map((unit) => unit.slug).sort(), ["money", "shop"]);
+});
+
+// --------------------------------------------------------------------------
+// adopt-state.ts and adopt-plan.ts – installed into a project, run like a harness runs them
+// --------------------------------------------------------------------------
+const root = resolve(here, "..");
+const cli = resolve(root, "bin", "kataster.mjs");
+const yamlSource = resolve(root, ".claude", "node_modules", "yaml");
+const STORE_FIXTURE = JSON.parse(readFileSync(join(here, "fixtures", "adopt", "store.json"), "utf8"));
+const NOON = "2026-12-07T12:00:00.000Z";
+const RUN = "2026-12-07";
+const BRANCH = `adopt/${RUN}`;
+const STORE = `docs/domain/adoption/questions-${RUN}.json`;
+
+function git(dir, ...args) {
+  const r = spawnSync("git", ["-c", "user.email=adopt@example.test", "-c", "user.name=Adopt", ...args], { cwd: dir, encoding: "utf8" });
+  assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stdout}${r.stderr}`);
+  return r.stdout.trim();
+}
+function write(dir, path, content) {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), content, "utf8");
+}
+const commit = (dir, message) => {
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", message);
+};
+
+function script(dir, path, args = [], env = {}) {
+  const r = spawnSync(process.execPath, [join(dir, ".claude", "skills", ...path), ...args], {
+    cwd: dir,
+    encoding: "utf8",
+    env: { ...process.env, KATASTER_MARATHON_NOW: NOON, KATASTER_METRICS_NOW: NOON, KATASTER_MARATHON_LOCK_WAIT_MS: "300", ...env },
+  });
+  return { code: r.status, out: `${r.stdout}${r.stderr}`, stdout: r.stdout };
+}
+const st = (dir, ...args) => script(dir, ["adopt", "scripts", "adopt-state.ts"], args);
+const planner = (dir, ...args) => script(dir, ["adopt", "scripts", "adopt-plan.ts"], args);
+const ok = (r) => {
+  assert.equal(r.code, 0, r.out);
+  return r.out;
+};
+const no = (r, code, pattern) => {
+  assert.equal(r.code, code, r.out);
+  assert.match(r.out, pattern);
+  return r.out;
+};
+const stateFile = (dir) => join(dir, ".claude", "state", "adopt-marathon.json");
+const readState = (dir) => JSON.parse(readFileSync(stateFile(dir), "utf8"));
+const current = (dir) => git(dir, "rev-parse", "--abbrev-ref", "HEAD");
+
+/** Runs code against the installed library, as a script of a later step does. */
+function inRepo(dir, code) {
+  const url = pathToFileURL(join(dir, ".claude", "lib", "adopt-marathon.ts")).href;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", `const a = await import(${JSON.stringify(url)});\n${code}`], { cwd: dir, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+function project(prefix, files) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  for (const [path, content] of Object.entries(files)) write(dir, path, content);
+  const init = spawnSync(process.execPath, [cli, "init", dir, "--yes", "--no-install"], { cwd: dir, encoding: "utf8" });
+  assert.equal(init.status, 0, `${init.stdout}${init.stderr}`);
+  mkdirSync(join(dir, ".claude", "node_modules"), { recursive: true });
+  cpSync(yamlSource, join(dir, ".claude", "node_modules", "yaml"), { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  commit(dir, "base");
+  return dir;
+}
+
+const manifest = (name, deps = []) => JSON.stringify({ name, dependencies: Object.fromEntries(deps.map((dep) => [dep, "workspace:*"])) });
+
+/** shared-kernel ← order ← billing, and admin next to them. */
+let monorepoBase;
+function monorepo() {
+  monorepoBase ??= project("kataster-adopt-state-", {
+    "package.json": JSON.stringify({ name: "shop", workspaces: ["libs/*", "apps/*"] }),
+    "libs/shared-kernel/package.json": manifest("shared-kernel"),
+    "libs/shared-kernel/src/clock.ts": "export const now = () => new Date();\n",
+    "apps/order/package.json": manifest("order", ["shared-kernel"]),
+    "apps/order/src/order.ts": "export const order = 1;\n",
+    "apps/billing/package.json": manifest("billing", ["shared-kernel", "order"]),
+    "apps/billing/src/invoice.ts": "export const invoice = 1;\n",
+    "apps/admin/package.json": manifest("admin", ["shared-kernel"]),
+    "apps/admin/src/admin.ts": "export const admin = 1;\n",
+  });
+  return copyOf(monorepoBase);
+}
+function copyOf(base) {
+  const dir = mkdtempSync(join(tmpdir(), "kataster-adopt-copy-"));
+  cpSync(base, dir, { recursive: true });
+  return dir;
+}
+
+/** `start-run`, the repository map committed, the plan stored. */
+function planned_(dir, ...limits) {
+  ok(st(dir, "start-run", ...limits));
+  ok(script(dir, ["adopt", "scripts", "repo-map.ts"]));
+  commit(dir, "adopt: repository map");
+  ok(st(dir, "plan"));
+  return dir;
+}
+
+const evidencePath = (slug, lens) => `.kataster/adopt/${RUN}/${slug}/evidence/${lens}.md`;
+const fileEvidence = (dir, slug, lenses = ["structure", "language", "architecture"]) => {
+  for (const lens of lenses) write(dir, evidencePath(slug, lens), `# ${lens} of ${slug}\n`);
+};
+const handDraft = (dir, slug) => write(dir, `apps/${slug}/AGENTS.md`, `# ${slug}\n`);
+
+/** What `adopt-questions.ts merge` will leave behind: the store and the claim at its commit. */
+function stubMerge(dir, slug) {
+  const file = join(dir, STORE);
+  const before = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).slices : {};
+  const slugs = [...new Set([...Object.keys(before), slug])];
+  const questions = STORE_FIXTURE.questions.filter((q) => slugs.includes(q.slice));
+  const ids = questions.map((q) => q.id);
+  const slices = Object.fromEntries(slugs.map((s) => {
+    const record = STORE_FIXTURE.slices[s] ?? { ...STORE_FIXTURE.slices["shared-kernel"], slug: s, target: `apps/${s}` };
+    return [s, { ...record, builtOn: record.builtOn.filter((id) => ids.includes(id)) }];
+  }));
+  const after = questions.map((q) => ({ ...q, after: q.after.filter((id) => ids.includes(id)) }));
+  write(dir, STORE, `${JSON.stringify({ ...STORE_FIXTURE, run: RUN, branch: BRANCH, slices, questions: after }, null, 2)}\n`);
+  inRepo(dir, `a.updateAdoptState((s) => ({ state: a.applyMergedStore(s, ${JSON.stringify(slug)}), out: null }), { caller: null, now: ${JSON.stringify(NOON)} });`);
+}
+
+/** What `adopt-draft.ts report` will leave behind. */
+function stubReport(dir, slug, result = "drafted") {
+  const { claim } = readState(dir);
+  inRepo(dir, `a.keepDraftReport({ run: ${JSON.stringify(RUN)}, slug: ${JSON.stringify(slug)}, pass: ${claim.pass}, caller: null, at: ${JSON.stringify(NOON)},
+    startCommit: ${JSON.stringify(claim.startCommit)}, digest: a.treeDigest(${JSON.stringify(claim.startCommit)}), result: ${JSON.stringify(result)},
+    report: ${JSON.stringify(result === "blocked" ? { reason: "no entry point" } : {})} });`);
+}
+
+function draftSlice(dir, slug) {
+  ok(st(dir, "claim", slug));
+  fileEvidence(dir, slug);
+  ok(st(dir, "evidence", slug));
+  handDraft(dir, slug);
+  stubMerge(dir, slug);
+  commit(dir, `adopt ${slug}: draft`);
+  return ok(st(dir, "slice", slug, "drafted"));
+}
+
+function park(dir, slug) {
+  git(dir, "switch", "-q", "-c", `${BRANCH}-failed-${slug}`);
+  commit(dir, `adopt ${slug}: failed draft`);
+  git(dir, "switch", "-q", BRANCH);
+}
+
+test("a drafting run without an agent: plan, claim, evidence, draft, commit, a parked failure, the stop and the end", () => {
+  const dir = monorepo();
+  const started = ok(st(dir, "start-run"));
+  assert.match(started, /RUN {10}2026-12-07 → adopt\/2026-12-07 \(from main\)/);
+  assert.match(started, /LIMITS {7}4 slices, 60 unanswered questions, 2 failures in a row/);
+  assert.equal(current(dir), BRANCH);
+  assert.deepEqual(a.adoptStateErrors(readState(dir)), []);
+  no(st(dir, "plan"), 1, /No docs\/architecture\/repo-map\.json/);
+  ok(script(dir, ["adopt", "scripts", "repo-map.ts"]));
+  commit(dir, "adopt: repository map");
+
+  const before = readFileSync(stateFile(dir), "utf8");
+  assert.match(ok(planner(dir)), /RUN {10}none[^]*1\. shared-kernel[^]*NEXT {9}shared-kernel/);
+  assert.equal(readFileSync(stateFile(dir), "utf8"), before, "adopt-plan.ts is read-only");
+  assert.ok(!existsSync(join(dir, ".kataster", "adopt")));
+
+  const plan = ok(st(dir, "plan"));
+  assert.match(plan, /PLAN {9}1\. shared-kernel – package `libs\/shared-kernel` · 1 file, 3 lenses · library, 3 consumers/);
+  assert.match(plan, /PLAN {9}2\. order [^]*NEXT {9}shared-kernel – `.*claim shared-kernel`/);
+  const scope = JSON.parse(readFileSync(join(dir, `.kataster/adopt/${RUN}/billing/scope.json`), "utf8"));
+  assert.deepEqual([scope.target, scope.files, scope.lenses], ["apps/billing", ["apps/billing/src/invoice.ts"], ["structure", "language", "architecture"]]);
+  no(st(dir, "plan"), 1, /a run plans once/);
+
+  no(st(dir, "claim", "order"), 1, /order is not the next slice of the plan – that is shared-kernel/);
+  write(dir, "notes.txt", "x\n");
+  no(st(dir, "claim", "shared-kernel"), 1, /uncommitted changes \(notes\.txt\)/);
+  rmSync(join(dir, "notes.txt"));
+  const claimed_ = ok(st(dir, "claim", "shared-kernel"));
+  assert.match(claimed_, /CLAIMED {6}shared-kernel – library, 3 consumers/);
+  assert.match(claimed_, /SCOPE {8}\.kataster\/adopt\/2026-12-07\/shared-kernel\/scope\.json/);
+  assert.match(claimed_, /LENS {9}structure → \.kataster\/adopt\/2026-12-07\/shared-kernel\/evidence\/structure\.md/);
+  assert.equal(readState(dir).claim.startCommit, git(dir, "rev-parse", "HEAD"));
+
+  fileEvidence(dir, "shared-kernel", ["structure", "language"]);
+  write(dir, evidencePath("shared-kernel", "architecture"), "\n");
+  no(st(dir, "evidence", "shared-kernel"), 1, /no report of the lens architecture/);
+  fileEvidence(dir, "shared-kernel", ["architecture"]);
+  assert.match(ok(st(dir, "evidence", "shared-kernel")), /NEXT {9}start the slice-drafter for shared-kernel/);
+
+  no(st(dir, "slice", "shared-kernel", "drafted"), 1, /no new commit above[^]*does not hold the slice/);
+  write(dir, "libs/shared-kernel/AGENTS.md", "# shared-kernel\n");
+  stubMerge(dir, "shared-kernel");
+  no(st(dir, "slice", "shared-kernel", "drafted"), 1, /uncommitted changes/);
+  commit(dir, "adopt shared-kernel: draft");
+  const drafted_ = ok(st(dir, "slice", "shared-kernel", "drafted"));
+  assert.match(drafted_, /DRAFTED {6}shared-kernel – 1 question\(s\), commit [0-9a-f]{7}/);
+  assert.match(drafted_, /NEXT {9}order/);
+
+  ok(st(dir, "claim", "order"));
+  fileEvidence(dir, "order");
+  ok(st(dir, "evidence", "order"));
+  handDraft(dir, "order");
+  no(st(dir, "slice", "order", "failed", "--reason", "validation is red"), 1, /park the draft first: git switch -c adopt\/2026-12-07-failed-order/);
+  no(st(dir, "release", "order"), 1, /not released: uncommitted changes/);
+  no(st(dir, "slice", "order", "failed"), 2, /needs --reason/);
+  git(dir, "switch", "-q", "-c", `${BRANCH}-failed-order`);
+  commit(dir, "adopt order: failed draft");
+  no(st(dir, "slice", "order", "failed", "--reason", "validation is red"), 1, /not on the run branch/);
+  git(dir, "switch", "-q", BRANCH);
+  no(st(dir, "release", "order"), 1, /parked on adopt\/2026-12-07-failed-order/);
+  const failedOut = ok(st(dir, "slice", "order", "failed", "--reason", "validation is red"));
+  assert.match(failedOut, /FAILED {7}order – validation is red \(the draft is kept on adopt\/2026-12-07-failed-order\)/);
+  assert.match(failedOut, /NEXT {9}admin/, "the run goes on past what waits for the failed slice");
+  assert.match(ok(planner(dir)), /BLOCKED {6}billing – waits for order/);
+  assert.match(ok(st(dir, "status")), /1 drafted, 1 failed[^]*1 of 60 unanswered questions · 1 of 2 failures[^]*BLOCKED {6}billing/);
+
+  ok(st(dir, "claim", "admin"));
+  const second = ok(st(dir, "slice", "admin", "failed", "--reason", "blocked: no entry point"));
+  assert.match(second, /STOP {9}2 slices in a row failed \(limit 2\)/);
+  no(st(dir, "claim", "billing"), 3, /STOP {9}2 slices in a row failed/);
+  no(planner(dir), 3, /STOP {9}2 slices in a row failed/);
+
+  const finished = ok(st(dir, "finish"));
+  assert.match(finished, /FINISHED {5}2026-12-07 – 2 slices in a row failed/);
+  assert.match(finished, /docs\/domain\/adoption\/questions-2026-12-07\.md, then \/adopt answers/);
+  assert.equal(readState(dir).status, "waiting");
+  const summary = ok(st(dir, "summary"));
+  assert.match(summary, /\*\*1 drafted\*\*, 2 failed, 1 left/);
+  assert.match(summary, /the draft is kept on `adopt\/2026-12-07-failed-order` – `git branch -D adopt\/2026-12-07-failed-order` deletes it/);
+  assert.match(summary, /`billing` – waits for `order`/);
+  ok(st(dir, "summary", "--out", ".claude/state/adopt-marathon-pr.md"));
+  assert.match(readFileSync(join(dir, ".claude/state/adopt-marathon-pr.md"), "utf8"), /^# Adopt marathon 2026-12-07/);
+  const json = JSON.parse(ok(st(dir, "status", "--json")));
+  assert.deepEqual([json.status, json.openQuestions, json.next.action], ["waiting", 1, "answers"]);
+
+  // A waiting run blocks the next one until it is answered or ended; ending it deletes nothing.
+  no(st(dir, "start-run"), 1, /\/adopt answers goes on with it, `.*finish --reason …` ends it/);
+  no(st(dir, "finish"), 1, /waits for the answers already/);
+  assert.match(ok(st(dir, "resume")), /waiting[^]*\/adopt answers/);
+  ok(st(dir, "finish", "--reason", "nobody will answer"));
+  assert.equal(readState(dir).status, "finished");
+  assert.ok(git(dir, "show", `${BRANCH}:${STORE}`));
+  git(dir, "switch", "-q", "main");
+  const next = ok(st(dir, "start-run"));
+  assert.match(next, /ARCHIVED {5}run 2026-12-07 → \.claude\/state\/adopt-marathon\/2026-12-07\.json/);
+  assert.match(next, /RUN {10}2026-12-07-2 → adopt\/2026-12-07-2/);
+});
+
+test("the question limit stops the run between slices", () => {
+  const dir = planned_(monorepo(), "--max-questions", "1");
+  assert.match(draftSlice(dir, "shared-kernel"), /STOP {9}1 question is unanswered \(limit 1\)/);
+  no(st(dir, "claim", "order"), 3, /STOP {9}1 question is unanswered \(limit 1\) – later slices would build on them/);
+  assert.equal(readState(dir).claim, null);
+  assert.match(ok(st(dir, "finish")), /FINISHED {5}2026-12-07 – 1 question is unanswered/);
+});
+
+test("answers-start takes a waiting run over, on its branch and with no story marathon", () => {
+  const dir = planned_(monorepo(), "--max-slices", "1");
+  no(st(dir, "answers-start"), 1, /still drafting/);
+  draftSlice(dir, "shared-kernel");
+  ok(st(dir, "finish"));
+  git(dir, "switch", "-q", "main");
+  no(st(dir, "answers-start"), 1, /not on the run branch/);
+  assert.match(ok(st(dir, "status")), /1 of 60 unanswered/, "the questions are read from the run branch");
+  git(dir, "switch", "-q", BRANCH);
+  const out = ok(st(dir, "answers-start", "--caller", "claude-code:answers"));
+  assert.match(out, /NEXT {9}node \.claude\/skills\/adopt\/scripts\/adopt-questions\.ts sync/);
+  assert.deepEqual([readState(dir).status, readState(dir).phase], ["running", "answers"]);
+  no(st(dir, "finish", "--caller", "claude-code:other"), 1, /claude-code:answers is the orchestrator[^]*adopt-state\.ts resume/);
+  ok(st(dir, "finish", "--caller", "claude-code:answers"));
+  assert.equal(readState(dir).status, "waiting", "a slice is still drafted");
+});
+
+test("resume says for every cut-off how the claim goes on", () => {
+  const dir = planned_(monorepo());
+  const resume = (...args) => ok(st(dir, "resume", ...args));
+  assert.match(resume(), /CHECKOUT {5}adopt\/2026-12-07, clean[^]*NEXT {9}shared-kernel/);
+
+  ok(st(dir, "claim", "shared-kernel", "--caller", "claude-code:first"));
+  inRepo(dir, `a.updateAdoptLease((l) => ({ ...l, worker: { story: "shared-kernel", pass: 1, caller: "claude-code:drafter", since: ${JSON.stringify(NOON)} } }));`);
+  const released = resume("--caller", "claude-code:second");
+  assert.match(released, /SUPERSEDED {3}orchestrator claude-code:first/);
+  assert.match(released, /SUPERSEDED {3}drafter claude-code:drafter \(shared-kernel, pass 1\)/);
+  assert.match(released, /RELEASED {5}shared-kernel – nothing was written/);
+  no(st(dir, "claim", "shared-kernel", "--caller", "claude-code:first"), 1, /this session was replaced/);
+
+  const claim = () => ok(st(dir, "claim", "shared-kernel", "--caller", "claude-code:second"));
+  claim();
+  fileEvidence(dir, "shared-kernel", ["structure"]);
+  assert.match(resume(), /EVIDENCE {5}shared-kernel – no report yet of: language, architecture[^]*LENS {9}language →/);
+  fileEvidence(dir, "shared-kernel");
+  assert.match(resume(), /EVIDENCE {5}shared-kernel – every lens[^]*`.*evidence shared-kernel`, then the slice-drafter/);
+  ok(st(dir, "evidence", "shared-kernel"));
+
+  write(dir, "libs/shared-kernel/AGENTS.md", "# half\n");
+  assert.match(resume(), /CHECKOUT {5}adopt\/2026-12-07 – 1 uncommitted path[^]*CONTINUE {5}shared-kernel – .*fresh slice-drafter \(pass 2\)/);
+  assert.deepEqual([readState(dir).claim.pass, readState(dir).claim.resumed], [2, 1]);
+
+  write(dir, "libs/shared-kernel/AGENTS.md", "# shared-kernel\n");
+  stubReport(dir, "shared-kernel");
+  git(dir, "add", "-A");
+  assert.match(resume(), /REPORT {7}shared-kernel – pass 2 ended with 'drafted'[^]*adopt-questions\.ts merge shared-kernel/);
+  // Cut off inside the merge: the store is there, the claim does not know it yet.
+  write(dir, STORE, "{}\n");
+  write(dir, STORE.replace(".json", ".md"), "# half\n");
+  assert.match(resume(), /REPORT {7}shared-kernel/);
+  write(dir, "libs/shared-kernel/AGENTS.md", "# changed after the report\n");
+  assert.match(resume(), /CONTINUE {5}shared-kernel – .*pass 3/);
+  rmSync(join(dir, "docs", "domain", "adoption"), { recursive: true });
+
+  stubMerge(dir, "shared-kernel");
+  assert.match(resume(), /COMMIT {7}shared-kernel – its report is in the store: git add -A && git commit -m "adopt shared-kernel: draft"/);
+  commit(dir, "adopt shared-kernel: draft");
+  assert.match(resume(), /COMMIT {7}shared-kernel – its report is in the store, and committed[^]*slice shared-kernel drafted/);
+  git(dir, "switch", "-q", "main");
+  no(st(dir, "resume"), 1, /not on the run branch/);
+  git(dir, "switch", "-q", BRANCH);
+  ok(st(dir, "slice", "shared-kernel", "drafted"));
+
+  // A blocked report with nothing written needs no parking; one with a draft does.
+  ok(st(dir, "claim", "order"));
+  stubReport(dir, "order", "blocked");
+  assert.match(resume(), /REPORT {7}order[^]*NEXT {9}`.*slice order failed --reason "no entry point"`/);
+  handDraft(dir, "order");
+  stubReport(dir, "order", "blocked");
+  assert.match(resume(), /park the draft: git switch -c adopt\/2026-12-07-failed-order[^]*THEN {9}`.*slice order failed/);
+
+  // Cut off inside the parking, step by step.
+  git(dir, "switch", "-q", "-c", `${BRANCH}-failed-order`);
+  assert.match(resume(), /PARK {9}order – .*: git add -A && git commit -m "adopt order: failed draft" && git switch adopt\/2026-12-07\nTHEN/);
+  commit(dir, "adopt order: failed draft");
+  assert.match(resume(), /PARK {9}order – .*failed-order: git switch adopt\/2026-12-07\nTHEN/);
+  git(dir, "switch", "-q", BRANCH);
+  assert.match(resume(), /PARK {9}order – the draft was being given up on adopt\/2026-12-07-failed-order\nNEXT {9}`.*slice order failed --reason "no entry point"`/);
+  ok(st(dir, "slice", "order", "failed", "--reason", "no entry point"));
+  assert.equal(readState(dir).slices.order.parked, `${BRANCH}-failed-order`);
+});
+
+test("a run cut off at any sub-step resumes to the same end state", () => {
+  const SLUG = "shared-kernel";
+  const base = planned_(monorepo());
+  const steps = {
+    claim: (dir) => ok(st(dir, "claim", SLUG)),
+    lenses: (dir) => fileEvidence(dir, SLUG),
+    evidence: (dir) => ok(st(dir, "evidence", SLUG)),
+    draft: (dir) => write(dir, "libs/shared-kernel/AGENTS.md", "# shared-kernel\n"),
+    report: (dir) => stubReport(dir, SLUG),
+    merge: (dir) => stubMerge(dir, SLUG),
+    commit: (dir) => commit(dir, `adopt ${SLUG}: draft`),
+    drafted: (dir) => ok(st(dir, "slice", SLUG, "drafted")),
+  };
+  const order = Object.keys(steps);
+  /** Where each line of `resume` sends the orchestrator. */
+  const from = (out, dir) => {
+    if (/^RELEASED/m.test(out)) return "claim";
+    if (/^EVIDENCE .*no report yet/m.test(out)) return "lenses";
+    if (/^EVIDENCE/m.test(out)) return "evidence";
+    if (/^CONTINUE/m.test(out)) return "draft";
+    if (/^REPORT/m.test(out)) return "merge";
+    if (/^COMMIT .*git commit/m.test(out)) return "commit";
+    if (/^COMMIT/m.test(out)) return "drafted";
+    assert.equal(readState(dir).claim, null, out);
+    return null;
+  };
+  const end = (dir) => {
+    const { status, claim, consecutiveFailures, slices } = readState(dir);
+    return {
+      status, claim, consecutiveFailures,
+      outcomes: Object.entries(slices).map(([slug, r]) => [slug, r.outcome, r.questions]),
+      files: git(dir, "ls-tree", "-r", "--name-only", "HEAD"),
+      dirty: git(dir, "status", "--porcelain"),
+    };
+  };
+
+  const straight = copyOf(base);
+  for (const step of order) steps[step](straight);
+  const expected = end(straight);
+
+  for (let cut = 0; cut < order.length; cut += 1) {
+    const dir = copyOf(base);
+    for (const step of order.slice(0, cut + 1)) steps[step](dir);
+    const next = from(ok(st(dir, "resume")), dir);
+    if (next) for (const step of order.slice(order.indexOf(next))) steps[step](dir);
+    assert.deepEqual(end(dir), expected, `cut off after '${order[cut]}'`);
+  }
+});
+
+test("start-run refuses a dirty tree, a missing base, a story marathon and a second run", () => {
+  const dir = monorepo();
+  write(dir, "notes.txt", "x\n");
+  no(st(dir, "start-run"), 1, /uncommitted changes \(notes\.txt\) – a run starts from a clean tree/);
+  rmSync(join(dir, "notes.txt"));
+  no(st(dir, "start-run", "--base", "nope"), 1, /base 'nope' does not exist/);
+  no(st(dir, "start-run", "--max-slices", "0"), 2, /--max-slices needs a whole number/);
+  no(st(dir, "claim"), 2, /needs the slug/);
+  no(st(dir, "claim", "../x"), 2, /not the slug/);
+  no(st(dir, "status"), 1, /No adopt run/);
+  assert.equal(current(dir), "main");
+  assert.ok(!existsSync(stateFile(dir)));
+
+  const story = { version: 1, run: "r1", integrationBranch: "marathon/r1", base: "main", status: "running", startedAt: NOON, limits: { maxStories: 1, maxFailures: 1, gateFoundation: true, budgetTokens: null, budgetUsd: null }, consecutiveFailures: 0, claims: {}, results: {}, escalations: [] };
+  write(dir, ".claude/state/marathon.json", JSON.stringify(story));
+  no(st(dir, "start-run"), 1, /story marathon r1 \(marathon\/r1\) is running/);
+  write(dir, ".claude/state/marathon.json", "{");
+  no(st(dir, "start-run"), 1, /marathon\.json is not valid JSON/);
+  rmSync(join(dir, ".claude", "state", "marathon.json"));
+
+  ok(st(dir, "start-run"));
+  no(st(dir, "start-run"), 1, /Run 2026-12-07 \(adopt\/2026-12-07\) is not finished – `.*resume` goes on with it/);
+});
+
+test("a second run of the day does not take a name whose question store exists", () => {
+  const dir = monorepo();
+  write(dir, STORE, "{}\n");
+  commit(dir, "a merged run");
+  assert.match(ok(st(dir, "start-run")), /RUN {10}2026-12-07-2 → adopt\/2026-12-07-2/);
+});
+
+test("a broken state is never overwritten, a stale lock is broken, a live one is waited for", () => {
+  const dir = monorepo();
+  write(dir, ".claude/state/adopt-marathon.json", "{ half");
+  for (const args of [["start-run"], ["status"], ["finish", "--reason", "x"]]) {
+    no(st(dir, ...args), 1, /adopt-marathon\.json is invalid[^]*never overwritten/);
+  }
+  no(planner(dir), 1, /is invalid/);
+  assert.equal(readFileSync(stateFile(dir), "utf8"), "{ half");
+  rmSync(stateFile(dir));
+
+  const lock = `${stateFile(dir)}.lock`;
+  write(dir, ".claude/state/adopt-marathon.json.lock", JSON.stringify({ pid: process.pid, host: hostname(), at: NOON }));
+  no(st(dir, "start-run"), 1, /locked by another writer[^]*when no adopt-state\.ts is running/);
+  const old = new Date(Date.now() - 3_600_000);
+  utimesSync(lock, old, old);
+  assert.match(ok(st(dir, "start-run")), /stale lock .*adopt-marathon\.json\.lock.* – broken/);
+  assert.ok(!existsSync(lock));
+
+  write(dir, ".claude/state/adopt-marathon-lease.json.lock", JSON.stringify({ pid: process.pid, host: hostname(), at: NOON }));
+  no(st(dir, "resume", "--caller", "claude-code:a"), 1, /adopt-marathon-lease\.json is locked[^]*when no adopt-state\.ts is running/);
+});
+
+test("marathon-state.ts start-run is refused while an adopt run is running, not while one waits", () => {
+  const dir = monorepo();
+  write(dir, "docs/stories/ST-001-demo.md", "---\nid: ST-001\ntitle: Demo\ntype: chore\nstatus: ready\npriority: should\nsize: S\n---\n\n## Task\nTidy up.\n\n## Acceptance Criteria\n\n- [x] Tidied\n");
+  commit(dir, "a story");
+  const marathon = () => script(dir, ["marathon", "scripts", "marathon-state.ts"], ["start-run"]);
+  planned_(dir, "--max-slices", "1");
+  git(dir, "switch", "-q", "main");
+  no(marathon(), 1, /adopt run 2026-12-07 is running on this checkout/);
+  git(dir, "switch", "-q", BRANCH);
+  draftSlice(dir, "shared-kernel");
+  ok(st(dir, "finish"));
+  git(dir, "switch", "-q", "main");
+  assert.match(ok(marathon()), /RUN .*marathon\/2026-12-07/);
+  git(dir, "switch", "-q", BRANCH);
+  no(st(dir, "answers-start"), 1, /story marathon 2026-12-07 .* is running/);
+});
+
+test("a layered repository is planned by concept, and what an earlier run drafted is left alone", () => {
+  const dir = project("kataster-adopt-layered-", {
+    "package.json": JSON.stringify({ name: "shop" }),
+    "src/api/orderController.ts": 'import { placeOrder } from "../services/orderService";\nexport const post = placeOrder;\n',
+    "src/services/orderService.ts": "export const placeOrder = () => 1;\n",
+    "src/api/invoiceController.ts": 'import { issueInvoice } from "../services/invoiceService";\nexport const post = issueInvoice;\n',
+    "src/services/invoiceService.ts": 'import { placeOrder } from "../services/orderService";\nexport const issueInvoice = () => placeOrder();\n',
+  });
+  ok(script(dir, ["adopt", "scripts", "repo-map.ts"]));
+  commit(dir, "map");
+  const plan = JSON.parse(ok(planner(dir, "--json")));
+  assert.deepEqual(plan.plan.slices.map((s) => [s.slug, s.kind, s.dependsOn]), [["order", "cluster", []], ["invoice", "cluster", ["order"]]]);
+  assert.equal(plan.next, "order");
+
+  const store = { ...STORE_FIXTURE, run: "2026-12-01", slices: { order: { ...STORE_FIXTURE.slices.order, builtOn: [] } }, questions: [] };
+  write(dir, "docs/domain/adoption/questions-2026-12-01.json", JSON.stringify(store));
+  assert.deepEqual(JSON.parse(ok(planner(dir, "--json"))).plan.slices.map((s) => s.slug), ["invoice"]);
+  write(dir, "docs/domain/adoption/questions-2026-12-01.json", "{}");
+  no(planner(dir), 1, /questions-2026-12-01\.json is no question store/);
+});
+
+test("nothing to adopt: the plan is stored, the run has to stop", () => {
+  const dir = project("kataster-adopt-empty-", { "package.json": JSON.stringify({ name: "empty" }) });
+  ok(st(dir, "start-run"));
+  ok(script(dir, ["adopt", "scripts", "repo-map.ts"]));
+  commit(dir, "map");
+  no(st(dir, "plan"), 3, /LEFT {9}repository – no file found[^]*STOP {9}there is nothing to adopt/);
+  assert.match(ok(st(dir, "finish")), /FINISHED {5}2026-12-07 – there is nothing to adopt/);
+  assert.equal(readState(dir).status, "finished");
+});
+
+test("adopt-state.ts is the only code that writes the state", () => {
+  const files = (dir) => readdirSync(join(root, dir), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(ts|mjs)$/.test(entry.name))
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => !path.includes("node_modules"));
+  const payload = [".claude/lib", ".claude/hooks", ".claude/skills", ".opencode"].flatMap(files);
+  const using = (pattern) => payload.filter((path) => pattern.test(readFileSync(path, "utf8"))).map((path) => path.slice(root.length + 1).replaceAll("\\", "/")).sort();
+  const library = ".claude/lib/adopt-marathon.ts";
+  const writer = ".claude/skills/adopt/scripts/adopt-state.ts";
+  assert.deepEqual(using(/\bwriteAdoptState\(/), [library, writer]);
+  assert.deepEqual(using(/\bupdateAdoptState(?:<T>)?\(/), [library, writer]);
+  // Who else names the file only reads it.
+  assert.deepEqual(using(/\bADOPT_STATE_FILE\b/), [library, ".claude/lib/lease.ts", writer, ".claude/skills/marathon/scripts/marathon-state.ts"]);
+  assert.doesNotMatch(readFileSync(join(root, ".claude/skills/marathon/scripts/marathon-state.ts"), "utf8"), /(?:write\w*|renameSync|rmSync)\([^)]*ADOPT_STATE_FILE/);
 });
