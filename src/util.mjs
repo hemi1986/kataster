@@ -108,3 +108,8 @@ export function relativeDisplay(root, path) {
 }
 
 export { join };
+
+/** The rule of a `glossary` path – keep it in step with `validGlossaryPath` in `.claude/lib/config.ts`. */
+export function validGlossaryPath(entry) {
+  return !/^([/\\~]|[A-Za-z]:)/.test(entry) && !entry.split(/[/\\]/).includes("..");
+}

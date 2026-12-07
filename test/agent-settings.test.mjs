@@ -40,6 +40,7 @@ const SHIPPED = {
   "acceptance-tester": ["sonnet", "high"],
   "domain-architect": ["opus", "high"],
   "repo-analyst": ["opus", "high"],
+  "slice-drafter": ["opus", "high"],
   researcher: ["sonnet", "medium"],
   "ux-designer": ["sonnet", "medium"],
 };

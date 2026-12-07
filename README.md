@@ -402,6 +402,7 @@ The Claude Code agents run on their own model and effort level, **not** on the o
 | `acceptance-tester` | `sonnet` | `high` | A gate too: checks that each test really checks its scenario |
 | `domain-architect` | `opus` | `high` | Model and ADR decisions; a mistake runs through every later story |
 | `repo-analyst` | `opus` | `high` | Brownfield analysis; a wrong finding ends up in the domain draft |
+| `slice-drafter` | `opus` | `high` | Drafts a slice of an adopt marathon; a mistake runs through every later slice |
 | `researcher` | `sonnet` | `medium` | Searches and summarises to a brief |
 | `ux-designer` | `sonnet` | `medium` | Proposals on request, never a gate |
 
@@ -421,7 +422,7 @@ the family of the session's model runs on the session's version. Use a full mode
 ```
 
 Only `model` (`sonnet`, `opus`, `haiku`, `fable`, `inherit` or a full model ID) and `effort` (`low`, `medium`,
-`high`, `xhigh`, `max`) of the seven shipped agents can be set; prompts, tools and hooks stay as shipped. The
+`high`, `xhigh`, `max`) of the eight shipped agents can be set; prompts, tools and hooks stay as shipped. The
 installer writes the two values into the agent's frontmatter and records the hash of the file as written, so an
 upgrade reports no conflict, and removing the entry gives the shipped file back. An invalid entry is ignored with a
 note, and `doctor` fails on it; `doctor` also warns when `project.json` and an installed agent differ – run

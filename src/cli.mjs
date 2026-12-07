@@ -6,7 +6,7 @@ import { stdin, stdout } from "node:process";
 import { agentSettingProblems, AGENT_KEYS, frontmatterValue, validSettings } from "./agent-settings.mjs";
 import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, shippedAgents, toolingInstall, toolingManager, VERSION } from "./install.mjs";
 import { buildProfile, detectProject } from "./detect.mjs";
-import { readJson, write } from "./util.mjs";
+import { readJson, validGlossaryPath, write } from "./util.mjs";
 import { formatToolIgnoreHint, toolIgnoreGaps } from "./tool-ignores.mjs";
 import { claudeShadowed, consequence, earlierConfigs, overridden, readConfig, rulesOf, shadowed, TARGET_CONFIG } from "./permissions.mjs";
 
@@ -470,11 +470,6 @@ function validStoryBranch(raw) {
   if (typeof raw !== "string") return false;
   const parts = raw.split("{story}");
   return parts.length === 2 && parts.every((p) => /^[A-Za-z0-9._/-]*$/.test(p)) && !/\.\.|\/\/|^[/.-]|\/\.|\.lock(\/|$)|[/.]$/.test(raw);
-}
-
-/** The rule of a `glossary` path – keep it in step with `validGlossaryPath` in `.claude/lib/config.ts`. */
-function validGlossaryPath(entry) {
-  return !/^([/\\~]|[A-Za-z]:)/.test(entry) && !entry.split(/[/\\]/).includes("..");
 }
 
 /**

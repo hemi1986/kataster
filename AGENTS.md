@@ -134,7 +134,9 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   one line and a superseded, rejected or deprecated one is left out (counted) unless the story names it; the data model
   is the block of the story's aggregate, found by the ID in a `##`–`####` heading (both layouts of the templates). The
   glossary files are `glossary` in `project.json` (`glossaryPaths` in `lib/config.ts`, default `["CONTEXT.md"]`; the
-  pack and `check-language.ts` read them all); `doctor` has a copy of the path rule in `src/cli.mjs` – change both.
+  pack and `check-language.ts` read them all); the installer and `doctor` have a copy of the path rule in `src/util.mjs` –
+  change both. The OpenCode `slice-drafter` names the glossary files in its `edit` rules, so the installer writes the list
+  into that file (`drafterGlossary`); a changed `glossary` reaches it with `upgrade`.
 - **Query:** `q` (`domain-model/scripts/q.ts`, `kataster q …`) answers from the discovery files; `lib/query.ts` holds the pure
   parts (a `QueryData` in, text and the same content as data out) and the script is the only reader of files. Read-only
   and index-free: every call parses the files again, so there is nothing to invalidate. One renderer per kind of element –

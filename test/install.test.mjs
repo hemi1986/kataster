@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ALLOW, OPENCODE_ALLOW, PKG, toolingInstall, toolingManager } from "../src/install.mjs";
-import { isOwnRule } from "../src/permissions.mjs";
+import { isOwnRule, matches } from "../src/permissions.mjs";
 import { parseJsonc, sha } from "../src/util.mjs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -68,6 +68,8 @@ test("installs the workflow into an existing repository", () => {
     ".claude/lib/discovery.ts",
     ".claude/agents/repo-analyst.md",
     ".opencode/agents/repo-analyst.md",
+    ".claude/agents/slice-drafter.md",
+    ".opencode/agents/slice-drafter.md",
     ".opencode/commands/adopt.md",
     ".opencode/commands/backlog.md",
     ".opencode/commands/shape.md",
@@ -838,4 +840,159 @@ test("an upgrade removes the npm lock file once the project installs with pnpm",
   assert.equal(second.code, 0, second.out);
   assert.equal(read(kept, lock), "{}\n");
   assert.doesNotMatch(second.out, /(conflict|remove)\s+\.claude\/package-lock\.json/);
+});
+
+// --------------------------------------------------------------------------
+// The agents of the adopt marathon: what they may write, in both harnesses
+// --------------------------------------------------------------------------
+/** A project with the hooks able to run: `path-guard.ts --draft` reads the profile through `yaml`. */
+function installedForHooks(profile) {
+  const dir = repo({ "package.json": "{}", ...(profile ? { ".claude/project.json": JSON.stringify(profile) } : {}) });
+  const result = run(["init", dir, "--yes", "--no-install"]);
+  assert.equal(result.code, 0, result.out);
+  cpSync(resolve(here, "..", ".claude", "node_modules", "yaml"), join(dir, ".claude", "node_modules", "yaml"), { recursive: true });
+  return dir;
+}
+
+/** Runs the agent's own `PreToolUse` hook line for a write of `path`: true when the write goes through. */
+function hookAllows(dir, agent, path) {
+  const command = /^ +command: '(.*)'$/m.exec(read(dir, `.claude/agents/${agent}.md`))?.[1];
+  assert.ok(command, `${agent} has no hook line`);
+  const [, script, args] = /^node "\$CLAUDE_PROJECT_DIR\/([^"]+)" (.+)$/.exec(command);
+  const r = spawnSync(process.execPath, [join(dir, script), ...args.split(" ")], {
+    cwd: dir,
+    encoding: "utf8",
+    input: JSON.stringify({ cwd: dir, tool_name: "Write", tool_input: { file_path: path } }),
+  });
+  assert.ok(r.status === 0 || r.status === 2, `${path}: ${r.stderr}`);
+  return r.status === 0;
+}
+
+/** The effect of an OpenCode agent's own rules: the last match wins; `undefined` when none matches. */
+function openCodeEffect(dir, agent, action, resource) {
+  const rules = [...read(dir, `.opencode/agents/${agent}.md`).matchAll(/^  - action: (\S+)\n    resource: (.+)\n    effect: (\S+)$/gm)]
+    .map(([, act, res, effect]) => ({ act, res: res.startsWith('"') ? JSON.parse(res) : res, effect }));
+  assert.ok(rules.length, `${agent} has no rules`);
+  return rules.findLast((rule) => rule.act === action && matches(rule.res, resource))?.effect;
+}
+
+const DRAFT_PATHS = {
+  "CONTEXT.md": true,
+  "docs/domain/events.yaml": true,
+  "docs/domain/event-storming.md": true,
+  "docs/domain/context-map.as-is.md": true,
+  "docs/architecture/data-model.md": true,
+  "docs/engineering/conventions.md": true,
+  "docs/product/vision.md": true,
+  "docs/adr/0007-clock.md": true,
+  "libs/billing/invoicing/AGENTS.md": true,
+  "apps/shop/CLAUDE.md": true,
+  "docs/adr/AGENTS.md": true,
+  ".claude/rules/order.md": true,
+  ".kataster/adopt/2026-12-07/order/report.json": true,
+  "src/services/orderService.ts": false,
+  "test/order.test.ts": false,
+  "package.json": false,
+  "AGENTS.md": false,
+  "CLAUDE.md": false,
+  ".claude/CLAUDE.md": false,
+  ".claude/rules/deep/order.md": false,
+  "libs/.cache/AGENTS.md": false,
+  ".claude/project.json": false,
+  ".kataster/backup/AGENTS.block.md": false,
+  "docs/adr/README.md": false,
+  "docs/adr/0007-clock/notes.md": false,
+  "docs/domain/context-map.md": false,
+  "docs/domain/gap-register.md": false,
+  "docs/domain/adoption/questions-2026-12-07.json": false,
+  "docs/stories/ST-001-order.md": false,
+  "docs/stories/AGENTS.md": false,
+  "docs/architecture/boundaries.yaml": false,
+  "docs/architecture/repo-map.json": false,
+  "docs/engineering/checks.yaml": false,
+};
+
+test("slice-drafter: isDraftPath, the Claude Code hook and the OpenCode rules give the same verdict", async () => {
+  const dir = installedForHooks();
+  const { isDraftPath } = await import("../.claude/lib/adopt-marathon.ts");
+  assert.ok(Object.keys(DRAFT_PATHS).length >= 20);
+  for (const [path, allowed] of Object.entries(DRAFT_PATHS)) {
+    assert.equal(isDraftPath(path, ["CONTEXT.md"]), allowed, `isDraftPath: ${path}`);
+    assert.equal(hookAllows(dir, "slice-drafter", path), allowed, `path-guard --draft: ${path}`);
+    assert.equal(openCodeEffect(dir, "slice-drafter", "edit", path), allowed ? "allow" : "deny", `OpenCode: ${path}`);
+  }
+  // Outside the repository.
+  for (const path of ["../elsewhere/AGENTS.md", "/etc/AGENTS.md"]) {
+    assert.equal(hookAllows(dir, "slice-drafter", path), false, path);
+    assert.equal(openCodeEffect(dir, "slice-drafter", "edit", path), "deny", path);
+  }
+});
+
+test("slice-drafter: no subagent, question or web in either harness, and in OpenCode only its own commands", () => {
+  const dir = repo({ "package.json": "{}" });
+  assert.equal(run(["init", dir, "--yes", "--no-install"]).code, 0);
+  assert.match(read(dir, ".claude/agents/slice-drafter.md"), /^tools: Read, Glob, Grep, Write, Edit, Bash$/m);
+  const effect = (action, resource) => openCodeEffect(dir, "slice-drafter", action, resource);
+  for (const action of ["subagent", "question", "webfetch", "websearch", "skill"]) assert.equal(effect(action, "anything"), "deny", action);
+  for (const command of [
+    "node .claude/skills/adopt/scripts/adopt-draft.ts start order",
+    "node .claude/skills/domain-model/scripts/q.ts term Order",
+    "node .claude/skills/event-storming/scripts/validate-events.ts",
+    "git log --oneline -5", "git diff", "git status",
+  ]) assert.equal(effect("shell", command), "allow", command);
+  for (const command of ["git commit -m x", "git reset --hard", "rm -rf src", "node scripts/seed.mjs", "npm test"]) {
+    assert.equal(effect("shell", command), "deny", command);
+  }
+  for (const path of [".claude/agents/slice-drafter.md", ".opencode/agents/slice-drafter.md"]) {
+    const text = read(dir, path);
+    for (const needle of ["adopt-draft.ts start <slug>", "--revise", "revise.json", ".claude/skills/adopt/SKILL.md", ".claude/skills/adopt/DRAFT.md", "adopt-draft.ts report <slug> --file", "verbatim"]) {
+      assert.ok(text.includes(needle), `${path} lacks ${needle}`);
+    }
+  }
+  const body = (path) => read(dir, path).split("\n---\n")[1];
+  for (const agent of ["slice-drafter", "repo-analyst"]) assert.equal(body(`.claude/agents/${agent}.md`), body(`.opencode/agents/${agent}.md`), agent);
+});
+
+test("repo-analyst may write its report below .kataster/adopt/ and nowhere else, in both harnesses", () => {
+  const dir = installedForHooks();
+  const paths = {
+    ".kataster/adopt/2026-12-07/order/evidence/language.md": true,
+    ".kataster/backup/AGENTS.block.md": false,
+    ".kataster/adopt/../../src/a.ts": false,
+    "CONTEXT.md": false,
+    "docs/domain/events.yaml": false,
+    "src/index.ts": false,
+    "libs/billing/AGENTS.md": false,
+  };
+  for (const [path, allowed] of Object.entries(paths)) {
+    assert.equal(hookAllows(dir, "repo-analyst", path), allowed, `hook: ${path}`);
+    // OpenCode judges the resolved path, so a "\.\." never reaches its rules.
+    if (!path.includes("..")) assert.equal(openCodeEffect(dir, "repo-analyst", "edit", path), allowed ? "allow" : "deny", `OpenCode: ${path}`);
+  }
+  assert.match(read(dir, ".claude/agents/repo-analyst.md"), /^tools: Read, Glob, Grep, Bash, Write$/m);
+  for (const path of [".claude/agents/repo-analyst.md", ".opencode/agents/repo-analyst.md"]) {
+    const text = read(dir, path).replace(/\s+/g, " ");
+    assert.match(text, /\*\*You never write\.\*\*/, path);
+    assert.match(text, /when the task names a report file below `\.kataster\/adopt\/`, write the report there with the Write tool and answer with one line\. Never write anything else\./, path);
+  }
+});
+
+test("slice-drafter: the OpenCode rules name the project's glossary files, and an upgrade follows a change", async () => {
+  const dir = installedForHooks({ name: "demo", glossary: ["./docs/glossary.md", "libs/billing/TERMS.md", "docs/*.md", "../outside.md"] });
+  const { isDraftPath } = await import("../.claude/lib/adopt-marathon.ts");
+  const glossary = ["docs/glossary.md", "libs/billing/TERMS.md"];
+  for (const path of [...glossary, "CONTEXT.md", "docs/other.md"]) {
+    const allowed = isDraftPath(path, glossary);
+    assert.equal(hookAllows(dir, "slice-drafter", path), allowed, `hook: ${path}`);
+    assert.equal(openCodeEffect(dir, "slice-drafter", "edit", path), allowed ? "allow" : "deny", `OpenCode: ${path}`);
+  }
+  const key = ".opencode/agents/slice-drafter.md";
+  assert.equal(json(dir, ".claude/install.json").files[key], sha(read(dir, key)));
+
+  // Back to the default: the shipped file, without a conflict.
+  writeFileSync(join(dir, ".claude/project.json"), JSON.stringify({ ...json(dir, ".claude/project.json"), glossary: undefined }), "utf8");
+  const upgrade = run(["upgrade", dir, "--no-install"]);
+  assert.equal(upgrade.code, 0, upgrade.out);
+  assert.doesNotMatch(upgrade.out, /conflict/i);
+  assert.equal(read(dir, key), readFileSync(resolve(here, "..", key), "utf8"));
 });

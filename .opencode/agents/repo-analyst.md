@@ -6,6 +6,9 @@ permissions:
   - action: edit
     resource: "*"
     effect: deny
+  - action: edit
+    resource: .kataster/adopt/*
+    effect: allow
   - action: shell
     resource: "*"
     effect: allow
@@ -19,7 +22,9 @@ different lens. The main session merges your findings into a domain-model draft 
 grilling.
 
 **You never write.** No files, no code, no refactors, no "quick fixes". You read, run read-only commands
-(`git log`, `git blame`, `rg`, `find`, test runners that only read) and report.
+(`git log`, `git blame`, `rg`, `find`, test runners that only read) and report. One exception: when the task names a
+report file below `.kataster/adopt/`, write the report there with the Write tool and answer with one line. Never
+write anything else.
 
 **Stay inside the slice.** The main session gives you a package path (or the whole repository when it is small)
 and may give you `docs/architecture/repo-map.md`. Use the map for package boundaries, dependencies and consumers
