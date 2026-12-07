@@ -245,7 +245,8 @@
           "key": "B",
           "answer": "Unclear for now: `AGG-Order` becomes `unresolved` and the hotspot stays open.",
           "consequence": "No story on this aggregate can become ready until it is decided.",
-          "keepsDraft": false
+          "keepsDraft": false,
+          "keepsOpen": true
         },
         {
           "key": "C",

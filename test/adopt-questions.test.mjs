@@ -209,6 +209,41 @@ test("questionState: a question with a hotspot is as open as its hotspot", () =>
   assert.equal(questionState({ ...applied, withdrawn: { at: NOW, reason: "moot" } }, closed), "withdrawn");
 });
 
+test("still unclear: an applied keepsOpen answer closes the question and leaves its hotspot open", () => {
+  const asked = apply({ "Q-003": "B" }).store;
+  assert.equal(questionState(question(asked, "Q-003"), model()), "answered", "not applied yet");
+  question(asked, "Q-003").applied = { at: NOW, commit: "4d5e6f7", changed: { ids: [], terms: [] } };
+  assert.equal(questionState(question(asked, "Q-003"), model()), "applied");
+  assert.deepEqual(consistencyErrors(asked, model(), GLOSSARY, ADRS), { errors: [], warnings: [] });
+  const document = renderDocument(asked, model(), GENERATED);
+  assert.match(document, /\nopen: 3\ntalk: 0\napplied: 1\n/);
+  assert.match(document, /## Answered\n\n- Q-003 · slice `order` – B · /);
+  assert.deepEqual(applyAnswers(asked, parseAnswers(document).answers, NOW, model()).errors, []);
+
+  // An answer typed since is not applied: the question is open again until it is.
+  const typed = structuredClone(question(asked, "Q-003"));
+  typed.answer = { form: "free", text: "the order owns them", at: "2026-12-09T09:00:00Z" };
+  assert.equal(questionState(typed, model()), "answered");
+  typed.answer = { form: "option", option: "B", text: "b", at: "2026-12-09T09:00:00Z" };
+  assert.equal(questionState(typed, model()), "answered");
+
+  // Accepting a recommended "still unclear" does the same.
+  const accepted = structuredClone(question(asked, "Q-003"));
+  accepted.recommended = "B";
+  accepted.answer = { form: "accept", option: "B", text: "ok", at: NOW };
+  assert.equal(questionState(accepted, model()), "applied");
+});
+
+test("keepsOpen is only for a question on a hotspot", () => {
+  const s = store();
+  question(s, "Q-002").options[2].keepsOpen = true;
+  assert.match(storeErrors(s).join("\n"), /Q-002: only a question on a hotspot has an option that leaves it open/);
+  const options = [{ key: "A", answer: "a", consequence: "c", keepsDraft: true, keepsOpen: true }, { key: "B", answer: "b", consequence: "d", keepsDraft: false }];
+  assert.throws(() => mergeReport(store(), "shipping", report([reportQuestion("q1", "?", { options })]), facts()), /question q1: only a question on a hotspot/);
+  const anchored = report([reportQuestion("q1", "?", { options, anchor: { hotspot: "HS-30" } })]);
+  assert.deepEqual(storeErrors(mergeReport(store(), "shipping", anchored, facts())), []);
+});
+
 test("impact: other slices, dependent questions, named elements", () => {
   const s = store();
   assert.deepEqual(impactOf(s, "Q-002"), { impact: 12, slices: ["billing"], questions: ["Q-003"], elements: 4 });
@@ -298,6 +333,7 @@ test("mergeReport: a revision adds to the slice and withdraws what became moot",
 test("mergeReport: what it refuses", () => {
   const refused = (r, expected) => assert.throws(() => mergeReport(store(), "shipping", r, facts()), expected);
   refused(report([], { slice: "other" }), /for slice 'other'/);
+  refused(report([], { result: "blocked" }), /blocked – there is nothing to merge/);
   refused(report([reportQuestion("q1", "?", { kind: "opinion" })]), /question q1: kind/);
   refused(report([reportQuestion("q1", "?", { recommended: "B" })]), /keeps the draft/);
   refused(report([reportQuestion("q1", "?", { after: ["q9"] })]), /after 'q9'/);

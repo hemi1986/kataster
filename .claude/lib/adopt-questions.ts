@@ -40,6 +40,8 @@ export interface Option {
   answer: string;
   consequence: string;
   keepsDraft: boolean;
+  /** "Still unclear": applying it closes the question and leaves its hotspot open. Only on a hotspot question. */
+  keepsOpen?: boolean;
 }
 
 export interface Anchor {
@@ -119,6 +121,8 @@ export interface ReportQuestion {
 export interface DrafterReport {
   slice: string;
   mode: "draft" | "revise";
+  /** A `blocked` report has nothing to merge. */
+  result?: "drafted" | "blocked";
   /** In a revision: Q- IDs it made moot. */
   withdrawn?: string[];
   questions: ReportQuestion[];
@@ -149,6 +153,7 @@ const questionFields: Obj = {
       answer: text,
       consequence: text,
       keepsDraft: { type: "boolean" },
+      keepsOpen: { type: "boolean" },
     }),
   },
   recommended: { type: "string", pattern: "^[A-Z]$" },
@@ -193,8 +198,11 @@ const SLICE_SCHEMA: Obj = closed(["slug", "kind", "target", "status", "commit", 
   revisions: { type: "integer", minimum: 0 },
 });
 
-/** Options of one question: unique letters, one recommendation, and only that one keeps the draft. */
-function optionErrors(where: string, question: { options: Option[]; recommended: string }): string[] {
+/**
+ * Options of one question: unique letters, one recommendation, only that one keeps the draft, and only a question on
+ * a hotspot may leave it open.
+ */
+function optionErrors(where: string, question: { options: Option[]; recommended: string; anchor: Anchor }): string[] {
   const keys = question.options.map((option) => option.key);
   const errors: string[] = [];
   if (new Set(keys).size !== keys.length) errors.push(`${where}: two options have the same letter`);
@@ -202,6 +210,9 @@ function optionErrors(where: string, question: { options: Option[]; recommended:
   const keeps = question.options.filter((option) => option.keepsDraft).map((option) => option.key);
   if (keeps.length !== 1 || keeps[0] !== question.recommended) {
     errors.push(`${where}: exactly the recommended option keeps the draft (keepsDraft)`);
+  }
+  if (!question.anchor.hotspot && question.options.some((option) => option.keepsOpen)) {
+    errors.push(`${where}: only a question on a hotspot has an option that leaves it open (keepsOpen)`);
   }
   return errors;
 }
@@ -250,6 +261,7 @@ const identity = (question: { kind: string; anchor: Anchor; question: string }):
  */
 export function mergeReport(store: QuestionStore, slug: string, report: DrafterReport, computed: SliceFacts): QuestionStore {
   if (report.slice !== slug) throw new Error(`the report is for slice '${report.slice}', not '${slug}'`);
+  if (report.result === "blocked") throw new Error(`the report of slice '${slug}' is blocked – there is nothing to merge`);
   const shape = closed(["key", ...Object.keys(questionFields)], { key: text, ...questionFields });
   const errors = report.questions.flatMap((question) => schemaErrors(question, shape).map((error) => `question ${question.key}: ${error}`));
   if (errors.length) throw new Error(errors.join("\n"));
@@ -339,11 +351,25 @@ const hotspotOf = (question: Question, model: Obj | null): Obj | undefined =>
     ? (model?.hotspots as Obj[] | undefined)?.find((hotspot) => hotspot.id === question.anchor.hotspot)
     : undefined;
 
-/** A question with a hotspot is open or closed as its hotspot is – never the other way round. */
+/** The option the answer picked, by accepting or by letter. */
+export function chosenOption(question: Question): Option | undefined {
+  const { answer } = question;
+  if (answer?.form !== "accept" && answer?.form !== "option") return undefined;
+  return question.options.find((option) => option.key === answer.option);
+}
+
+/** "Still unclear" has been applied – the answer as it stands, not one typed since. */
+const appliedAsOpen = (question: Question): boolean =>
+  !!question.applied && !!chosenOption(question)?.keepsOpen && question.answer!.at <= question.applied.at;
+
+/**
+ * A question with a hotspot is open or closed as its hotspot is – never the other way round. The one exception: an
+ * applied answer that says "still unclear" (`keepsOpen`) closes the question and leaves the hotspot open.
+ */
 export function questionState(question: Question, model: Obj | null): QuestionState {
   if (question.withdrawn) return "withdrawn";
   const hotspot = hotspotOf(question, model);
-  if (hotspot ? !isOpenHotspot(hotspot) : question.applied) return "applied";
+  if (appliedAsOpen(question) || (hotspot ? !isOpenHotspot(hotspot) : question.applied)) return "applied";
   if (!question.answer) return "open";
   return question.answer.form === "talk" ? "talk" : "answered";
 }
@@ -757,7 +783,8 @@ export function consistencyErrors(
     const where = `slice ${slice.slug}`;
     for (const id of slice.drafted.ids.filter((entry) => hotspots.has(entry))) {
       const asking = live.filter((question) => question.anchor.hotspot === id).map((question) => question.id);
-      if (asking.length === 0) errors.push(`${where}: ${id} has no question`);
+      // A hotspot that is resolved has nothing left to ask – a revision may have withdrawn its question.
+      if (asking.length === 0 && isOpenHotspot(hotspots.get(id)!)) errors.push(`${where}: ${id} has no question`);
       if (asking.length > 1) errors.push(`${where}: ${id} has more than one question (${asking.join(", ")})`);
     }
     for (const aggregate of list("aggregates")) {

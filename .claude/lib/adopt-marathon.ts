@@ -5,12 +5,19 @@
  * A draft builds on the drafts before it, so the order is upstream first and decided here, not by a model. Pure
  * functions: the repository map, the edges between its concept clusters and the resolved scopes come in, the plan
  * comes out, and the same input in any order gives the same plan. The run is the same: the state and the facts come
- * in, the next state comes out (`adopt-state.ts` is the only writer of the file). Nothing here reads a file or a
- * clock, and no function changes what it was given.
+ * in, the next state comes out (`adopt-state.ts` is the only writer of the file). So is what a draft may write and
+ * what an applied answer has to leave behind. Nothing here reads a file or a clock, and no function changes what it
+ * was given.
  */
-import { impactOf, orderQuestions, questionState, type Question, type QuestionStore } from "./adopt-questions.ts";
+import { posix } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import {
+  chosenOption, consistencyErrors, impactOf, mergeReport, orderQuestions, questionState, storeErrors,
+  type DrafterReport, type Elements, type Question, type QuestionStore,
+} from "./adopt-questions.ts";
 import { schemaErrors } from "./json-schema.ts";
 import { MarathonError } from "./marathon.ts";
+import { adrNumber, isOpenHotspot, type AdrInfo } from "./pack.ts";
 import type { RepoMap, RepoPackage } from "./repo.ts";
 import type { ClusterEdge, SliceSuggestion } from "./slices.ts";
 
@@ -953,4 +960,327 @@ export function renderSummary(state: AdoptRunState, store: QuestionStore | null,
     }
   }
   return out.join("\n");
+}
+
+// --------------------------------------------------------------------------
+// What a draft may write
+//
+// One rule for the hook that stops a write early and for the gate that nothing gets past.
+// --------------------------------------------------------------------------
+/** What a draft must not touch although it is documentation, and why. */
+const NEVER_DRAFTED: [RegExp, string][] = [
+  [/^docs\/domain\/context-map\.md$/, "the target context map is never written by an adoption"],
+  [/^docs\/stories\//, "a draft writes no stories"],
+  [/^docs\/domain\/adoption\//, "the reports and questions of the adoption are not the drafter's"],
+  [/^docs\/domain\/gap-register\.md$/, "the gap register comes with /adopt answers"],
+  [/^docs\/(?:architecture\/boundaries|engineering\/checks\.yaml$)/, "a draft adds no checks – the safety net comes with /adopt answers"],
+  [/^AGENTS\.md$/, "the root AGENTS.md holds hard conventions, and those need a confirmed rule"],
+];
+
+const DRAFTED_FILES = new Set([
+  "docs/domain/events.yaml",
+  "docs/domain/event-storming.md",
+  "docs/domain/context-map.as-is.md",
+  "docs/architecture/data-model.md",
+  "docs/engineering/conventions.md",
+  "docs/product/vision.md",
+]);
+
+const ADR_PATH = /^docs\/adr\/(\d{4}-[^/]*\.md)$/;
+
+const DRAFTED_PATTERNS = [
+  ADR_PATH,
+  // Package docs: below the root, and in no hidden directory – `.claude/CLAUDE.md` is configuration.
+  /^(?:[^./][^/]*\/)+(?:AGENTS|CLAUDE)\.md$/,
+  /^\.claude\/rules\/[^/]+\.md$/,
+  /^\.kataster\/adopt\//,
+];
+
+/** Why a draft may not write this repository-relative path; null when it may. */
+export function draftPathError(path: string, glossaryPaths: readonly string[]): string | null {
+  const file = posix.normalize(path);
+  if (posix.isAbsolute(file) || file === ".." || file.startsWith("../")) return "outside the repository";
+  const never = NEVER_DRAFTED.find(([pattern]) => pattern.test(file));
+  if (never) return never[1];
+  const allowed = DRAFTED_FILES.has(file)
+    || glossaryPaths.some((glossary) => posix.normalize(glossary) === file)
+    || DRAFTED_PATTERNS.some((pattern) => pattern.test(file));
+  return allowed ? null : "a draft changes no code, tests or configuration – only its documents";
+}
+
+export const isDraftPath = (path: string, glossaryPaths: readonly string[]): boolean => draftPathError(path, glossaryPaths) === null;
+
+/** What the hooks render after a write of `events.yaml`. */
+export const RENDERED_FILES: readonly string[] = [
+  "docs/domain/event-storming.md",
+  "docs/domain/gap-register.md",
+  "docs/stories/BACKLOG.md",
+  "docs/stories/DONE.md",
+];
+
+// --------------------------------------------------------------------------
+// The draft gate
+// --------------------------------------------------------------------------
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Obj = Record<string, any>;
+
+/** The drafter's report as it is filed. `blocked` needs only its reason. */
+export interface DraftReport extends DrafterReport {
+  report: "adopt-drafter";
+  result: "drafted" | "blocked";
+  reason?: string;
+  drafted: { ids: string[]; terms: string[]; adrs: string[]; docs: string[] };
+  hotspots: string[];
+  builtOn: string[];
+  notes?: string[];
+}
+
+const questionIds = { type: "array", items: { type: "string", pattern: "^Q-[0-9]{3,}$" } };
+
+const REPORT_SCHEMA = closed(["report", "slice", "mode", "result"], {
+  report: { const: "adopt-drafter" },
+  slice: text,
+  mode: { enum: ["draft", "revise"] },
+  result: { enum: ["drafted", "blocked"] },
+  reason: text,
+  drafted: closed(["ids", "terms", "adrs", "docs"], { ids: strings, terms: strings, adrs: strings, docs: strings }),
+  hotspots: strings,
+  builtOn: questionIds,
+  withdrawn: questionIds,
+  questions: { type: "array", items: { type: "object" } },
+  notes: strings,
+});
+
+/** The questions themselves are checked when they are merged into the store. */
+function reportErrors(raw: unknown): string[] {
+  const errors = schemaErrors(raw, REPORT_SCHEMA);
+  if (!errors.length) {
+    const report = raw as Partial<DraftReport>;
+    const required = report.result === "blocked" ? (["reason"] as const) : (["drafted", "hotspots", "builtOn", "questions"] as const);
+    errors.push(...required.filter((field) => report[field] === undefined).map((field) => `required field '${field}'`));
+  }
+  return errors.map((error) => `report: ${error}`);
+}
+
+export interface DraftFacts {
+  /** The claimed slice, or the one being revised. */
+  slug: string;
+  mode: "draft" | "revise";
+  /** The report as handed in. */
+  report: unknown;
+  startCommit: string;
+  head: string | null;
+  /** Every path that differs from the start commit, both sides of a rename; no collected metrics. */
+  changed: string[];
+  /** Of these, the `RENDERED_FILES` that hold exactly what the renderers make of the drafted model. */
+  rendered: string[];
+  glossaryPaths: string[];
+  /** The errors of `validateEvents`. */
+  invalid: string[];
+  /** `events.yaml` at the start commit and now. */
+  before: Obj | null;
+  after: Obj | null;
+  /** The entries of the glossary files as they are now. */
+  glossary: { term: string; text: string }[];
+  /** The ADRs at the start commit and now. */
+  startAdrs: AdrInfo[];
+  adrs: AdrInfo[];
+  /** `draftedAndReused` of the diff. */
+  added: Elements;
+  reused: Elements;
+  /** The store as it was before this draft. */
+  store: QuestionStore;
+}
+
+const itemsOf = (model: Obj | null, key: string): Map<string, Obj> =>
+  new Map((Array.isArray(model?.[key]) ? (model[key] as Obj[]) : []).filter(Boolean).map((item) => [String(item.id), item]));
+
+/** A missing status means `target`. */
+const isTarget = (aggregate: Obj): boolean => (aggregate.status ?? "target") === "target";
+
+const statusOfAdr = (adr: AdrInfo): string => adr.status.trim().toLowerCase();
+
+/** A draft writes `as-is` or `unresolved`, and what the user decided to be the target stays as it is. */
+function aggregateErrors(before: Obj | null, after: Obj): string[] {
+  const was = itemsOf(before, "aggregates");
+  const is = itemsOf(after, "aggregates");
+  const errors: string[] = [];
+  for (const [id, aggregate] of is) {
+    if (isDeepStrictEqual(was.get(id), aggregate) || !isTarget(aggregate)) continue;
+    const found = aggregate.status ? "is `target`" : "has no status, which means `target`";
+    errors.push(`${id} ${found} – a draft never writes a target: \`as-is\` with evidence, or \`unresolved\` with an open hotspot`);
+  }
+  for (const [id, aggregate] of was) {
+    const now = is.get(id);
+    if (aggregate.status === "target" && (!now || !isTarget(now))) {
+      errors.push(`${id} was \`target\`, a decision of the user – a draft does not change or remove it`);
+    }
+  }
+  return errors;
+}
+
+/** Only a revision that withdraws the question of a hotspot may close it. */
+function resolvedByDraft(facts: DraftFacts, report: DraftReport): string[] {
+  const was = itemsOf(facts.before, "hotspots");
+  const withdrawn = new Set(report.mode === "revise" ? report.withdrawn ?? [] : []);
+  return [...itemsOf(facts.after, "hotspots")]
+    .filter(([id, hotspot]) => !isOpenHotspot(hotspot) && (!was.has(id) || isOpenHotspot(was.get(id)!)))
+    .filter(([id]) => !facts.store.questions.some((question) => question.anchor.hotspot === id && withdrawn.has(question.id)))
+    .map(([id]) => `${id}: a draft resolves no hotspot – the answer is the user's`);
+}
+
+/** A new ADR is a proposal. A revision may reword a proposal its own slice made, nothing else that existed. */
+function adrErrors(facts: DraftFacts): string[] {
+  const own = new Set(facts.mode === "revise" ? facts.store.slices[facts.slug]?.drafted.adrs ?? [] : []);
+  return facts.changed.flatMap((path) => {
+    const file = ADR_PATH.exec(path)?.[1];
+    if (!file) return [];
+    const was = facts.startAdrs.find((adr) => adr.file === file);
+    const is = facts.adrs.find((adr) => adr.file === file);
+    if (was && !(own.has(adrNumber(file)) && statusOfAdr(was) === "proposed" && is)) {
+      return [`${path}: a draft does not change or remove an existing ADR`];
+    }
+    if (is && statusOfAdr(is) !== "proposed") return [`${path}: an ADR of a draft is \`status: proposed\` – only the user accepts`];
+    return [];
+  });
+}
+
+/**
+ * Everything that keeps a draft from being committed; empty when it may be. Run when the drafter hands in its report,
+ * so it can repair, and again when the report is merged. A `blocked` report is only checked for its shape: its draft
+ * is parked, not committed.
+ */
+export function draftErrors(facts: DraftFacts): string[] {
+  const shape = reportErrors(facts.report);
+  if (shape.length) return shape;
+  const report = facts.report as DraftReport;
+  if (report.slice !== facts.slug) {
+    return [`the report is for slice '${report.slice}', not '${facts.slug}' – a draft is one slice of the plan`];
+  }
+  if (report.mode !== facts.mode) return [`the report is of a ${report.mode}, but this is a ${facts.mode}`];
+  if (report.result === "blocked") return [];
+  if (facts.mode === "revise" && !facts.store.slices[facts.slug]) return [`slice '${facts.slug}' has no draft to revise`];
+
+  const errors: string[] = [];
+  if (facts.head !== facts.startCommit) {
+    errors.push(`HEAD is '${facts.head ?? "?"}', not the slice's start commit ${facts.startCommit} – the drafter commits nothing`);
+  }
+  for (const path of facts.changed) {
+    if (RENDERED_FILES.includes(path) && facts.rendered.includes(path)) continue;
+    const why = draftPathError(path, facts.glossaryPaths);
+    if (why) errors.push(`${path}: ${why}`);
+  }
+  errors.push(...facts.invalid.map((error) => `events.yaml is not valid: ${error}`));
+  // An unreadable model is named by the validation; it says nothing about what was removed.
+  if (facts.after) errors.push(...aggregateErrors(facts.before, facts.after), ...resolvedByDraft(facts, report));
+  errors.push(...adrErrors(facts));
+
+  const previous = facts.mode === "revise" ? facts.store.slices[facts.slug]?.drafted : undefined;
+  const newAdrs = facts.adrs.filter((adr) => !facts.startAdrs.some((was) => was.file === adr.file)).map((adr) => adrNumber(adr.file));
+  const claims: [string, string[], string[]][] = [
+    ["the ID", report.drafted.ids, [...facts.added.ids, ...(previous?.ids ?? [])]],
+    ["the hotspot", report.hotspots, [...facts.added.ids, ...(previous?.ids ?? [])]],
+    ["the term", report.drafted.terms, [...facts.added.terms, ...(previous?.terms ?? [])]],
+    ["the ADR", report.drafted.adrs, [...newAdrs, ...(previous?.adrs ?? [])]],
+    ["the document", report.drafted.docs, [...facts.changed, ...(previous?.docs ?? [])]],
+  ];
+  for (const [what, claimed, found] of claims) {
+    errors.push(...claimed.filter((name) => !found.includes(name)).map((name) => `the report claims ${what} '${name}', which the diff does not contain`));
+  }
+
+  const asked = new Set(facts.store.questions.filter((question) => question.slice === facts.slug).map((question) => question.anchor.hotspot));
+  const hotspots = itemsOf(facts.after, "hotspots");
+
+  // The questions are checked in the store they would make.
+  let trial: QuestionStore;
+  try {
+    trial = mergeReport(facts.store, facts.slug, report, {
+      kind: "package",
+      target: facts.slug,
+      commit: facts.startCommit,
+      at: facts.startCommit,
+      drafted: { ids: facts.added.ids, terms: facts.added.terms, adrs: newAdrs, docs: report.drafted.docs },
+      reused: facts.reused,
+      builtOn: report.builtOn,
+    });
+  } catch (error) {
+    return [...errors, ...(error as Error).message.split("\n")];
+  }
+  for (const question of report.questions) {
+    const id = question.anchor.hotspot;
+    const hotspot = id && !asked.has(id) ? hotspots.get(id) : undefined;
+    if (hotspot && !isOpenHotspot(hotspot)) errors.push(`question ${question.key}: ${id} is resolved – a question needs an open hotspot`);
+  }
+  errors.push(...storeErrors(trial));
+  if (!facts.invalid.length) {
+    // The drafter knows its questions by their key, not by the ID the trial gave them.
+    const keys = new Map(trial.questions
+      .filter((question) => !facts.store.questions.some((known) => known.id === question.id))
+      .map((question) => [question.id, report.questions.find((entry) => entry.question === question.question)?.key]));
+    // A revision may rename what a later slice still asks about: the ripple marks that slice and its turn comes.
+    const slices = Object.keys(trial.slices);
+    const later = new Set(facts.mode === "revise" ? slices.slice(slices.indexOf(facts.slug) + 1) : []);
+    const waits = (error: string): boolean =>
+      error.endsWith("does not exist") && trial.questions.some((question) => later.has(question.slice) && error.startsWith(`${question.id}:`));
+    errors.push(...consistencyErrors(trial, facts.after ?? {}, facts.glossary, facts.adrs).errors
+      .filter((error) => !waits(error))
+      .map((error) => error.replace(/^Q-\d+/, (id) => (keys.get(id) ? `question ${keys.get(id)}` : id))));
+  }
+  return errors;
+}
+
+// --------------------------------------------------------------------------
+// An applied answer
+// --------------------------------------------------------------------------
+export interface AppliedFacts {
+  question: Question;
+  /** `events.yaml` at `HEAD` and as the answer left it. */
+  before: Obj | null;
+  after: Obj | null;
+  /** The glossary entries and the ADRs as the answer left them. */
+  glossary: { term: string; text: string }[];
+  adrs: AdrInfo[];
+}
+
+/**
+ * Has applying an answer done what it says? The anchor is closed – or, for "still unclear", the hotspot is still
+ * open – and an aggregate became `target` only through a boundary question that names it and an answer that is not
+ * the draft's own reading.
+ */
+export function appliedErrors(facts: AppliedFacts): string[] {
+  const { question } = facts;
+  const { id, answer } = question;
+  if (question.withdrawn) return [`${id}: it was withdrawn – there is nothing to apply`];
+  if (!answer) return [`${id}: there is no answer to apply`];
+  if (answer.form === "talk") return [`${id}: 'talk' is no answer yet – it goes to the live round`];
+
+  const errors: string[] = [];
+  const option = chosenOption(question);
+  const { hotspot, term, adr } = question.anchor;
+  if (hotspot) {
+    const found = itemsOf(facts.after, "hotspots").get(hotspot);
+    if (!found) errors.push(`${id}: ${hotspot} is gone from events.yaml – a hotspot stays, open or resolved`);
+    else if (option?.keepsOpen) {
+      if (!isOpenHotspot(found)) errors.push(`${id}: option ${option.key} leaves ${hotspot} open – it must not be resolved`);
+    } else if (isOpenHotspot(found)) errors.push(`${id}: ${hotspot} is still open – set \`status: resolved\` and its resolution`);
+  }
+  if (term && facts.glossary.some((entry) => entry.term === term && entry.text.includes("[OPEN]"))) {
+    errors.push(`${id}: the term '${term}' is still marked [OPEN]`);
+  }
+  if (adr) {
+    const found = facts.adrs.find((entry) => adrNumber(entry.file) === adr);
+    if (!found) errors.push(`${id}: ADR ${adr} is gone – a decision against it is \`status: rejected\``);
+    else if (statusOfAdr(found) === "proposed") errors.push(`${id}: ADR ${adr} is still proposed`);
+  }
+
+  const was = itemsOf(facts.before, "aggregates");
+  for (const [aggregate, now] of itemsOf(facts.after, "aggregates")) {
+    const before = was.get(aggregate);
+    if (!isTarget(now) || (before && isTarget(before))) continue;
+    const chosen = question.kind === "boundary" && question.affects.ids.includes(aggregate) && !option?.keepsDraft && !option?.keepsOpen;
+    if (!chosen) {
+      errors.push(`${id}: ${aggregate} became \`target\` – only a boundary answer that names it and that the user chose does that`);
+    }
+  }
+  return errors;
 }

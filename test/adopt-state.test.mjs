@@ -1,4 +1,4 @@
-/** The run of the adopt marathon: its state and transitions, as pure functions. */
+/** The run of the adopt marathon: its state and transitions, the draft gate and applied answers, as pure functions. */
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -374,4 +374,323 @@ test("the shared parts of the story marathon take the adopt run's names", () => 
   assert.match(lease.ADOPT_STATE_FILE, /state[\\/]adopt-marathon\.json$/);
   assert.match(lease.ADOPT_LEASE_FILE, /state[\\/]adopt-marathon-lease\.json$/);
   assert.match(lease.ADOPT_REPORTS_DIR, /state[\\/]adopt-marathon-reports$/);
+});
+
+// --------------------------------------------------------------------------
+// What a draft may write, the draft gate and applied answers
+// --------------------------------------------------------------------------
+const GLOSSARY_PATHS = ["CONTEXT.md", "./docs/glossary.md"];
+
+test("isDraftPath: the documents of a draft, and nothing else", () => {
+  const allowed = [
+    "CONTEXT.md", "docs/glossary.md", "docs/domain/events.yaml", "docs/domain/event-storming.md",
+    "docs/domain/context-map.as-is.md", "docs/architecture/data-model.md", "docs/engineering/conventions.md",
+    "docs/product/vision.md", "docs/adr/0007-clock.md", "libs/billing/invoicing/AGENTS.md", "apps/shop/CLAUDE.md",
+    ".claude/rules/order.md", ".kataster/adopt/2026-12-07/order/report.json",
+  ];
+  for (const path of allowed) assert.equal(a.draftPathError(path, GLOSSARY_PATHS), null, path);
+
+  const refusals = [
+    ["src/services/orderService.ts", /no code, tests or configuration/],
+    ["test/order.test.ts", /no code, tests or configuration/],
+    ["package.json", /no code, tests or configuration/],
+    [".claude/project.json", /no code, tests or configuration/],
+    [".claude/CLAUDE.md", /no code, tests or configuration/],
+    [".claude/rules/deep/order.md", /no code, tests or configuration/],
+    ["CLAUDE.md", /no code, tests or configuration/],
+    ["docs/adr/README.md", /no code, tests or configuration/],
+    ["docs/architecture/repo-map.json", /no code, tests or configuration/],
+    ["libs/AGENTS.md/../../src/a.ts", /no code, tests or configuration/],
+    ["docs/domain/context-map.md", /target context map is never written/],
+    ["docs/stories/ST-001-order.md", /writes no stories/],
+    ["docs/stories/AGENTS.md", /writes no stories/],
+    ["docs/domain/adoption/questions-2026-12-07.json", /not the drafter's/],
+    ["docs/domain/gap-register.md", /comes with \/adopt answers/],
+    ["docs/architecture/boundaries.yaml", /adds no checks/],
+    ["docs/architecture/boundaries-baseline.json", /adds no checks/],
+    ["docs/engineering/checks.yaml", /adds no checks/],
+    ["AGENTS.md", /root AGENTS\.md holds hard conventions/],
+    ["../elsewhere/AGENTS.md", /outside the repository/],
+    ["/etc/AGENTS.md", /outside the repository/],
+  ];
+  for (const [path, pattern] of refusals) {
+    assert.match(a.draftPathError(path, GLOSSARY_PATHS) ?? "allowed", pattern, path);
+    assert.equal(a.isDraftPath(path, GLOSSARY_PATHS), false, path);
+  }
+  // A glossary entry opens no door that is shut.
+  assert.equal(a.isDraftPath("docs/stories/glossary.md", ["docs/stories/glossary.md"]), false);
+});
+
+const START_MODEL = {
+  bounded_contexts: [{ id: "BC-Kernel" }],
+  aggregates: [{ id: "AGG-Plan", status: "target" }],
+  hotspots: [],
+};
+const ORDER = { id: "AGG-Order", context: "BC-Ordering", status: "as-is", evidence: ["orderRepository.save"] };
+const HS = { id: "HS-12", question: "Who owns the lines?", refs: ["AGG-Order"] };
+const drafterQuestion = (key, extra = {}) => ({
+  key, kind: "boundary", question: "Does an order own its lines?",
+  evidence: [{ ref: "src/repositories/orderRepository.ts:44" }],
+  options: [
+    { key: "A", answer: "It does.", consequence: "The draft stays.", keepsDraft: true },
+    { key: "B", answer: "Unclear for now.", consequence: "The hotspot stays open.", keepsDraft: false, keepsOpen: true },
+  ],
+  recommended: "A", affects: { ids: ["AGG-Order"], terms: ["Order"] }, anchor: { hotspot: "HS-12" }, after: [],
+  ...extra,
+});
+
+/** A draft of one slice that passes the gate. */
+function draft() {
+  return {
+    slug: "order",
+    mode: "draft",
+    report: {
+      report: "adopt-drafter", slice: "order", mode: "draft", result: "drafted",
+      drafted: { ids: ["BC-Ordering", "AGG-Order"], terms: ["Order"], adrs: ["0007"], docs: ["libs/billing/order/AGENTS.md"] },
+      hotspots: ["HS-12"], builtOn: [], withdrawn: [],
+      questions: [
+        drafterQuestion("q1"),
+        drafterQuestion("q2", {
+          kind: "architecture", question: "Is the clock a decision?", anchor: { adr: "0007" }, affects: { ids: [], terms: [] },
+          options: [
+            { key: "A", answer: "yes", consequence: "stays", keepsDraft: true },
+            { key: "B", answer: "no", consequence: "goes", keepsDraft: false },
+          ],
+        }),
+      ],
+      notes: [],
+    },
+    startCommit: "c0",
+    head: "c0",
+    changed: [
+      "CONTEXT.md", "docs/domain/events.yaml", "docs/adr/0007-clock.md", "libs/billing/order/AGENTS.md",
+      "docs/stories/BACKLOG.md",
+    ],
+    rendered: ["docs/stories/BACKLOG.md"],
+    glossaryPaths: ["CONTEXT.md"],
+    invalid: [],
+    before: structuredClone(START_MODEL),
+    after: {
+      bounded_contexts: [{ id: "BC-Kernel" }, { id: "BC-Ordering" }],
+      aggregates: [{ id: "AGG-Plan", status: "target" }, { ...ORDER }],
+      hotspots: [{ ...HS }],
+    },
+    glossary: [{ term: "Order", text: "**Order**:\nWhat a customer places." }],
+    startAdrs: [{ file: "0001-events.md", title: "Events", status: "accepted" }],
+    adrs: [{ file: "0001-events.md", title: "Events", status: "accepted" }, { file: "0007-clock.md", title: "Clock", status: "proposed" }],
+    added: { ids: ["BC-Ordering", "AGG-Order", "HS-12"], terms: ["Order"] },
+    reused: { ids: [], terms: [] },
+    store: { version: 1, run: "2026-12-07", branch: "adopt/2026-12-07", base: "main", slices: {}, questions: [] },
+  };
+}
+
+function gate(change = () => {}) {
+  const facts = draft();
+  change(facts);
+  return a.draftErrors(frozen(facts)).join("\n");
+}
+const touches = (path) => (f) => f.changed.push(path);
+
+test("draftErrors: a clean draft passes, and so does a package doc three directories deep", () => {
+  assert.equal(gate(), "");
+  assert.equal(gate(touches("apps/shop/modules/order/AGENTS.md")), "");
+});
+
+test("draftErrors: every hard rule of the brief has its error", () => {
+  const rules = {
+    "no production code": [touches("src/services/orderService.ts"), /^src\/services\/orderService\.ts: a draft changes no code, tests or configuration/],
+    "no tests": [touches("test/order.test.ts"), /^test\/order\.test\.ts: a draft changes no code, tests or configuration/],
+    "no checks": [touches("docs/engineering/checks.yaml"), /checks\.yaml: a draft adds no checks/],
+    "never target": [(f) => (f.after.aggregates[1].status = "target"), /AGG-Order is `target` – a draft never writes a target/],
+    "never target, not by omission": [(f) => delete f.after.aggregates[1].status, /AGG-Order has no status, which means `target`/],
+    "as-is with evidence, or the validation is red": [(f) => (f.invalid = ["AGG-Order: status 'as-is' needs evidence"]), /events\.yaml is not valid: AGG-Order: status 'as-is' needs evidence/],
+    "unresolved has an open hotspot with a question": [(f) => {
+      f.after.aggregates[1].status = "unresolved";
+      f.after.hotspots[0].refs = [];
+    }, /slice order: AGG-Order is unresolved and has no open hotspot with a question/],
+    "no inference as a fact: a hotspot has a question": [(f) => f.report.questions.shift(), /slice order: HS-12 has no question/],
+    "no inference as a fact: a question has evidence": [(f) => (f.report.questions[0].evidence = []), /question q1: evidence/],
+    "no inference as a fact: an [OPEN] term has a question": [(f) => (f.glossary[0].text += " [OPEN]"), /term 'Order' is \[OPEN\] and has no question/],
+    "no inference as a fact: an ADR is a proposal": [(f) => (f.adrs[1].status = "accepted"), /0007-clock\.md: an ADR of a draft is `status: proposed`/],
+    "no inference as a fact: a hotspot is not resolved": [(f) => (f.after.hotspots[0].status = "resolved"), /HS-12: a draft resolves no hotspot/],
+    "one slice": [(f) => (f.report.slice = "billing"), /for slice 'billing', not 'order' – a draft is one slice of the plan/],
+    "no stories": [touches("docs/stories/ST-001-order.md"), /a draft writes no stories/],
+    "never the target map": [touches("docs/domain/context-map.md"), /the target context map is never written/],
+    "never the root AGENTS.md": [touches("AGENTS.md"), /AGENTS\.md: the root AGENTS\.md holds hard conventions/],
+  };
+  for (const [rule, [change, pattern]] of Object.entries(rules)) assert.match(gate(change), pattern, rule);
+});
+
+test("draftErrors: the checkout, what the hooks render and the existing decisions", () => {
+  assert.match(gate((f) => (f.head = "c1")), /HEAD is 'c1', not the slice's start commit c0/);
+  assert.match(gate((f) => (f.rendered = [])), /docs\/stories\/BACKLOG\.md: a draft writes no stories/);
+  assert.match(gate((f) => {
+    f.changed.push("docs/domain/gap-register.md");
+  }), /gap-register\.md: the gap register comes/);
+  assert.equal(gate((f) => {
+    f.changed.push("docs/domain/gap-register.md");
+    f.rendered.push("docs/domain/gap-register.md");
+  }), "");
+  // Rendered covers only what the hooks render.
+  assert.match(gate((f) => {
+    f.changed.push("src/a.ts");
+    f.rendered.push("src/a.ts");
+  }), /src\/a\.ts: a draft changes no code/);
+
+  assert.match(gate((f) => (f.after.aggregates[0].status = "as-is")), /AGG-Plan was `target`/);
+  assert.match(gate((f) => f.after.aggregates.shift()), /AGG-Plan was `target`/);
+  assert.match(gate((f) => (f.after.aggregates[0].invariants = ["x"])), /AGG-Plan is `target`/);
+  assert.match(gate(touches("docs/adr/0001-events.md")), /0001-events\.md: a draft does not change or remove an existing ADR/);
+  const unreadable = gate((f) => {
+    f.after = null;
+    f.invalid = ["invalid YAML"];
+  });
+  assert.match(unreadable, /events\.yaml is not valid: invalid YAML/);
+  assert.doesNotMatch(unreadable, /AGG-Plan/);
+});
+
+test("draftErrors: the report matches the diff and its questions are anchored", () => {
+  assert.match(gate((f) => f.report.drafted.ids.push("EVT-OrderPlaced")), /claims the ID 'EVT-OrderPlaced', which the diff does not contain/);
+  assert.match(gate((f) => f.report.drafted.terms.push("Invoice")), /claims the term 'Invoice'/);
+  assert.match(gate((f) => f.report.drafted.adrs.push("0001")), /claims the ADR '0001'/);
+  assert.match(gate((f) => f.report.drafted.docs.push(".claude/rules/order.md")), /claims the document '\.claude\/rules\/order\.md'/);
+  assert.match(gate((f) => f.report.hotspots.push("HS-13")), /claims the hotspot 'HS-13'/);
+
+  assert.match(gate((f) => (f.report.questions[0].anchor = {})), /question q1: .*keepsOpen/);
+  assert.match(gate((f) => {
+    f.report.questions[0].anchor = {};
+    delete f.report.questions[0].options[1].keepsOpen;
+  }), /question q1: a boundary question needs a hotspot/);
+  assert.match(gate((f) => f.report.questions[0].affects.ids.push("AGG-Nope")), /question q1: affected ID 'AGG-Nope' does not exist/);
+  assert.match(gate((f) => (f.report.builtOn = ["Q-099"])), /builtOn 'Q-099' is no question/);
+  assert.match(gate((f) => {
+    f.before.hotspots = [{ id: "HS-3", question: "?", status: "resolved" }];
+    f.after.hotspots.push({ ...f.before.hotspots[0] });
+    f.report.questions.push(drafterQuestion("q3", { question: "Again?", anchor: { hotspot: "HS-3" } }));
+  }), /question q3: HS-3 is resolved – a question needs an open hotspot/);
+
+  assert.match(gate((f) => delete f.report.hotspots), /report: required field 'hotspots'/);
+  assert.match(gate((f) => (f.report.result = "done")), /report: result/);
+  assert.match(gate((f) => (f.mode = "revise")), /report is of a draft, but this is a revise/);
+  assert.deepEqual(a.draftErrors({ ...draft(), report: null }).length > 0, true);
+});
+
+test("draftErrors: a blocked report needs its reason and no more", () => {
+  const blocked = { report: "adopt-drafter", slice: "order", mode: "draft", result: "blocked", reason: "the scope is two domains" };
+  assert.equal(gate((f) => {
+    f.report = blocked;
+    f.changed.push("src/a.ts");
+  }), "");
+  const { reason, ...bare } = blocked;
+  assert.match(gate((f) => (f.report = bare)), /report: required field 'reason'/);
+});
+
+test("draftErrors: a revision may reword its own proposal and close the hotspot of a question it withdraws", () => {
+  const asked = draft().report.questions.map(({ key, ...fields }, i) => (
+    { ...fields, id: `Q-00${i + 1}`, slice: "order", answer: null, applied: null }
+  ));
+  const record = {
+    slug: "order", kind: "package", target: "libs/order", status: "drafted", commit: "c0",
+    drafted: { ids: ["AGG-Order", "HS-12"], terms: ["Order"], adrs: ["0007"], docs: [] },
+    reused: { ids: [], terms: [] }, builtOn: [], revise: { because: ["Q-009"], ids: [], terms: [] }, revisions: 0,
+  };
+  const revision = (f) => {
+    f.mode = "revise";
+    f.store.slices.order = structuredClone(record);
+    f.store.questions = structuredClone(asked);
+    f.before = structuredClone(f.after);
+    f.after.hotspots[0] = { ...HS, status: "resolved", resolution: "moot" };
+    f.startAdrs = structuredClone(f.adrs);
+    f.added = { ids: [], terms: [] };
+    f.changed = ["docs/domain/events.yaml", "docs/adr/0007-clock.md"];
+    f.rendered = [];
+    f.report = {
+      ...f.report, mode: "revise", withdrawn: ["Q-001"], questions: [],
+      drafted: { ids: ["AGG-Order"], terms: [], adrs: ["0007"], docs: [] },
+    };
+  };
+  assert.equal(gate(revision), "");
+  assert.match(gate((f) => {
+    revision(f);
+    f.report.withdrawn = [];
+  }), /HS-12: a draft resolves no hotspot/);
+  assert.match(gate((f) => {
+    revision(f);
+    f.store.slices.order.drafted.adrs = [];
+    f.report.drafted.adrs = [];
+  }), /0007-clock\.md: a draft does not change or remove an existing ADR/);
+
+  // What it renames, a later slice may still ask about; an earlier one may not.
+  const elsewhere = (order) => (f) => {
+    revision(f);
+    const other = { ...structuredClone(record), slug: "billing", drafted: { ids: [], terms: [], adrs: [], docs: [] }, revise: null };
+    const own = f.store.slices.order;
+    f.store.slices = order === "later" ? { order: own, billing: other } : { billing: other, order: own };
+    f.store.questions.push({ ...structuredClone(asked[0]), id: "Q-003", slice: "billing", kind: "term", anchor: {}, affects: { ids: ["AGG-Gone"], terms: [] } });
+    delete f.store.questions.at(-1).options[1].keepsOpen;
+  };
+  assert.equal(gate(elsewhere("later")), "");
+  assert.match(gate(elsewhere("earlier")), /Q-003: affected ID 'AGG-Gone' does not exist/);
+  assert.match(gate((f) => {
+    revision(f);
+    f.store.slices = {};
+  }), /has no draft to revise/);
+});
+
+const appliedQuestion = (answer, extra = {}) => {
+  const { key, ...fields } = drafterQuestion("q1", { kind: "boundary" });
+  fields.options.push({ key: "C", answer: "That is the boundary you want.", consequence: "target", keepsDraft: false });
+  return { ...fields, id: "Q-003", slice: "order", answer: answer && { at: NOW, text: answer.option ?? "x", ...answer }, applied: null, ...extra };
+};
+const accept = { form: "accept", option: "A" };
+const stillOpen = { form: "option", option: "B" };
+const wantIt = { form: "option", option: "C" };
+const resolved = { ...HS, status: "resolved", resolution: "It does." };
+const appliedTo = (answer, { aggregate = {}, hotspot = resolved, question = {}, ...facts } = {}) => a.appliedErrors(frozen({
+  question: appliedQuestion(answer, question),
+  before: { aggregates: [{ ...ORDER }], hotspots: [{ ...HS }] },
+  after: { aggregates: [{ ...ORDER, ...aggregate }], hotspots: hotspot ? [hotspot] : [] },
+  glossary: [],
+  adrs: [],
+  ...facts,
+})).join("\n");
+
+test("appliedErrors: the anchor is closed, or still open for 'still unclear'", () => {
+  assert.equal(appliedTo(accept), "");
+  assert.match(appliedTo(accept, { hotspot: HS }), /Q-003: HS-12 is still open/);
+  assert.match(appliedTo(accept, { hotspot: null }), /HS-12 is gone from events\.yaml/);
+  assert.equal(appliedTo(stillOpen, { hotspot: HS, aggregate: { status: "unresolved" } }), "");
+  assert.match(appliedTo(stillOpen), /option B leaves HS-12 open – it must not be resolved/);
+  assert.match(appliedTo({ form: "free" }, { hotspot: HS }), /HS-12 is still open/);
+
+  const term = { question: { anchor: { term: "Order" } } };
+  assert.equal(appliedTo(accept, { ...term, glossary: [{ term: "Order", text: "A thing." }] }), "");
+  assert.equal(appliedTo(accept, term), "", "renamed or removed");
+  assert.match(appliedTo(accept, { ...term, glossary: [{ term: "Order", text: "A thing. [OPEN]" }] }), /'Order' is still marked \[OPEN\]/);
+
+  const adr = (status) => ({ question: { anchor: { adr: "0007" } }, adrs: [{ file: "0007-clock.md", title: "Clock", status }] });
+  assert.equal(appliedTo(accept, adr("accepted")), "");
+  assert.equal(appliedTo(accept, adr("rejected")), "");
+  assert.match(appliedTo(accept, adr("proposed")), /ADR 0007 is still proposed/);
+  assert.match(appliedTo(accept, { ...adr("accepted"), adrs: [] }), /ADR 0007 is gone/);
+
+  assert.match(appliedTo(null), /no answer to apply/);
+  assert.match(appliedTo({ form: "talk" }), /goes to the live round/);
+  assert.match(appliedTo(accept, { question: { withdrawn: { at: NOW, reason: "moot" } } }), /withdrawn/);
+});
+
+test("appliedErrors: target only through a boundary answer that names the aggregate and that the user chose", () => {
+  const target = { aggregate: { status: "target" } };
+  const became = /AGG-Order became `target`/;
+  assert.equal(appliedTo(wantIt, target), "");
+  assert.equal(appliedTo({ form: "free" }, target), "");
+  assert.match(appliedTo(accept, target), became);
+  assert.match(appliedTo(stillOpen, { ...target, hotspot: HS }), became);
+  assert.match(appliedTo(wantIt, { ...target, question: { kind: "lifecycle" } }), became);
+  assert.match(appliedTo(wantIt, { ...target, question: { affects: { ids: [], terms: [] } } }), became);
+  assert.match(appliedTo(wantIt, { aggregate: { status: undefined }, question: { kind: "term" } }), became);
+  const second = { after: { aggregates: [{ ...ORDER }, { id: "AGG-OrderLine", status: "target" }], hotspots: [resolved] } };
+  assert.match(appliedTo(wantIt, second), /AGG-OrderLine became `target`/);
+  const already = { before: { aggregates: [{ ...ORDER, status: "target" }] }, ...target, question: { kind: "term" } };
+  assert.equal(appliedTo(accept, already), "", "it was target before");
 });
