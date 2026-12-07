@@ -1,0 +1,318 @@
+{
+  "version": 1,
+  "run": "2026-12-07",
+  "branch": "adopt/2026-12-07",
+  "base": "main",
+  "slices": {
+    "shared-kernel": {
+      "slug": "shared-kernel",
+      "kind": "package",
+      "target": "libs/shared-kernel",
+      "status": "drafted",
+      "commit": "1a2b3c4",
+      "drafted": {
+        "ids": [
+          "BC-SharedKernel"
+        ],
+        "terms": [
+          "Clock"
+        ],
+        "adrs": [
+          "0007"
+        ],
+        "docs": []
+      },
+      "reused": {
+        "ids": [],
+        "terms": []
+      },
+      "builtOn": [],
+      "revise": null,
+      "revisions": 0
+    },
+    "order": {
+      "slug": "order",
+      "kind": "cluster",
+      "target": "order",
+      "files": 14,
+      "layers": [
+        "api",
+        "services",
+        "repositories",
+        "db"
+      ],
+      "status": "drafted",
+      "commit": "2b3c4d5",
+      "drafted": {
+        "ids": [
+          "BC-Ordering",
+          "AGG-Order",
+          "CMD-PlaceOrder",
+          "EVT-OrderPlaced",
+          "HS-12"
+        ],
+        "terms": [
+          "Order",
+          "Order line"
+        ],
+        "adrs": [],
+        "docs": []
+      },
+      "reused": {
+        "ids": [
+          "BC-SharedKernel"
+        ],
+        "terms": [
+          "Clock"
+        ]
+      },
+      "builtOn": [
+        "Q-001"
+      ],
+      "revise": null,
+      "revisions": 0
+    },
+    "billing": {
+      "slug": "billing",
+      "kind": "cluster",
+      "target": "invoice",
+      "files": 9,
+      "layers": [
+        "api",
+        "services",
+        "db"
+      ],
+      "status": "drafted",
+      "commit": "3c4d5e6",
+      "drafted": {
+        "ids": [
+          "BC-Billing",
+          "AGG-Invoice",
+          "CMD-IssueInvoice",
+          "EVT-InvoiceIssued",
+          "HS-17"
+        ],
+        "terms": [
+          "Invoice"
+        ],
+        "adrs": [],
+        "docs": []
+      },
+      "reused": {
+        "ids": [
+          "AGG-Order"
+        ],
+        "terms": [
+          "Order"
+        ]
+      },
+      "builtOn": [
+        "Q-002"
+      ],
+      "revise": null,
+      "revisions": 0
+    }
+  },
+  "questions": [
+    {
+      "id": "Q-001",
+      "slice": "shared-kernel",
+      "kind": "architecture",
+      "question": "Every service reads the clock through `libs/shared-kernel/src/clock.ts` – a decision, or a habit?",
+      "evidence": [
+        {
+          "ref": "libs/shared-kernel/src/clock.ts:1",
+          "note": "`export const now = () => new Date()`"
+        },
+        {
+          "ref": "23 imports of `clock` in `src/services/`, 4 direct `new Date()` calls in `src/api/`"
+        }
+      ],
+      "options": [
+        {
+          "key": "A",
+          "answer": "A decision: ADR 0007 \"Time is read through the kernel's clock\" is accepted.",
+          "consequence": "The draft stays as it is; the four direct calls are candidates for the gap register.",
+          "keepsDraft": true
+        },
+        {
+          "key": "B",
+          "answer": "A habit: ADR 0007 is rejected.",
+          "consequence": "The convention is removed from `conventions.md`; the slice `order` is revised.",
+          "keepsDraft": false
+        }
+      ],
+      "recommended": "A",
+      "affects": {
+        "ids": [],
+        "terms": []
+      },
+      "anchor": {
+        "adr": "0007"
+      },
+      "after": [],
+      "answer": null,
+      "applied": null
+    },
+    {
+      "id": "Q-002",
+      "slice": "order",
+      "kind": "term",
+      "question": "One concept with three names. The code says `Order`, `Purchase` and `Checkout` – is it one concept, and which is the domain word?",
+      "evidence": [
+        {
+          "ref": "src/services/orderService.ts:12",
+          "note": "class `OrderService`, 31 uses of \"order\""
+        },
+        {
+          "ref": "src/api/checkout.ts:8",
+          "note": "`POST /checkout` creates the same row"
+        },
+        {
+          "ref": "db/migrations/0004_purchases.sql:3",
+          "note": "the table is `purchases`"
+        },
+        {
+          "ref": "messages/en.json:118",
+          "note": "the UI says \"Your order\""
+        }
+      ],
+      "options": [
+        {
+          "key": "A",
+          "answer": "One concept, \"Order\". `Checkout` is the UI action, `Purchase` is avoided.",
+          "consequence": "The draft stays as it is.",
+          "keepsDraft": true
+        },
+        {
+          "key": "B",
+          "answer": "One concept, \"Purchase\" (the name of the table).",
+          "consequence": "`AGG-Order`, `CMD-PlaceOrder` and `EVT-OrderPlaced` are renamed; the slice `billing` is revised.",
+          "keepsDraft": false
+        },
+        {
+          "key": "C",
+          "answer": "Two concepts: an Order is what the customer places, a Purchase is what was paid.",
+          "consequence": "A second aggregate in `order`; the slice `billing` is revised.",
+          "keepsDraft": false
+        }
+      ],
+      "recommended": "A",
+      "affects": {
+        "ids": [
+          "AGG-Order",
+          "CMD-PlaceOrder",
+          "EVT-OrderPlaced"
+        ],
+        "terms": [
+          "Order"
+        ]
+      },
+      "anchor": {
+        "term": "Order"
+      },
+      "after": [],
+      "answer": null,
+      "applied": null
+    },
+    {
+      "id": "Q-003",
+      "slice": "order",
+      "kind": "boundary",
+      "question": "Does an order own its lines, or are order lines changed on their own?",
+      "evidence": [
+        {
+          "ref": "src/repositories/orderRepository.ts:44",
+          "note": "`save(order)` writes `purchases` and `purchase_lines` in one transaction"
+        },
+        {
+          "ref": "src/api/orderLines.ts:19",
+          "note": "`PATCH /order-lines/:id` changes one line without loading the order"
+        },
+        {
+          "ref": "commit 3f2a9c1",
+          "note": "added that route, \"quick fix for support\""
+        }
+      ],
+      "options": [
+        {
+          "key": "A",
+          "answer": "The order owns its lines: `AGG-Order` is the factual consistency boundary (`as-is`); the `PATCH` route is a candidate for the gap register.",
+          "consequence": "The draft stays as it is.",
+          "keepsDraft": true
+        },
+        {
+          "key": "B",
+          "answer": "Unclear for now: `AGG-Order` becomes `unresolved` and the hotspot stays open.",
+          "consequence": "No story on this aggregate can become ready until it is decided.",
+          "keepsDraft": false
+        },
+        {
+          "key": "C",
+          "answer": "Lines are their own aggregate, and that is the boundary you want (`target`).",
+          "consequence": "A second aggregate `AGG-OrderLine`; your decision, recorded as such.",
+          "keepsDraft": false
+        }
+      ],
+      "recommended": "A",
+      "affects": {
+        "ids": [
+          "AGG-Order"
+        ],
+        "terms": []
+      },
+      "anchor": {
+        "hotspot": "HS-12"
+      },
+      "after": [
+        "Q-002"
+      ],
+      "answer": null,
+      "applied": null
+    },
+    {
+      "id": "Q-004",
+      "slice": "billing",
+      "kind": "invariant",
+      "question": "The code never creates an invoice for an order without lines – is that a rule, or has it just never happened?",
+      "evidence": [
+        {
+          "ref": "src/services/invoiceService.ts:61",
+          "note": "`if (!order.lines.length) return null`, no error, no log"
+        },
+        {
+          "ref": "test/invoice.test.ts",
+          "note": "no test for an empty order"
+        }
+      ],
+      "options": [
+        {
+          "key": "A",
+          "answer": "A rule: \"An invoice has at least one line.\" It is an invariant of `AGG-Invoice`.",
+          "consequence": "The draft stays as it is; `/adopt answers` pins it with a characterization test.",
+          "keepsDraft": true
+        },
+        {
+          "key": "B",
+          "answer": "An accident: an empty order cannot exist, the check is dead code.",
+          "consequence": "The invariant is removed; the check is a candidate for the gap register (dead).",
+          "keepsDraft": false
+        }
+      ],
+      "recommended": "A",
+      "affects": {
+        "ids": [
+          "AGG-Invoice",
+          "CMD-IssueInvoice"
+        ],
+        "terms": []
+      },
+      "anchor": {
+        "hotspot": "HS-17"
+      },
+      "after": [],
+      "answer": null,
+      "applied": null
+    }
+  ]
+}

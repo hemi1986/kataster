@@ -1,0 +1,780 @@
+/**
+ * The questions of an adopt marathon: the store, the document a person answers and the way back.
+ *
+ * The store (`docs/domain/adoption/questions-<run>.json`) is the source; the Markdown document is rendered from it
+ * and is the only place answers are typed. The parser reads two things from the document: the question ID in a heading
+ * and the text after `**Answer:**` – everything else is regenerated on the next render.
+ *
+ * Pure functions: the store, the event model, the glossary entries, the ADRs and the time come in. Nothing here reads
+ * a file or a clock, and no function changes what it was given.
+ */
+import { schemaErrors } from "./json-schema.ts";
+import { adrNumber, isOpenHotspot, type AdrInfo } from "./pack.ts";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Obj = Record<string, any>;
+
+/** In the order Phase 4 of `/adopt` asks them. */
+export const QUESTION_KINDS = [
+  "term", "boundary", "lifecycle", "invariant", "missing-behaviour", "architecture", "tooling", "shared-library", "intent",
+] as const;
+export type QuestionKind = (typeof QUESTION_KINDS)[number];
+
+/** Kinds that are about the model: each has a hotspot in `events.yaml`. */
+const HOTSPOT_KINDS: ReadonlySet<QuestionKind> = new Set(["boundary", "lifecycle", "invariant", "missing-behaviour"]);
+
+export interface Elements {
+  ids: string[];
+  terms: string[];
+}
+
+export interface Evidence {
+  ref: string;
+  note?: string;
+}
+
+export interface Option {
+  key: string;
+  answer: string;
+  consequence: string;
+  keepsDraft: boolean;
+}
+
+export interface Anchor {
+  hotspot?: string;
+  term?: string;
+  adr?: string;
+}
+
+export interface Answer {
+  form: "accept" | "option" | "free" | "talk";
+  option?: string;
+  /** As typed. */
+  text: string;
+  at: string;
+}
+
+export interface SliceRecord {
+  slug: string;
+  kind: "package" | "cluster" | "repository";
+  /** Package path, cluster name or ".". */
+  target: string;
+  library?: string;
+  /** Size of the scope, for the document. */
+  files?: number;
+  layers?: string[];
+  status: "drafted" | "adopted";
+  /** The `adopt <slug>: draft` commit. */
+  commit: string;
+  drafted: { ids: string[]; terms: string[]; adrs: string[]; docs: string[] };
+  reused: Elements;
+  /** Q- IDs. */
+  builtOn: string[];
+  revise: ({ because: string[] } & Elements) | null;
+  revisions: number;
+}
+
+export interface Question {
+  id: string;
+  slice: string;
+  kind: QuestionKind;
+  question: string;
+  evidence: Evidence[];
+  options: Option[];
+  recommended: string;
+  affects: Elements;
+  anchor: Anchor;
+  after: string[];
+  answer: Answer | null;
+  applied: { at: string; commit: string | null; changed: Elements } | null;
+  /** Q- IDs whose answer moved its basis. */
+  recheck?: string[];
+  withdrawn?: { at: string; reason: string };
+}
+
+export interface QuestionStore {
+  version: 1;
+  run: string;
+  branch: string;
+  base: string;
+  slices: Record<string, SliceRecord>;
+  questions: Question[];
+}
+
+/** A question as the drafter hands it in: `key` is local to the report, `after` names local keys or Q- IDs. */
+export interface ReportQuestion {
+  key: string;
+  kind: QuestionKind;
+  question: string;
+  evidence: Evidence[];
+  options: Option[];
+  recommended: string;
+  affects: Elements;
+  anchor: Anchor;
+  after: string[];
+}
+
+export interface DrafterReport {
+  slice: string;
+  mode: "draft" | "revise";
+  /** In a revision: Q- IDs it made moot. */
+  withdrawn?: string[];
+  questions: ReportQuestion[];
+}
+
+/** What is known about a slice without asking the drafter: from the plan, the diff and git – and when it is merged. */
+export type SliceFacts = Omit<SliceRecord, "slug" | "status" | "revise" | "revisions"> & { at: string };
+
+// --------------------------------------------------------------------------
+// The store
+// --------------------------------------------------------------------------
+const text = { type: "string", minLength: 1 };
+const strings = { type: "array", items: { type: "string" } };
+const closed = (required: string[], properties: Obj): Obj => ({ type: "object", additionalProperties: false, required, properties });
+const elements = closed(["ids", "terms"], { ids: strings, terms: strings });
+const nullable = (schema: Obj): Obj => ({ ...schema, type: ["object", "null"] });
+const questionId = { type: "string", pattern: "^Q-[0-9]{3,}$" };
+
+const questionFields: Obj = {
+  kind: { enum: [...QUESTION_KINDS] },
+  question: text,
+  evidence: { type: "array", minItems: 1, items: closed(["ref"], { ref: text, note: { type: "string" } }) },
+  options: {
+    type: "array",
+    minItems: 2,
+    items: closed(["key", "answer", "consequence", "keepsDraft"], {
+      key: { type: "string", pattern: "^[A-Z]$" },
+      answer: text,
+      consequence: text,
+      keepsDraft: { type: "boolean" },
+    }),
+  },
+  recommended: { type: "string", pattern: "^[A-Z]$" },
+  affects: elements,
+  anchor: closed([], { hotspot: { type: "string", pattern: "^HS-[0-9]+$" }, term: text, adr: { type: "string", pattern: "^[0-9]{4}$" } }),
+  after: strings,
+};
+
+const STORE_SCHEMA: Obj = closed(["version", "run", "branch", "base", "slices", "questions"], {
+  version: { const: 1 },
+  run: text,
+  branch: text,
+  base: text,
+  slices: { type: "object" },
+  questions: {
+    type: "array",
+    items: closed(["id", "slice", ...Object.keys(questionFields), "answer", "applied"], {
+      id: questionId,
+      slice: text,
+      ...questionFields,
+      answer: nullable(closed(["form", "text", "at"], { form: { enum: ["accept", "option", "free", "talk"] }, option: text, text, at: text })),
+      applied: nullable(closed(["at", "commit", "changed"], { at: text, commit: { type: ["string", "null"] }, changed: elements })),
+      recheck: { type: "array", items: questionId },
+      withdrawn: closed(["at", "reason"], { at: text, reason: text }),
+    }),
+  },
+});
+
+const SLICE_SCHEMA: Obj = closed(["slug", "kind", "target", "status", "commit", "drafted", "reused", "builtOn", "revise", "revisions"], {
+  slug: text,
+  kind: { enum: ["package", "cluster", "repository"] },
+  target: text,
+  library: text,
+  files: { type: "integer", minimum: 0 },
+  layers: strings,
+  status: { enum: ["drafted", "adopted"] },
+  commit: { type: "string" },
+  drafted: closed(["ids", "terms", "adrs", "docs"], { ids: strings, terms: strings, adrs: strings, docs: strings }),
+  reused: elements,
+  builtOn: { type: "array", items: questionId },
+  revise: nullable(closed(["because", "ids", "terms"], { because: strings, ids: strings, terms: strings })),
+  revisions: { type: "integer", minimum: 0 },
+});
+
+/** Options of one question: unique letters, one recommendation, and only that one keeps the draft. */
+function optionErrors(where: string, question: { options: Option[]; recommended: string }): string[] {
+  const keys = question.options.map((option) => option.key);
+  const errors: string[] = [];
+  if (new Set(keys).size !== keys.length) errors.push(`${where}: two options have the same letter`);
+  if (!keys.includes(question.recommended)) errors.push(`${where}: recommended '${question.recommended}' is no option`);
+  const keeps = question.options.filter((option) => option.keepsDraft).map((option) => option.key);
+  if (keeps.length !== 1 || keeps[0] !== question.recommended) {
+    errors.push(`${where}: exactly the recommended option keeps the draft (keepsDraft)`);
+  }
+  return errors;
+}
+
+/** Every way `raw` is not a question store; empty when it is one. */
+export function storeErrors(raw: unknown): string[] {
+  const errors = schemaErrors(raw, STORE_SCHEMA);
+  if (errors.length) return errors;
+  const store = raw as QuestionStore;
+  for (const [slug, record] of Object.entries(store.slices)) {
+    errors.push(...schemaErrors(record, SLICE_SCHEMA).map((error) => `slices/${slug}: ${error}`));
+    if ((record as Obj)?.slug !== slug) errors.push(`slices/${slug}: slug does not match its key`);
+  }
+  if (errors.length) return errors;
+
+  const ids = new Set(store.questions.map((question) => question.id));
+  const seen = new Set<string>();
+  for (const question of store.questions) {
+    if (seen.has(question.id)) errors.push(`${question.id}: two questions have this ID`);
+    seen.add(question.id);
+    if (!store.slices[question.slice]) errors.push(`${question.id}: unknown slice '${question.slice}'`);
+    errors.push(...optionErrors(question.id, question));
+    for (const other of question.after) {
+      if (other === question.id || !ids.has(other)) errors.push(`${question.id}: after '${other}' is no other question`);
+    }
+  }
+  for (const [slug, record] of Object.entries(store.slices)) {
+    for (const id of record.builtOn) if (!ids.has(id)) errors.push(`slices/${slug}: builtOn '${id}' is no question`);
+  }
+  return errors;
+}
+
+const numberOf = (id: string): number => Number(id.slice(2));
+const questionIdFor = (n: number): string => `Q-${String(n).padStart(3, "0")}`;
+const union = (...lists: string[][]): string[] => [...new Set(lists.flat())];
+const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
+
+/** Two questions of one slice are the same one when kind, anchor and wording agree. */
+const identity = (question: { kind: string; anchor: Anchor; question: string }): string =>
+  JSON.stringify([question.kind, question.anchor.hotspot ?? "", question.anchor.term ?? "", question.anchor.adr ?? "", oneLine(question.question)]);
+
+/**
+ * A drafter's report becomes questions of the store. The store gives out the Q- IDs and resolves the local keys in
+ * `after`. Merging the same report again – a slice cut off before its commit – gives the same store: a question
+ * keeps its ID, answer and state. A draft merged again replaces the slice's unanswered questions it no longer names.
+ */
+export function mergeReport(store: QuestionStore, slug: string, report: DrafterReport, computed: SliceFacts): QuestionStore {
+  if (report.slice !== slug) throw new Error(`the report is for slice '${report.slice}', not '${slug}'`);
+  const shape = closed(["key", ...Object.keys(questionFields)], { key: text, ...questionFields });
+  const errors = report.questions.flatMap((question) => schemaErrors(question, shape).map((error) => `question ${question.key}: ${error}`));
+  if (errors.length) throw new Error(errors.join("\n"));
+  errors.push(...report.questions.flatMap((question) => optionErrors(`question ${question.key}`, question)));
+  const keys = report.questions.map((question) => question.key);
+  if (new Set(keys).size !== keys.length) errors.push("two questions have the same key");
+
+  const ownIds = new Set(store.questions.filter((question) => question.slice === slug).map((question) => question.id));
+  const own = new Map(store.questions.filter((question) => question.slice === slug).map((question) => [identity(question), question]));
+  let highest = Math.max(0, ...store.questions.map((question) => numberOf(question.id)));
+  const idOf = new Map(report.questions.map((question) => [question.key, own.get(identity(question))?.id ?? questionIdFor((highest += 1))]));
+  const named = new Set(idOf.values());
+  if (new Set(report.questions.map(identity)).size !== report.questions.length) errors.push("two questions of the report ask the same");
+
+  const previous = store.slices[slug];
+  const dropped = new Set(
+    report.mode === "draft"
+      ? [...own.values()].filter((question) => !named.has(question.id) && !question.answer && !question.applied).map((question) => question.id)
+      : [],
+  );
+  const kept = store.questions.filter((question) => !dropped.has(question.id));
+  const known = new Set([...kept.map((question) => question.id), ...named]);
+
+  const merged: Question[] = report.questions.map(({ key, after, ...fields }) => {
+    const id = idOf.get(key)!;
+    const before = kept.find((question) => question.id === id);
+    const resolved = after.map((other) => idOf.get(other) ?? other);
+    for (const other of resolved) {
+      if (other === id || !known.has(other)) errors.push(`question ${key}: after '${other}' is neither a key of the report nor a question`);
+    }
+    return {
+      ...(before ?? { answer: null, applied: null }),
+      id,
+      slice: slug,
+      ...fields,
+      after: resolved,
+    };
+  });
+
+  const { at, ...facts } = computed;
+  const withdrawn = new Set(report.mode === "revise" ? report.withdrawn ?? [] : []);
+  for (const id of withdrawn) if (!ownIds.has(id)) errors.push(`withdrawn '${id}' is no question of slice '${slug}'`);
+  if (errors.length) throw new Error(errors.join("\n"));
+
+  const byId = new Map(merged.map((question) => [question.id, question]));
+  const questions = [
+    ...kept.map((question) => {
+      const next = byId.get(question.id) ?? question;
+      byId.delete(question.id);
+      return withdrawn.has(next.id) && !next.withdrawn
+        ? { ...next, withdrawn: { at, reason: "made moot by the revision" } }
+        : next;
+    }),
+    ...byId.values(),
+  ].map((question) => ({ ...question, after: question.after.filter((id) => !dropped.has(id)) }));
+
+  const revising = report.mode === "revise" && previous !== undefined;
+  const record: SliceRecord = {
+    ...facts,
+    slug,
+    status: previous?.status ?? "drafted",
+    builtOn: facts.builtOn.filter((id) => !dropped.has(id)),
+    revise: null,
+    revisions: (previous?.revisions ?? 0) + (revising && previous.revise ? 1 : 0),
+  };
+  if (revising) {
+    // A revision adds to what the slice drafted and reused; its diff alone does not show the first draft.
+    record.drafted = {
+      ids: union(previous.drafted.ids, computed.drafted.ids),
+      terms: union(previous.drafted.terms, computed.drafted.terms),
+      adrs: union(previous.drafted.adrs, computed.drafted.adrs),
+      docs: union(previous.drafted.docs, computed.drafted.docs),
+    };
+    record.reused = { ids: union(previous.reused.ids, computed.reused.ids), terms: union(previous.reused.terms, computed.reused.terms) };
+    record.builtOn = union(previous.builtOn, record.builtOn);
+  }
+  return { ...store, slices: { ...store.slices, [slug]: record }, questions };
+}
+
+// --------------------------------------------------------------------------
+// State, impact, order
+// --------------------------------------------------------------------------
+export type QuestionState = "open" | "talk" | "answered" | "applied" | "withdrawn";
+
+const hotspotOf = (question: Question, model: Obj | null): Obj | undefined =>
+  question.anchor.hotspot
+    ? (model?.hotspots as Obj[] | undefined)?.find((hotspot) => hotspot.id === question.anchor.hotspot)
+    : undefined;
+
+/** A question with a hotspot is open or closed as its hotspot is – never the other way round. */
+export function questionState(question: Question, model: Obj | null): QuestionState {
+  if (question.withdrawn) return "withdrawn";
+  const hotspot = hotspotOf(question, model);
+  if (hotspot ? !isOpenHotspot(hotspot) : question.applied) return "applied";
+  if (!question.answer) return "open";
+  return question.answer.form === "talk" ? "talk" : "answered";
+}
+
+export interface Impact {
+  impact: number;
+  /** Other slices that depend on the answer. */
+  slices: string[];
+  /** Questions that come after it, directly or further down. */
+  questions: string[];
+  /** IDs and terms it names, at most 10. */
+  elements: number;
+}
+
+const intersects = (a: string[], b: string[]): boolean => a.some((value) => b.includes(value));
+
+/** `5 × other slices + 3 × dependent questions + named elements`. */
+export function impactOf(store: QuestionStore, id: string): Impact {
+  const question = store.questions.find((entry) => entry.id === id);
+  if (!question) throw new Error(`unknown question '${id}'`);
+  const slices = Object.values(store.slices)
+    .filter((slice) => slice.slug !== question.slice)
+    .filter((slice) =>
+      slice.builtOn.includes(id)
+      || intersects(slice.reused.ids, question.affects.ids)
+      || intersects(slice.reused.terms, question.affects.terms))
+    .map((slice) => slice.slug);
+  const below = new Set<string>();
+  const queue = [id];
+  while (queue.length) {
+    const current = queue.pop()!;
+    for (const other of store.questions) {
+      if (other.withdrawn || other.id === id || below.has(other.id) || !other.after.includes(current)) continue;
+      below.add(other.id);
+      queue.push(other.id);
+    }
+  }
+  const questions = [...below].sort((a, b) => numberOf(a) - numberOf(b));
+  const elements = Math.min(10, question.affects.ids.length + question.affects.terms.length);
+  return { impact: 5 * slices.length + 3 * questions.length + elements, slices, questions, elements };
+}
+
+/**
+ * The questions with these IDs, by impact, then in the order of Phase 4, then by ID – and never before a question
+ * of the list it comes after. A cycle of `after` is cut at the question that would stand first without it.
+ */
+export function orderQuestions(store: QuestionStore, ids: string[] = store.questions.map((question) => question.id)): Question[] {
+  const wanted = new Set(ids);
+  const ranked = store.questions
+    .filter((question) => wanted.has(question.id))
+    .map((question) => ({ question, impact: impactOf(store, question.id).impact }))
+    .sort((a, b) =>
+      b.impact - a.impact
+      || QUESTION_KINDS.indexOf(a.question.kind) - QUESTION_KINDS.indexOf(b.question.kind)
+      || numberOf(a.question.id) - numberOf(b.question.id))
+    .map((entry) => entry.question);
+
+  const out: Question[] = [];
+  const waiting = new Set(ranked.map((question) => question.id));
+  while (waiting.size) {
+    const open = ranked.filter((question) => waiting.has(question.id));
+    const next = open.find((question) => !question.after.some((id) => waiting.has(id))) ?? open[0];
+    out.push(next);
+    waiting.delete(next.id);
+  }
+  return out;
+}
+
+// --------------------------------------------------------------------------
+// The document
+// --------------------------------------------------------------------------
+/** Which questions have a block with an answer line: all that are not closed, and closed ones to recheck. */
+function blocks(store: QuestionStore, model: Obj | null): { open: Question[]; recheck: Question[]; closed: Question[] } {
+  const ids: Record<"open" | "recheck" | "closed", string[]> = { open: [], recheck: [], closed: [] };
+  for (const question of store.questions) {
+    const state = questionState(question, model);
+    if (state === "withdrawn") ids.closed.push(question.id);
+    else if (state !== "applied") ids.open.push(question.id);
+    else ids[question.recheck?.length ? "recheck" : "closed"].push(question.id);
+  }
+  return {
+    open: orderQuestions(store, ids.open),
+    recheck: orderQuestions(store, ids.recheck),
+    closed: store.questions.filter((question) => ids.closed.includes(question.id)).sort((a, b) => numberOf(a.id) - numberOf(b.id)),
+  };
+}
+
+const code = (value: string): string => `\`${value}\``;
+const counted = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? "" : "s"}`;
+const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+
+/** A path or an ID is code, `commit <hash>` shows the hash as code, a sentence stays as it is. */
+function evidenceLine({ ref, note }: Evidence): string {
+  const flat = oneLine(ref);
+  const commit = /^commit ([0-9a-f]{4,40})$/.exec(flat);
+  const shown = commit ? `commit ${code(commit[1])}` : /^[^\s`]+$/.test(flat) ? code(flat) : flat;
+  return `- ${shown}${note ? ` – ${oneLine(note)}` : ""}`;
+}
+
+function scopeCell(slice: SliceRecord): string {
+  const library = slice.library ? ` + library ${code(slice.library)}` : "";
+  if (slice.kind === "repository") return `the whole repository${library}`;
+  if (slice.kind === "package") return `package ${code(slice.target)}${library}`;
+  const size = slice.files === undefined ? "" : ` – ${counted(slice.files, "file")}`;
+  const where = size && slice.layers?.length ? ` in ${slice.layers.map(code).join(", ")}` : "";
+  return `concept ${code(slice.target)}${size}${where}${library}`;
+}
+
+/** The earlier slices whose questions this one built on, each with those questions. */
+function buildsOn(store: QuestionStore, slice: SliceRecord): string {
+  const bySlice = new Map<string, string[]>();
+  for (const question of store.questions) {
+    if (question.slice === slice.slug || !slice.builtOn.includes(question.id)) continue;
+    bySlice.set(question.slice, [...(bySlice.get(question.slice) ?? []), question.id]);
+  }
+  return [...bySlice].map(([slug, ids]) => `${code(slug)} (${ids.join(", ")})`).join(", ") || "–";
+}
+
+function questionBlock(store: QuestionStore, question: Question, model: Obj | null): string[] {
+  const { impact, slices, questions, elements } = impactOf(store, question.id);
+  const depends = [
+    question.affects.ids.map(code).join(", "),
+    question.affects.terms.length ? `terms: ${question.affects.terms.map(oneLine).join(", ")}` : "",
+    `slices: ${[question.slice, ...slices].map(code).join(", ")}`,
+    questions.length ? `questions: ${questions.join(", ")}` : "",
+  ].filter(Boolean);
+
+  const waitsFor = question.after.some((id) => {
+    const other = store.questions.find((entry) => entry.id === id);
+    return other !== undefined && ["open", "talk"].includes(questionState(other, model));
+  });
+  const { hotspot, term, adr } = question.anchor;
+  const links = [
+    hotspot ? `Hotspot: ${hotspot}` : "",
+    term ? `Term: ${oneLine(term)}` : "",
+    adr ? `ADR: ${adr}` : "",
+    question.after.length
+      ? `After: ${question.after.join(", ")}${waitsFor ? ` – answer ${question.after.length > 1 ? "those" : "that one"} first` : ""}`
+      : "",
+  ].filter(Boolean);
+
+  const answer = question.answer?.text;
+  return [
+    `### ${question.id} · ${question.kind} · slice ${code(question.slice)} · impact ${impact}`,
+    "",
+    `**${oneLine(question.question)}**`,
+    "",
+    "Evidence",
+    ...question.evidence.map(evidenceLine),
+    "",
+    `Recommended: **${question.recommended}**`,
+    "",
+    "Options",
+    ...question.options.flatMap((option) => [`- **${option.key}** – ${oneLine(option.answer)}`, `  → ${oneLine(option.consequence)}`]),
+    "",
+    `Depends on it: ${depends.join(" · ")}`,
+    `Impact ${impact} = ${counted(slices.length, "other slice")} · ${counted(questions.length, "question")} · ${counted(elements, "element")}`,
+    ...(links.length ? [links.join(" · ")] : []),
+    "",
+    `**Answer:**${answer ? ` ${answer}` : ""}`,
+    "",
+    "---",
+    "",
+  ];
+}
+
+function closedLine(question: Question, model: Obj | null): string {
+  const head = `- ${question.id} · slice ${code(question.slice)}`;
+  if (question.withdrawn) return `${head} – withdrawn: ${oneLine(question.withdrawn.reason)}`;
+  const hotspot = hotspotOf(question, model);
+  const answer = question.answer
+    ? oneLine(question.answer.text)
+    : `resolved in ${question.anchor.hotspot}: ${oneLine(String(hotspot?.resolution ?? "no resolution recorded"))}`;
+  const changed = question.applied ? [...question.applied.changed.ids.map(code), ...question.applied.changed.terms] : [];
+  return [
+    `${head} – ${answer}`,
+    question.applied?.commit ? `commit ${code(question.applied.commit)}` : "",
+    question.applied ? (changed.length ? `changed: ${changed.join(", ")}` : "changed nothing") : "",
+  ].filter(Boolean).join(" · ");
+}
+
+/** The whole document. `generated` is the time of this render, for the frontmatter; it is never read back. */
+export function renderDocument(store: QuestionStore, model: Obj | null, generated: string): string {
+  const { open, recheck, closed: done } = blocks(store, model);
+  const states = store.questions.map((question) => questionState(question, model));
+  const count = (...wanted: QuestionState[]): number => states.filter((state) => wanted.includes(state)).length;
+  const slices = Object.values(store.slices);
+  const drafted = slices.length === 1 ? "One slice was" : `${NUMBERS[slices.length] ?? slices.length} slices were`;
+
+  return [
+    "---",
+    "kataster: adopt-questions",
+    "version: 1",
+    `run: ${store.run}`,
+    `branch: ${store.branch}`,
+    `generated: ${generated}`,
+    `open: ${count("open", "answered")}`,
+    `talk: ${count("talk")}`,
+    `applied: ${count("applied")}`,
+    "---",
+    "",
+    `# Adoption questions – run ${store.run}`,
+    "",
+    `${drafted} drafted from the code. Each question below is something the code could not settle.`,
+    "",
+    "- Write after **Answer:** – nothing else in this file is read, and everything else is regenerated.",
+    "- `ok` accepts the recommendation. A letter (`B`) picks that option. Anything else is your own answer.",
+    "- `talk` (with a note if you like) puts the question into the live round of `/adopt answers`.",
+    "- Empty stays open. The order is by impact: the first questions settle the most.",
+    "- When you are done, or want to stop: run `/adopt answers`. It can run as often as you like.",
+    "",
+    "## Slices of this run",
+    "",
+    "| Slice | Scope | Status | Open | Builds on |",
+    "|---|---|---|---:|---|",
+    ...slices.map((slice) => {
+      const pending = open.filter((question) => question.slice === slice.slug).length;
+      const status = slice.revise ? `${slice.status}, to revise` : slice.status;
+      return `| ${code(slice.slug)} | ${scopeCell(slice)} | ${status} | ${pending} | ${buildsOn(store, slice)} |`;
+    }),
+    "",
+    "## Open",
+    "",
+    ...(open.length ? open.flatMap((question) => questionBlock(store, question, model)) : ["Nothing is open.", ""]),
+    ...(recheck.length ? ["## To recheck", "", ...recheck.flatMap((question) => questionBlock(store, question, model))] : []),
+    "## Answered",
+    "",
+    ...(done.length ? done.map((question) => closedLine(question, model)) : ["None yet."]),
+    "",
+  ].join("\n");
+}
+
+// --------------------------------------------------------------------------
+// The way back
+// --------------------------------------------------------------------------
+const QUESTION_HEADING = /^#{2,4}\s+(Q-\d{3,})\b/;
+const OTHER_HEADING = /^#{1,3}\s/;
+/** The marker as it is rendered. Preferred, so a re-wrapped sentence that starts a line with "answer:" is not one. */
+const RENDERED_MARKER = /^\s*(?:>\s*)?\*\*Answer(?:\*\*\s*:|\s*:\s*\*\*)(.*)$/i;
+const ANY_MARKER = /^\s*(?:>\s*)?\*{0,2}Answer\*{0,2}\s*:\s*\*{0,2}(.*)$/i;
+
+/** The lines of each question block. A `#` inside a code fence of an answer does not end a block. */
+function questionBlocks(markdown: string): { id: string; lines: string[] }[] {
+  const out: { id: string; lines: string[] }[] = [];
+  let current: { id: string; lines: string[] } | null = null;
+  let fenced = false;
+  for (const line of markdown.replaceAll("\r\n", "\n").split("\n")) {
+    const heading = QUESTION_HEADING.exec(line);
+    if (heading) {
+      current = { id: heading[1], lines: [] };
+      out.push(current);
+      fenced = false;
+      continue;
+    }
+    if (/^\s*(?:>\s*)?(```|~~~)/.test(line)) fenced = !fenced;
+    if (!fenced && OTHER_HEADING.test(line)) current = null;
+    current?.lines.push(line);
+  }
+  return out;
+}
+
+function answerOf(lines: string[]): string | null {
+  let marker = RENDERED_MARKER;
+  let at = lines.findIndex((line) => marker.test(line));
+  if (at < 0) {
+    marker = ANY_MARKER;
+    at = lines.findIndex((line) => marker.test(line));
+  }
+  if (at < 0) return null;
+  const answer = [marker.exec(lines[at])![1], ...lines.slice(at + 1)].map((line) => line.replace(/^\s*>\s?/, "").trimEnd());
+  const edge = (line: string): boolean => /^\s*(?:-{3,}|\*{3,}|_{3,}|\* \* \*)?\s*$/.test(line);
+  while (answer.length && edge(answer.at(-1)!)) answer.pop();
+  while (answer.length && !answer[0].trim()) answer.shift();
+  return answer.join("\n").trim();
+}
+
+/** Question ID → the text after `**Answer:**`, `""` when nothing was written. Nothing else is read. */
+export function parseAnswers(markdown: string): { answers: Map<string, string>; errors: string[] } {
+  const answers = new Map<string, string>();
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  for (const { id, lines } of questionBlocks(markdown)) {
+    if (seen.has(id)) errors.push(`${id}: two blocks with this ID`);
+    seen.add(id);
+    const answer = answerOf(lines);
+    if (answer === null) errors.push(`${id}: the block has no 'Answer:' line`);
+    else answers.set(id, answer);
+  }
+  return { answers, errors };
+}
+
+export type Classified = { form: Answer["form"]; option?: string; text: string } | { error: string } | null;
+
+/** What a person wrote: nothing, an accept word, an option letter, `talk`, or their own words. */
+export function classifyAnswer(answer: string, question: Pick<Question, "options" | "recommended">): Classified {
+  const typed = answer.trim();
+  if (!typed) return null;
+  if (/^(?:ok|yes|y)\.?$/i.test(typed)) return { form: "accept", option: question.recommended, text: typed };
+  const letter = /^([a-z])[.)]?$/i.exec(typed)?.[1].toUpperCase();
+  if (letter) {
+    if (question.options.some((option) => option.key === letter)) return { form: "option", option: letter, text: typed };
+    return { error: `'${typed}' is no option (${question.options.map((option) => option.key).join(", ")})` };
+  }
+  if (/^talk(?![\p{L}\p{N}_-])/iu.test(typed)) return { form: "talk", text: typed };
+  return { form: "free", text: typed };
+}
+
+/** The note after `talk`, empty when there is none. */
+export const talkNote = (answer: string): string => answer.trim().replace(/^talk[\s:.,;–—-]*/i, "").trim();
+
+/**
+ * Records the parsed answers. With an error the store comes back unchanged. An answer to an applied question that
+ * differs from the applied one is kept and marks the question for a recheck.
+ */
+export function applyAnswers(
+  store: QuestionStore,
+  answers: ReadonlyMap<string, string>,
+  now: string,
+  model: Obj | null = null,
+): { store: QuestionStore; errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const byId = new Map(store.questions.map((question) => [question.id, question]));
+  for (const id of answers.keys()) if (!byId.has(id)) errors.push(`${id}: the store has no such question`);
+
+  const questions = store.questions.map((question): Question => {
+    const state = questionState(question, model);
+    const typed = answers.get(question.id);
+    if (typed === undefined) {
+      if (state !== "withdrawn" && (state !== "applied" || question.recheck?.length)) errors.push(`${question.id}: its block is missing`);
+      return question;
+    }
+    if (state === "withdrawn") return question;
+    const classified = classifyAnswer(typed, question);
+    if (classified && "error" in classified) {
+      errors.push(`${question.id}: ${classified.error}`);
+      return question;
+    }
+    const same = classified?.text === question.answer?.text;
+    if (state === "applied") {
+      if (!classified || same) return question;
+      warnings.push(`${question.id}: the answer differs from the applied one – it goes to a recheck`);
+      return { ...question, answer: { ...classified, at: now }, recheck: union(question.recheck ?? [], [question.id]) };
+    }
+    if (same) return question;
+    return { ...question, answer: classified ? { ...classified, at: now } : null };
+  });
+
+  const next = { ...store, questions };
+  const after = new Map(questions.map((question) => [question.id, question]));
+  for (const question of questions) {
+    if (!question.answer || question.answer.form === "talk" || questionState(question, model) !== "answered") continue;
+    for (const id of question.after) {
+      const other = after.get(id);
+      if (other && ["open", "talk"].includes(questionState(other, model))) {
+        warnings.push(`${question.id} is answered before ${id} – ${id} may reopen it`);
+      }
+    }
+  }
+  return errors.length ? { store, errors, warnings } : { store: next, errors, warnings };
+}
+
+// --------------------------------------------------------------------------
+// Store and discovery files agree
+// --------------------------------------------------------------------------
+const MODEL_LISTS = [
+  "actors", "external_systems", "bounded_contexts", "aggregates", "events", "commands", "policies", "read_models", "flows",
+];
+
+/**
+ * What a hotspot, a term, an ADR and a question say about each other. A hotspot resolved outside the document closes
+ * its question; that is a warning.
+ */
+export function consistencyErrors(
+  store: QuestionStore,
+  model: Obj,
+  glossary: { term: string; text: string }[],
+  adrs: AdrInfo[],
+): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const list = (key: string): Obj[] => (Array.isArray(model[key]) ? model[key] : []);
+  const ids = new Set(MODEL_LISTS.flatMap((key) => list(key).map((item) => String(item.id))));
+  const hotspots = new Map(list("hotspots").map((hotspot) => [String(hotspot.id), hotspot]));
+  const terms = new Set(glossary.map((entry) => entry.term));
+  const adrNumbers = new Set(adrs.map((adr) => adrNumber(adr.file)));
+  const live = store.questions.filter((question) => !question.withdrawn);
+  // An applied answer may have renamed or removed what an older question still names.
+  const moved = new Set(live.flatMap((question) => [...(question.applied?.changed.ids ?? []), ...(question.applied?.changed.terms ?? [])]));
+
+  for (const question of live) {
+    const { hotspot, term, adr } = question.anchor;
+    if (HOTSPOT_KINDS.has(question.kind) && !hotspot) errors.push(`${question.id}: a ${question.kind} question needs a hotspot`);
+    if (hotspot && !hotspots.has(hotspot)) errors.push(`${question.id}: ${hotspot} is not in events.yaml`);
+    const resolved = hotspot ? hotspots.get(hotspot) : undefined;
+    if (resolved && !isOpenHotspot(resolved) && !question.applied) {
+      warnings.push(`${question.id}: ${hotspot} was resolved outside the document – its resolution is taken as the answer`);
+    }
+    if (questionState(question, model) === "applied") continue;
+
+    const unknown = (what: string, name: string): void => {
+      (moved.has(name) ? warnings : errors).push(`${question.id}: ${what} '${name}' ${moved.has(name) ? "was changed by an applied answer" : "does not exist"}`);
+    };
+    for (const id of question.affects.ids) if (!ids.has(id)) unknown("affected ID", id);
+    for (const name of question.affects.terms) if (!terms.has(name)) unknown("affected term", name);
+    if (term && !terms.has(term)) unknown("anchor term", term);
+    if (adr && !adrNumbers.has(adr)) errors.push(`${question.id}: there is no ADR ${adr}`);
+  }
+
+  for (const slice of Object.values(store.slices)) {
+    const where = `slice ${slice.slug}`;
+    for (const id of slice.drafted.ids.filter((entry) => hotspots.has(entry))) {
+      const asking = live.filter((question) => question.anchor.hotspot === id).map((question) => question.id);
+      if (asking.length === 0) errors.push(`${where}: ${id} has no question`);
+      if (asking.length > 1) errors.push(`${where}: ${id} has more than one question (${asking.join(", ")})`);
+    }
+    for (const aggregate of list("aggregates")) {
+      if (aggregate.status !== "unresolved" || !slice.drafted.ids.includes(aggregate.id)) continue;
+      const asked = [...hotspots.values()].some((hotspot) =>
+        isOpenHotspot(hotspot)
+        && (hotspot.refs ?? []).includes(aggregate.id)
+        && live.some((question) => question.anchor.hotspot === hotspot.id));
+      if (!asked) errors.push(`${where}: ${aggregate.id} is unresolved and has no open hotspot with a question`);
+    }
+    for (const entry of glossary) {
+      if (!slice.drafted.terms.includes(entry.term) || !entry.text.includes("[OPEN]")) continue;
+      if (!live.some((question) => question.anchor.term === entry.term)) errors.push(`${where}: term '${entry.term}' is [OPEN] and has no question`);
+    }
+    for (const adr of adrs) {
+      const number = adrNumber(adr.file);
+      if (!slice.drafted.adrs.includes(number) || adr.status.toLowerCase() !== "proposed") continue;
+      if (!live.some((question) => question.anchor.adr === number)) errors.push(`${where}: ADR ${number} is proposed and has no question`);
+    }
+  }
+  return { errors, warnings };
+}
