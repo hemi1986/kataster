@@ -348,7 +348,8 @@ function resolveRelative(root: string, file: string, specifier: string): string 
   return undefined;
 }
 
-function importGraph(root: string, files: string[]): { forward: Map<string, Set<string>>; reverse: Map<string, Set<string>> } {
+/** Who imports whom, from the relative imports of the JS/TS files. Other languages are not read. */
+export function importGraph(root: string, files: string[]): { forward: Map<string, Set<string>>; reverse: Map<string, Set<string>> } {
   const forward = new Map<string, Set<string>>();
   const reverse = new Map<string, Set<string>>();
   const present = new Set(files);
@@ -364,6 +365,45 @@ function importGraph(root: string, files: string[]): { forward: Map<string, Set<
     }
   }
   return { forward, reverse };
+}
+
+/** `cluster` builds on `dependsOn`: the names of two concept clusters. */
+export interface ClusterEdge {
+  cluster: string;
+  dependsOn: string;
+}
+
+/**
+ * The dependencies between concept clusters, read from the import graph: A depends on B when a file of A imports a
+ * file of B, unless B imports A more often. Equal counts give both directions – a cycle the caller has to cut.
+ * A file that belongs to both clusters (table evidence) says nothing about either direction.
+ */
+export function clusterEdges(
+  clusters: readonly Pick<SliceSuggestion, "name" | "files">[],
+  forward: ReadonlyMap<string, ReadonlySet<string>>,
+): ClusterEdge[] {
+  const members = new Map(clusters.map((cluster) => [cluster.name, new Set(cluster.files)]));
+  const imports = (from: string, to: string): number => {
+    const own = members.get(from)!;
+    const other = members.get(to)!;
+    let count = 0;
+    for (const file of own) {
+      if (other.has(file)) continue;
+      for (const target of forward.get(file) ?? []) if (other.has(target) && !own.has(target)) count += 1;
+    }
+    return count;
+  };
+
+  const names = [...members.keys()].sort();
+  const out: ClusterEdge[] = [];
+  for (const cluster of names) {
+    for (const dependsOn of names) {
+      if (cluster === dependsOn) continue;
+      const there = imports(cluster, dependsOn);
+      if (there && there >= imports(dependsOn, cluster)) out.push({ cluster, dependsOn });
+    }
+  }
+  return out;
 }
 
 function addFile(
