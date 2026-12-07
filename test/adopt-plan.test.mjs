@@ -215,6 +215,19 @@ test("layered code whose imports are not read is ordered by score and name, and 
   assert.deepEqual(result.notes, ["no dependency order: imports of Java are not read"]);
 });
 
+test("packages whose manifests give no dependencies are ordered by score and name, and say so", () => {
+  const module = (path, manifest) => ({ ...pkg(path), manifest: `${path}/${manifest}` });
+  const map = repoMap({
+    packages: [module("apps/orders", "pom.xml"), module("apps/billing", "build.gradle.kts")],
+    ranking: { "apps/orders": 0.9 },
+  });
+  const result = plan(map);
+  assert.deepEqual(result.slices.map((s) => s.slug), ["orders", "billing"]);
+  assert.deepEqual(result.notes, ["no dependency order: dependencies in build.gradle.kts, pom.xml are not read"]);
+  // One slice has no order to get wrong.
+  assert.deepEqual(plan(map, { drafted: ["billing"] }).notes, []);
+});
+
 test("the same input in any order gives the same plan", () => {
   const edges = [{ cluster: "invoice", dependsOn: "order" }];
   const map = layeredMap();

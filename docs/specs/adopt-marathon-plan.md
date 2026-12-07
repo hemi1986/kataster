@@ -321,7 +321,7 @@ export interface PlannedSlice extends SliceUnit {
   cycleWith?: string[];                      // planned before these although it depends on them
   files: number; layers: string[]; lenses: 3 | 5;
 }
-export interface AdoptionPlan { slices: PlannedSlice[]; left: { slug: string; reason: string }[]; layered: boolean }
+export interface AdoptionPlan { slices: PlannedSlice[]; left: { slug: string; reason: string }[]; layered: boolean; notes: string[] }
 
 export function sliceUnits(map: RepoMap, clusterEdges: ClusterEdge[]): { units: SliceUnit[]; layered: boolean };
 export function planAdoption(input: {
@@ -340,7 +340,8 @@ export function nextSlice(state: AdoptRunState): { slice: PlannedSlice | null; b
   `--check`, so the plan does not depend on it). Between clusters the map has no edges (section 6, C3): the script
   computes them from the import graph – cluster A depends on cluster B when a file of A imports a file of B and not
   the other way round with more imports. Where the import graph reads nothing (not JS/TS), the clusters have no
-  edges and are ordered by the tie-breaks alone; the plan says so (D8.4).
+  edges and are ordered by the tie-breaks alone; the plan says so (D8.4). The same holds between packages whose
+  manifest dependencies the map does not read (Maven, Gradle, Bazel, `setup.py`, `Gemfile`).
 - **Order.** Kahn's algorithm, upstream first. Adopted units and units drafted earlier count as done. Among the
   units that are ready: libraries before domains, then more dependents in the plan, then the adoption ranking's
   score, then the slug. A cycle is cut at the unit with the fewest unplanned dependencies (same tie-breaks) and
@@ -905,7 +906,7 @@ Order: pure logic in `.claude/lib` (1–5), scripts (6–9), agent and skill tex
 - **C3 – The map has no edges between concept clusters.** The brief: "the repository map already has the edges
   (internal dependencies, consumers, adoption ranking, concept clusters)". A `SliceSuggestion` has name, terms,
   tables, files, packages, layers and a score – no dependencies. For a layered repository the planner must compute
-  them; `importGraph` in `lib/slices.ts` reads relative JS/TS imports only. For other languages the order of
+  them; `importGraph` in `lib/slices.ts` reads JS/TS imports only (relative ones and `tsconfig` aliases). For other languages the order of
   clusters falls back to score and name – deterministic, but not by dependency (D8.4).
 - **C4 – There are no `.opencode/` copies of skill prose.** Skills exist once, in `.claude/skills/`;
   `.opencode/commands/adopt.md` only loads the skill. Only the agent file is duplicated. Nothing to decide – the

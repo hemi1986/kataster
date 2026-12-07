@@ -69,6 +69,9 @@ const UNREAD_LANGUAGES: Record<string, string> = {
   go: "Go", rs: "Rust", py: "Python", java: "Java", kt: "Kotlin", cs: "C#", php: "PHP", rb: "Ruby",
 };
 
+/** Manifests (and Bazel's BUILD files) whose internal dependencies the repository map does not read. */
+const UNREAD_MANIFESTS = new Set(["pom.xml", "build.gradle", "build.gradle.kts", "setup.py", "Gemfile", "BUILD", "BUILD.bazel"]);
+
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const sorted = (values: Iterable<string>): string[] => [...new Set(values)].sort(compare);
 
@@ -262,6 +265,18 @@ function unreadNote(map: RepoMap, slices: PlannedSlice[]): string[] {
   return languages.length ? [`no dependency order: imports of ${languages.join(", ")} are not read`] : [];
 }
 
+function unreadManifestNote(map: RepoMap, slices: PlannedSlice[]): string[] {
+  if (slices.length < 2) return [];
+  const planned = new Set(slices.filter((slice) => slice.kind === "package").map((slice) => slice.target));
+  const manifests = sorted(
+    map.packages
+      .filter((pkg) => planned.has(pkg.path))
+      .map((pkg) => pkg.manifest.split("/").pop() ?? "")
+      .filter((name) => UNREAD_MANIFESTS.has(name)),
+  );
+  return manifests.length ? [`no dependency order: dependencies in ${manifests.join(", ")} are not read`] : [];
+}
+
 /** Domain packages of a layered repository that no concept cluster reaches into. */
 function outsideClusters(map: RepoMap): RepoPackage[] {
   const reached = new Set(clustersOf(map).flatMap((cluster) => cluster.files).map((file) => packageOf(map, file)?.path));
@@ -334,5 +349,5 @@ export function planAdoption(input: PlanInput): AdoptionPlan {
     }
   }
 
-  return { slices, left, layered, notes: unreadNote(map, slices) };
+  return { slices, left, layered, notes: [...unreadNote(map, slices), ...unreadManifestNote(map, slices)] };
 }
