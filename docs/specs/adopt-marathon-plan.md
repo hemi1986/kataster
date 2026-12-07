@@ -5,7 +5,7 @@ Status: implementation plan for `docs/specs/adopt-marathon.md`, open questions d
 Read the brief first. This plan decides what the brief left open, shows how the design answers its main risk, fixes
 the format of the questions document and cuts the work into steps that each leave `npm test` green. It contains
 signatures and formats, no production code. Where the code differs from what the brief assumes, section 6 says so;
-the eight questions that only the user could answer are decided (2026-12-07) and recorded as D8; section 7 holds
+the nine questions that only the user could answer are decided (2026-12-07) and recorded as D8; section 7 holds
 the risks that remain.
 
 ## 1. Shape of the solution
@@ -224,6 +224,7 @@ verbatim. The orchestrator reads only the summary.
 - `key` is local to the report; `after` may name a local key or a `Q-` ID of an earlier slice. The store gives out
   the `Q-` IDs (as the orchestrator alone gives out ADR numbers).
 - every question has at least two options and one `recommended`; exactly the recommended one has `keepsDraft: true`.
+- an option that leaves the hotspot open says so with `keepsOpen: true` (D8.9).
 - `anchor`: `{ "hotspot": "HS-12" }`, `{ "term": "Order" }`, `{ "adr": "0007" }` or `{}`.
 - `mode: "revise"` adds `withdrawn` – questions the revision made moot.
 
@@ -301,6 +302,15 @@ The first version of this plan left these open; each is listed with the alternat
    answer – the session reads it, nothing is lost. *Not taken:* words per `languages.artifacts` in `project.json` –
    a second parse surface for something a letter already does.
 
+9. **"Still unclear" is an answer.** An option may leave its hotspot open (`keepsOpen: true`, only on a question
+   anchored to a hotspot, and it may be the recommended one). Once it is applied the question is closed – it leaves
+   *Open*, no longer counts towards the question limit and no longer keeps its slice from being adopted. The hotspot
+   stays open in `events.yaml`, so a story on that aggregate still cannot become `ready`. This is the one exception to
+   D2. It holds for `accept` and option answers; a free answer that leaves the matter open goes to the live round,
+   where the user picks that option. Step 5 adds the field to the option (store, report, type), changes
+   `questionState` and lets `appliedErrors` accept the open hotspot. *Not taken:* the slice stays a draft until the
+   hotspot is resolved – an answered question would count towards the limit and block its slice for good.
+
 ## 3. How the design answers the main risk
 
 ### 3.1 Order by dependency
@@ -372,7 +382,7 @@ export interface SliceRecord {
 export interface Question {
   id: string; slice: string; kind: QuestionKind;
   question: string; evidence: { ref: string; note?: string }[];
-  options: { key: string; answer: string; consequence: string; keepsDraft: boolean }[];
+  options: { key: string; answer: string; consequence: string; keepsDraft: boolean; keepsOpen?: boolean }[];
   recommended: string;
   affects: { ids: string[]; terms: string[] };
   anchor: { hotspot?: string; term?: string; adr?: string };
@@ -713,7 +723,10 @@ Order: pure logic in `.claude/lib` (1–5), scripts (6–9), agent and skill tex
 - **Goal.** One rule for what a draft may touch, usable by a hook and by a script.
 - **Files.** Changed `.claude/lib/adopt-marathon.ts`; `test/adopt-state.test.mjs` (second part).
 - **Change.** `isDraftPath(path, glossaryPaths)`, `draftErrors(facts: DraftFacts): string[]` (D6),
-  `appliedErrors(facts): string[]` (the anchor is closed; `target` only as in D7).
+  `appliedErrors(facts): string[]` (the anchor is closed, or still open for a `keepsOpen` option; `target` only as in
+  D7). Changed `.claude/lib/adopt-questions.ts` (D8.9): `keepsOpen` in the option and its schema, refused without a
+  hotspot anchor; `questionState` reads an applied `keepsOpen` answer as `applied`; Q-003 option B of the fixtures
+  carries it.
 - **Tests.** One failing case per rule: a source file, a test file, `context-map.md`, a story, `checks.yaml`, the
   root `AGENTS.md`; a `target` aggregate; an aggregate without a status; an accepted ADR; `HEAD` moved; a red
   validation; a report naming an ID the diff lacks. A package doc three directories deep passes.
