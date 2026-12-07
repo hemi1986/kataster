@@ -19,9 +19,14 @@ const files = (skill) => readdirSync(join(skills, skill)).filter((name) => name.
 const LIMITS = {
   implement: { "SKILL.md": 2250, "WORKER.md": 1650, "*": 1200 },
   marathon: { "SKILL.md": 2400, "*": 1200 },
+  adopt: { "SKILL.md": 3550, "*": 1200 },
 };
 
-test("the implement and marathon skills keep to their sizes", () => {
+// Named by a SKILL.md and not written yet (step 12 of docs/specs/adopt-marathon-plan.md). The test fails once the file
+// is there, so the entry cannot outlive it.
+const PENDING = new Set(["adopt/ANSWERS.md"]);
+
+test("the split skills keep to their sizes", () => {
   for (const [skill, limits] of Object.entries(LIMITS)) {
     for (const name of ["SKILL.md", ...files(skill)]) {
       const size = words(readFileSync(join(skills, skill, name), "utf8"));
@@ -36,7 +41,11 @@ test("every file of a split skill is named in its SKILL.md, and every file it na
     const text = readFileSync(join(skills, skill, "SKILL.md"), "utf8");
     const named = [...new Set([...text.matchAll(/`(?:\.claude\/skills\/(\w[\w-]*)\/)?([A-Z]+\.md)`/g)].map((m) => [m[1] ?? skill, m[2]]))];
     for (const [dir, name] of named) {
-      if (name === "SKILL.md" || name === "CONTEXT.md" || name === "AGENTS.md" || name === "README.md") continue;
+      if (["SKILL.md", "CONTEXT.md", "AGENTS.md", "CLAUDE.md", "README.md"].includes(name)) continue;
+      if (PENDING.has(`${dir}/${name}`)) {
+        assert.ok(!existsSync(join(skills, dir, name)), `${dir}/${name} exists now – take it out of PENDING`);
+        continue;
+      }
       assert.ok(existsSync(join(skills, dir, name)), `${skill}/SKILL.md names ${dir}/${name}, which does not exist`);
     }
     for (const name of files(skill)) assert.match(text, new RegExp(`\`${name.replace(".", "\\.")}\``), `${skill}/SKILL.md never names ${name}`);
@@ -118,7 +127,7 @@ test("the files of the split skills are installed and tracked, and an upgrade br
     }
   }
   // An older install has only SKILL.md: removing the new files and upgrading puts them back without a conflict.
-  for (const path of Object.keys(manifest.files).filter((p) => /skills\/(implement|marathon)\/[A-Z]+\.md$/.test(p) && !p.endsWith("SKILL.md"))) {
+  for (const path of Object.keys(manifest.files).filter((p) => /skills\/(implement|marathon|adopt)\/[A-Z]+\.md$/.test(p) && !p.endsWith("SKILL.md"))) {
     spawnSync("rm", ["-f", join(dir, path)]);
     delete manifest.files[path];
   }
@@ -126,6 +135,7 @@ test("the files of the split skills are installed and tracked, and an upgrade br
   const upgrade = spawnSync(process.execPath, [cli, "upgrade", dir, "--no-install"], { cwd: dir, encoding: "utf8" });
   assert.equal(upgrade.status, 0, `${upgrade.stdout}${upgrade.stderr}`);
   assert.match(upgrade.stdout, /create\s+\.claude\/skills\/implement\/WORKER\.md/);
+  assert.match(upgrade.stdout, /create\s+\.claude\/skills\/adopt\/MARATHON\.md/);
   assert.doesNotMatch(upgrade.stdout, /conflict/i);
   assert.ok(existsSync(join(dir, ".claude", "skills", "marathon", "END.md")));
 });
@@ -146,4 +156,85 @@ test("doctor warns when an edited SKILL.md still has the layout from before the 
   assert.match(out, /! Skill layout of implement {2}\(\.claude\/skills\/implement\/SKILL\.md still has the sections from before the split \(Worker mode\)/);
   assert.match(out, /kataster upgrade --force/);
   assert.doesNotMatch(out, /Skill layout of marathon/);
+});
+
+// The adopt marathon: its texts live next to the single-slice flow, which stays as it was.
+const adopt = (name) => read(`.claude/skills/adopt/${name}`).replaceAll("\r\n", "\n");
+const flat = (text) => text.replace(/\s+/g, " ");
+
+test("the hard rules of the adopt marathon are each in SKILL.md, MARATHON.md or DRAFT.md", () => {
+  const rules = {
+    "SKILL.md": ["Never change production code", "Never present an inference as a fact", "`target` is a user decision", "at most one shared library"],
+    "MARATHON.md": [
+      "no production code, no tests, no checks, no stories", "never `target`", "`docs/domain/context-map.md` stays untouched",
+      "at most one shared library", "with `--stories`", "pushes nothing and opens no pull request", "Phases 4 to 7",
+    ],
+    "DRAFT.md": [
+      "`as-is` with `evidence`", "`unresolved` with an open hotspot", "Never `target`", "Never present an inference as a fact",
+      "evidence, or a question", "tests, checks", "stories", "the target map `docs/domain/context-map.md`", "you commit nothing",
+    ],
+  };
+  const all = flat(["SKILL.md", "MARATHON.md", "DRAFT.md"].map(adopt).join("\n"));
+  for (const [file, needles] of Object.entries(rules)) {
+    // "with `--stories`" is the refusal, which SKILL.md makes.
+    for (const needle of needles) assert.ok((needle === "with `--stories`" ? all : flat(adopt(file))).includes(needle), `${file} lacks ${needle}`);
+  }
+});
+
+test("the adopt texts name only commands and options the scripts have", () => {
+  const scripts = join(skills, "adopt", "scripts");
+  const found = new Map();
+  for (const name of ["SKILL.md", ...files("adopt")]) {
+    // A command with its options stands on one line of a code block, or in one code span.
+    for (const [, script, command, rest] of adopt(name).matchAll(/adopt-(plan|state|draft|questions)\.ts(?: ([a-z][a-z-]*))?([^`\n]*)/g)) {
+      const key = `adopt-${script}.ts ${command ?? ""}`.trim();
+      if (!found.has(key)) found.set(key, { script: `adopt-${script}.ts`, command, options: new Set() });
+      for (const [option] of rest.matchAll(/--[a-z][a-z-]*/g)) found.get(key).options.add(option);
+    }
+  }
+  assert.ok(found.size >= 10, [...found.keys()].join(", "));
+  for (const [key, { script, command, options }] of found) {
+    const help = spawnSync(process.execPath, [join(scripts, script), ...(command ? [command] : []), "--help"], { cwd: root, encoding: "utf8" });
+    assert.equal(help.status, 0, `${key}: ${help.stderr}`);
+    for (const option of options) assert.ok(help.stdout.includes(option), `${key} has no ${option}`);
+  }
+});
+
+test("RESUME.md has a row for every line a resumed drafting run is answered with", () => {
+  const source = read(".claude/skills/adopt/scripts/adopt-state.ts");
+  const resumed = source.slice(source.indexOf("function sayResumed"), source.indexOf("\ntry {"));
+  const labels = new Set([...resumed.matchAll(/say\("([A-Z]+)"/g)].map((match) => match[1]));
+  for (const label of ["RELEASED", "EVIDENCE", "CONTINUE", "REPORT", "COMMIT", "PARK"]) assert.ok(labels.has(label), label);
+  const rows = new Set([...adopt("RESUME.md").matchAll(/^\| `([A-Z]+)`/gm)].map((match) => match[1]));
+  // SCOPE, LENS and THEN belong to the row above them.
+  for (const label of labels) if (!["SCOPE", "LENS", "THEN"].includes(label)) assert.ok(rows.has(label), `RESUME.md has no row for ${label}`);
+  for (const label of rows) assert.match(source, new RegExp(`(say\\(|\\? )"${label}"`), `adopt-state.ts never prints ${label}`);
+});
+
+test("the report DRAFT.md shows passes the draft gate", async () => {
+  const { draftErrors } = await import("../.claude/lib/adopt-marathon.ts");
+  const report = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(adopt("DRAFT.md"))[1]);
+  const after = {
+    aggregates: [{ id: "AGG-Order", name: "Order", status: "as-is", evidence: ["db/schema.sql:1"] }],
+    hotspots: [{ id: "HS-12", question: "Does an order own its lines?", refs: ["AGG-Order"], status: "open" }],
+  };
+  const errors = draftErrors({
+    slug: "order", mode: "draft", report, startCommit: "abc", head: "abc",
+    changed: ["docs/domain/events.yaml", "CONTEXT.md", ".claude/rules/order.md"], rendered: [], glossaryPaths: ["CONTEXT.md"],
+    invalid: [], before: null, after, glossary: [{ term: "Order", text: "**Order**: what a customer places." }],
+    startAdrs: [], adrs: [], added: { ids: ["AGG-Order", "HS-12"], terms: ["Order"] }, reused: { ids: [], terms: [] },
+    store: { version: 1, run: "2026-12-07", branch: "adopt/2026-12-07", base: "main", slices: {}, questions: [] },
+  });
+  assert.deepEqual(errors, []);
+});
+
+test("the single-slice flow of adopt/SKILL.md differs from before the marathon only in the routing and one clause", () => {
+  // test/fixtures/adopt/single-slice.md: SKILL.md without its frontmatter. Change it with a change to the flow itself.
+  const before = read("test/fixtures/adopt/single-slice.md").replaceAll("\r\n", "\n");
+  const body = adopt("SKILL.md").replace(/^---\n[\s\S]*?\n---\n/, "");
+  const routing = /\*\*A marathon run\*\*[\s\S]*?\n\n/;
+  const clause = ";\n`questions-…` files belong to a marathon run";
+  assert.match(body, routing);
+  assert.ok(body.includes(clause));
+  assert.equal(body.replace(routing, "").replace(clause, ""), before);
 });
