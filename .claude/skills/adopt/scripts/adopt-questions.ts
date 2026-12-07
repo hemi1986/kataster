@@ -29,7 +29,6 @@ import * as a from "../../../lib/adopt-marathon.ts";
 import * as q from "../../../lib/adopt-questions.ts";
 import * as d from "../../../lib/discovery.ts";
 import { GAP_REGISTER_FILE, writeGapRegister } from "../../../lib/gaps.ts";
-import { gitRaw } from "../../../lib/git.ts";
 import * as m from "../../../lib/marathon.ts";
 
 const SCRIPT = "node .claude/skills/adopt/scripts/adopt-questions.ts";
@@ -175,17 +174,6 @@ function reportOf(run: string, slug: string, claim: a.AdoptClaim | null): unknow
   return readJson(path, `There is no report of the drafter: ${path}`);
 }
 
-/** The commit a revision stands on, as `revise.json` names it. */
-function revisionStart(run: string, slug: string): string {
-  const path = a.workPath(run, slug, "revise.json");
-  const raw = readJson(path, `${path} is missing – it names the commit the revision stands on.`) as { startCommit?: unknown };
-  const commit = typeof raw?.startCommit === "string"
-    ? gitRaw(d.ROOT, ["rev-parse", "--verify", "--quiet", `${raw.startCommit}^{commit}`])?.trim()
-    : undefined;
-  if (!commit) throw new m.MarathonError(`${path} names no commit in \`startCommit\`.`);
-  return commit;
-}
-
 interface Merged {
   store: q.QuestionStore;
   ripple: q.Ripple | null;
@@ -202,7 +190,7 @@ function merge(slug: string, revise: boolean): void {
     }
     onRunBranch(state);
     const claim = revise ? null : state.claim!;
-    const startCommit = claim ? claim.startCommit : revisionStart(state.run, slug);
+    const startCommit = claim ? claim.startCommit : a.revisionStart(state.run, slug);
     if (claim?.phase === "commit" && a.headCommit() !== startCommit && a.storeAt("HEAD", state.run)?.slices[slug]) {
       return { state: next, out: null };
     }

@@ -80,6 +80,7 @@ test("installs the workflow into an existing repository", () => {
     ".claude/skills/adopt/scripts/adopt-plan.ts",
     ".claude/skills/adopt/scripts/adopt-state.ts",
     ".claude/skills/adopt/scripts/adopt-questions.ts",
+    ".claude/skills/adopt/scripts/adopt-draft.ts",
     ".opencode/plugins/kataster/index.ts",
     "AGENTS.md",
     "CLAUDE.md",
@@ -126,7 +127,7 @@ test("installs the workflow into an existing repository", () => {
   const manifest = json(dir, ".claude/install.json");
   assert.equal(manifest.tool, "kataster");
   assert.ok(Object.keys(manifest.files).length > 50);
-  for (const file of [".claude/lib/adopt-marathon.ts", ...["plan", "state", "questions"].map((name) => `.claude/skills/adopt/scripts/adopt-${name}.ts`)]) {
+  for (const file of [".claude/lib/adopt-marathon.ts", ...["plan", "state", "questions", "draft"].map((name) => `.claude/skills/adopt/scripts/adopt-${name}.ts`)]) {
     assert.ok(file in manifest.files, `${file} is not tracked`);
   }
   assert.ok(!(".claude/project.json" in manifest.files), "project content is not managed");

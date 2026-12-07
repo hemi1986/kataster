@@ -1330,6 +1330,27 @@ export function mergeDraft(
   return { store: markRipple(merged, source, opts.changed, opts.now), ripple: rippleOf(merged, source, opts.changed) };
 }
 
+/**
+ * What the drafter's last message says about a report that passed the gate – all the orchestrator reads. The counts
+ * are those of the diff; `file` is the full report.
+ */
+export function draftSummary(facts: DraftFacts, file: string): Record<string, unknown> {
+  const report = facts.report as DraftReport;
+  const head = { report: "adopt-drafter", slice: facts.slug, mode: facts.mode, result: report.result };
+  if (report.result === "blocked") return { ...head, reason: report.reason, file };
+  const spots = itemsOf(facts.after, "hotspots");
+  const hotspots = facts.added.ids.filter((id) => spots.has(id)).length;
+  return {
+    ...head,
+    ids: facts.added.ids.length - hotspots,
+    terms: facts.added.terms.length,
+    hotspots,
+    questions: report.questions.length,
+    builtOn: builtOnOf(facts, report),
+    file,
+  };
+}
+
 // --------------------------------------------------------------------------
 // An applied answer
 // --------------------------------------------------------------------------
@@ -1668,6 +1689,24 @@ export function draftFacts(opts: {
     },
     moved: changedElements(was, is),
   };
+}
+
+/** The commit a revision stands on, as `revise.json` names it. */
+export function revisionStart(run: string, slug: string): string {
+  const path = workPath(run, slug, "revise.json");
+  const text = fileNow(path);
+  if (text === null) throw new MarathonError(`${path} is missing – it names the commit the revision stands on.`);
+  let raw: { startCommit?: unknown } | null;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new MarathonError(`${path} is not valid JSON: ${(error as Error).message}`);
+  }
+  const commit = typeof raw?.startCommit === "string"
+    ? gitRaw(d.ROOT, ["rev-parse", "--verify", "--quiet", `${raw.startCommit}^{commit}`])?.trim()
+    : undefined;
+  if (!commit) throw new MarathonError(`${path} names no commit in \`startCommit\`.`);
+  return commit;
 }
 
 /** The lens reports of a slice; an empty file is no report. */

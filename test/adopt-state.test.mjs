@@ -865,13 +865,12 @@ function mergeDraft(dir, slug) {
   ok(questions(dir, "merge", slug));
 }
 
-/** What `adopt-draft.ts report` will leave behind. */
-function stubReport(dir, slug, result = "drafted") {
-  const { claim } = readState(dir);
-  const report = result === "blocked" ? { reason: "no entry point" } : fileReport(dir, slug);
-  inRepo(dir, `a.keepDraftReport({ run: ${JSON.stringify(RUN)}, slug: ${JSON.stringify(slug)}, pass: ${claim.pass}, caller: null, at: ${JSON.stringify(NOON)},
-    startCommit: ${JSON.stringify(claim.startCommit)}, digest: a.treeDigest(${JSON.stringify(claim.startCommit)}), result: ${JSON.stringify(result)},
-    report: ${JSON.stringify(report)} });`);
+/** The drafter hands in its report. */
+function handIn(dir, slug, result = "drafted") {
+  const path = `.kataster/adopt/${RUN}/${slug}/report.json`;
+  if (result === "blocked") write(dir, path, JSON.stringify({ report: "adopt-drafter", slice: slug, mode: "draft", result, reason: "no entry point" }));
+  else fileReport(dir, slug);
+  ok(script(dir, ["adopt", "scripts", "adopt-draft.ts"], ["report", slug, "--file", path]));
 }
 
 function draftSlice(dir, slug) {
@@ -1039,7 +1038,7 @@ test("resume says for every cut-off how the claim goes on", () => {
   assert.deepEqual([readState(dir).claim.pass, readState(dir).claim.resumed], [2, 1]);
 
   write(dir, "libs/shared-kernel/AGENTS.md", "# shared-kernel\n");
-  stubReport(dir, "shared-kernel");
+  handIn(dir, "shared-kernel");
   git(dir, "add", "-A");
   assert.match(resume(), /REPORT {7}shared-kernel – pass 2 ended with 'drafted'[^]*adopt-questions\.ts merge shared-kernel/);
   // Cut off inside the merge: the store is there, the claim does not know it yet.
@@ -1061,10 +1060,12 @@ test("resume says for every cut-off how the claim goes on", () => {
 
   // A blocked report with nothing written needs no parking; one with a draft does.
   ok(st(dir, "claim", "order"));
-  stubReport(dir, "order", "blocked");
+  fileEvidence(dir, "order");
+  ok(st(dir, "evidence", "order"));
+  handIn(dir, "order", "blocked");
   assert.match(resume(), /REPORT {7}order[^]*NEXT {9}`.*slice order failed --reason "no entry point"`/);
   handDraft(dir, "order");
-  stubReport(dir, "order", "blocked");
+  handIn(dir, "order", "blocked");
   assert.match(resume(), /park the draft: git switch -c adopt\/2026-12-07-failed-order[^]*THEN {9}`.*slice order failed/);
 
   // Cut off inside the parking, step by step.
@@ -1086,7 +1087,7 @@ test("a run cut off at any sub-step resumes to the same end state", () => {
     lenses: (dir) => fileEvidence(dir, SLUG),
     evidence: (dir) => ok(st(dir, "evidence", SLUG)),
     draft: (dir) => write(dir, "libs/shared-kernel/AGENTS.md", "# shared-kernel\n"),
-    report: (dir) => stubReport(dir, SLUG),
+    report: (dir) => handIn(dir, SLUG),
     merge: (dir) => mergeDraft(dir, SLUG),
     commit: (dir) => commit(dir, `adopt ${SLUG}: draft`),
     drafted: (dir) => ok(st(dir, "slice", SLUG, "drafted")),
@@ -1241,6 +1242,7 @@ test("adopt-state.ts is the only code that writes the state", () => {
   // The merge moves the claim to its commit, through the same locked call.
   assert.deepEqual(using(/\bupdateAdoptState(?:<\w+>)?\(/), [library, ".claude/skills/adopt/scripts/adopt-questions.ts", writer]);
   // Who else names the file only reads it.
-  assert.deepEqual(using(/\bADOPT_STATE_FILE\b/), [library, ".claude/lib/lease.ts", writer, ".claude/skills/marathon/scripts/marathon-state.ts"]);
+  assert.deepEqual(using(/\bADOPT_STATE_FILE\b/), [".claude/hooks/marathon-guard.ts", library, ".claude/lib/lease.ts", writer, ".claude/skills/marathon/scripts/marathon-state.ts"]);
+  assert.doesNotMatch(readFileSync(join(root, ".claude/hooks/marathon-guard.ts"), "utf8"), /writeFileSync|renameSync|rmSync/);
   assert.doesNotMatch(readFileSync(join(root, ".claude/skills/marathon/scripts/marathon-state.ts"), "utf8"), /(?:write\w*|renameSync|rmSync)\([^)]*ADOPT_STATE_FILE/);
 });

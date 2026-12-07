@@ -12,10 +12,11 @@
  *
  * Story metrics (`metrics.ts`, the same script Claude Code runs):
  *   PreToolUse     -> `execute.before` on shell           -> a `story-metrics.ts mark` call gets the session id,
- *                                                            `worker.ts`/`marathon-state.ts` calls get `--caller`
+ *                                                            `worker.ts`/`marathon-state.ts`/`adopt-state.ts`/
+ *                                                            `adopt-questions.ts`/`adopt-draft.ts` calls get `--caller`
  *
- * Marathon guard (`marathon-guard.ts`): every tool that is not read-only, while a run is running – a session the run
- * superseded is blocked, and so is scheduling work for later (automations).
+ * Marathon guard (`marathon-guard.ts`): every tool that is not read-only, while a story or adopt marathon is running –
+ * a session the run superseded is blocked, and so is scheduling work for later (automations).
  *   wait events    -> events `permission.asked/replied`, `form.created/replied/cancelled` -> .claude/state/metrics
  *   SessionStart   -> event `session.created`             -> finalises earlier sessions' metrics
  *
@@ -278,7 +279,7 @@ export default Plugin.define({
         if (res.code === 2) throw new Error(res.stderr.trim() || "Blocked by bash-guard.");
         // A metrics marker learns which session (or child session = subagent) set it.
         const command = String(payload.tool_input.command ?? "");
-        if (command.includes("story-metrics.ts") || command.includes("worker.ts") || command.includes("marathon-state.ts")) {
+        if (command.includes("story-metrics.ts") || command.includes("worker.ts") || command.includes("marathon-state.ts") || /adopt-(?:state|questions|draft)\.ts/.test(command)) {
           const mark = await run("metrics.ts", { ...payload, hook_event_name: "PreToolUse", harness: "opencode", agent_type: event.agent }, 15_000);
           const next = updatedCommand(mark.stdout);
           if (next) event.input = { ...(event.input as Record<string, unknown>), command: next } as never;
