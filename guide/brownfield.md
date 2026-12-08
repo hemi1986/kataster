@@ -229,6 +229,10 @@ questions that come after it, then elements named), and never before a question 
 unclear" closes the question and leaves its hotspot open. The `.json` file next to the document is its source – do
 not edit it.
 
+What the code does wrong or untidily – a defect, lint or test gaps, a fake in production code – is no question: the
+drafter lists it under **Findings** at the end of the document, per slice, with its evidence. Nothing there needs an
+answer; take what matters into your backlog.
+
 ### `/adopt answers`
 
 Run it on the run branch, in a session you attend. It

@@ -173,7 +173,7 @@ test("adopt-draft report: the gate, the report at its work path and kept for a r
   const out = ok(draft(dir, "report", SLUG, "--file", elsewhere, "--caller", "claude-code:d1"));
   assert.deepEqual(summaryOf(out), {
     report: "adopt-drafter", slice: SLUG, mode: "draft", result: "drafted",
-    ids: 0, terms: 0, hotspots: 0, questions: 1, builtOn: [], file: REPORT,
+    ids: 0, terms: 0, hotspots: 0, questions: 1, findings: 0, builtOn: [], file: REPORT,
   });
   assert.deepEqual(json(dir, REPORT), report(), "filed where the merge reads it");
   const stored = json(dir, KEPT);

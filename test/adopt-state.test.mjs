@@ -593,6 +593,10 @@ test("draftErrors: the report matches the diff and its questions are anchored", 
     f.report.questions.push(drafterQuestion("q3", { question: "Again?", anchor: { hotspot: "HS-3" } }));
   }), /question q3: HS-3 is resolved – a question needs an open hotspot/);
 
+  assert.equal(gate((f) => (f.report.findings = [{ ref: "src/a.ts:3", note: "swallows the error" }])), "");
+  assert.match(gate((f) => (f.report.findings = [{ ref: "src/a.ts:3" }])), /required field 'note'/);
+  assert.match(gate((f) => (f.report.findings = [{ ref: "src/a.ts:3", note: "x", fix: "y" }])), /unknown field 'fix'/);
+
   assert.match(gate((f) => delete f.report.hotspots), /report: required field 'hotspots'/);
   assert.match(gate((f) => (f.report.result = "done")), /report: result/);
   assert.match(gate((f) => (f.mode = "revise")), /report is of a draft, but this is a revise/);

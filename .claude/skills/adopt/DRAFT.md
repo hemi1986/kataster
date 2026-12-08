@@ -47,6 +47,11 @@ Not yours: the root `AGENTS.md`, any rule in `.claude/rules/` besides the slice 
 
 Every uncertainty is one question; ask all of them, however many. A cluster of competing spellings is one.
 
+A question is a decision a document records – a term, an ID, a rule, a boundary, an ADR, what a package offers. What
+the code does wrong or untidily is a **finding** instead (`findings`: `ref` and one-sentence `note`): a defect, lint
+or test gaps, missing encoding, a fake in production code, a dependency to tidy. The user reads it, answers nothing.
+A defect against a domain rule is both: ask the rule, list the code.
+
 - `kind`: `term`, `boundary`, `lifecycle`, `invariant`, `missing-behaviour`, `architecture`, `tooling`,
   `shared-library`, `intent`.
 - `evidence`: at least one `ref` (path and line, test, commit, config key), with a `note`.
@@ -82,7 +87,8 @@ draft; `notes` (a list of strings) may be added.
       "recommended": "A",
       "affects": { "ids": ["AGG-Order"], "terms": ["Order"] },
       "anchor": { "hotspot": "HS-12" },
-      "after": [] } ] }
+      "after": [] } ],
+  "findings": [{ "ref": "src/repositories/order.ts:61", "note": "a failed save is logged and swallowed" }] }
 ```
 
 `drafted` and `hotspots` name only what your diff adds (`docs`: the package docs and the slice document); `builtOn`

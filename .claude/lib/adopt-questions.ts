@@ -77,6 +77,14 @@ export interface SliceRecord {
   /** `skipped`: its revision was set aside in that pass of the answers; the mark stays until a revision is merged. */
   revise: ({ because: string[]; skipped?: { pass: number; reason: string } } & Elements) | null;
   revisions: number;
+  /** What the code does wrong or untidily and no answer changes in a document – listed, never asked. */
+  findings?: Finding[];
+}
+
+/** One finding of a drafter: where, and what is wrong there. */
+export interface Finding {
+  ref: string;
+  note: string;
 }
 
 export interface Question {
@@ -129,10 +137,11 @@ export interface DrafterReport {
   /** In a revision: Q- IDs it made moot. */
   withdrawn?: string[];
   questions: ReportQuestion[];
+  findings?: Finding[];
 }
 
 /** What is known about a slice without asking the drafter: from the plan, the diff and git – and when it is merged. */
-export type SliceFacts = Omit<SliceRecord, "slug" | "status" | "revise" | "revisions"> & { at: string };
+export type SliceFacts = Omit<SliceRecord, "slug" | "status" | "revise" | "revisions" | "findings"> & { at: string };
 
 // --------------------------------------------------------------------------
 // The store
@@ -205,6 +214,7 @@ const SLICE_SCHEMA: Obj = closed(["slug", "kind", "target", "status", "commit", 
     skipped: closed(["pass", "reason"], { pass: { type: "integer", minimum: 0 }, reason: text }),
   })),
   revisions: { type: "integer", minimum: 0 },
+  findings: { type: "array", items: closed(["ref", "note"], { ref: text, note: text }) },
 });
 
 /**
@@ -336,6 +346,11 @@ export function mergeReport(store: QuestionStore, slug: string, report: DrafterR
     revise: null,
     revisions: (previous?.revisions ?? 0) + (revising && previous.revise ? 1 : 0),
   };
+  // A draft lists what it found; a revision reads no new code, so it only adds what it noticed on the way.
+  const key = (finding: Finding): string => `${finding.ref}\n${finding.note}`;
+  const found = [...(revising ? previous.findings ?? [] : []), ...(report.findings ?? [])];
+  const findings = [...new Map(found.map((finding) => [key(finding), finding])).values()];
+  if (findings.length) record.findings = findings;
   if (revising) {
     // A revision adds to what the slice drafted and reused; its diff alone does not show the first draft.
     record.drafted = {
@@ -596,6 +611,9 @@ export function renderDocument(store: QuestionStore, model: Obj | null, generate
     "- `talk` (with a note if you like) puts the question into the live round of `/adopt answers`.",
     "- Empty stays open. The order is by impact: the first questions settle the most.",
     "- When you are done, or want to stop: run `/adopt answers`. It can run as often as you like.",
+    ...(slices.some((slice) => slice.findings?.length)
+      ? ["- *Findings* at the end are what the code does wrong or untidily – for your backlog, no answer needed."]
+      : []),
     "",
     "## Slices of this run",
     "",
@@ -615,7 +633,24 @@ export function renderDocument(store: QuestionStore, model: Obj | null, generate
     "",
     ...(done.length ? done.map((question) => closedLine(question, model)) : ["None yet."]),
     "",
+    ...findingsSection(slices),
   ].join("\n");
+}
+
+/** Per slice, what its drafter found in the code. Not a question: nothing here is read back. */
+function findingsSection(slices: SliceRecord[]): string[] {
+  const listed = slices.filter((slice) => slice.findings?.length);
+  if (!listed.length) return [];
+  return [
+    "## Findings",
+    "",
+    ...listed.flatMap((slice) => [
+      `### Slice ${code(slice.slug)}`,
+      "",
+      ...slice.findings!.map(evidenceLine),
+      "",
+    ]),
+  ];
 }
 
 // --------------------------------------------------------------------------

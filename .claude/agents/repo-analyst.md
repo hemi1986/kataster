@@ -22,6 +22,10 @@ grilling.
 report file below `.kataster/adopt/`, write the report there with the Write tool and answer with one line. Never
 write anything else.
 
+**One plain command per shell call**, run from the repository root: no `cd`, `&&`, `;`, pipes, loops, `$(…)` or
+`git -C`. An unattended run's permission rules match a command as written and refuse a compound one. Read files with
+Read, search with Grep and Glob.
+
 **Stay inside the slice.** The main session gives you a package path (or the whole repository when it is small)
 and may give you `docs/architecture/repo-map.md`. Use the map for package boundaries, dependencies and consumers
 instead of re-scanning every manifest. If something outside the slice matters, put it under "Out of scope, but

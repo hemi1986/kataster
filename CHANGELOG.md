@@ -22,6 +22,11 @@ run with real agents yet.
   the commit. A failed draft is parked on `adopt/<run>-failed-<slug>`, a revision that cannot be done is set aside
   (`adopt-questions.ts revise-skip`, branch `…-revision`) and its slice stays drafted until a later pass.
 - Limits: `--max-slices 4`, `--max-questions 60`, `--max-failures 2`. **No cost or token budget yet.**
+- What the code does wrong or untidily (a defect, lint or test gaps, missing encoding) is no longer a question: the
+  drafter lists it under *Findings* at the end of the questions document, which needs no answer. In the first real
+  run about 15 of 50 questions were of that kind.
+- The analysts and the drafter run one plain shell command per call (no `cd … &&`, pipes or `git -C`): the
+  permission rules of an unattended run refuse a compound command, and the first run had 31 such refusals.
 - A concept that two import steps take past 200 files is planned with one step instead of left to you: through a
   barrel file (`index.ts` re-exporting a package) the second step reached nearly every other concept. The plan says
   *one import step* for such a slice.
