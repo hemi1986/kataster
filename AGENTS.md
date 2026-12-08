@@ -74,6 +74,22 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   stops. How a worker is started and continued differs per harness and is documented in the skill's last table
   (`Agent` + `SendMessage` / `subagent` + `sessionID`); everything else is one text for both. The quick gate
   (`stop-gate.ts`) is off while a claim is open.
+- **Adopt marathon:** `/adopt --marathon [resume]` drafts several slices without the user (agent `slice-drafter`),
+  `/adopt answers` applies their answers (`adopt/MARATHON.md`, `RESUME.md`, `DRAFT.md`, `ANSWERS.md`). Decisions are
+  pure functions in `lib/adopt-marathon.ts` (planner, run state, draft gate, resume) and `lib/adopt-questions.ts`
+  (store, impact, document, answers, ripple); lock, atomic write and lease are the story marathon's, and
+  `marathon-guard.ts` reads both runs. **Two data files:** the run state `.claude/state/adopt-marathon.json`
+  (`adopt-state.ts` writes it; `adopt-questions.ts merge` moves the claim on through the same locked call) and the
+  question store `docs/domain/adoption/questions-<run>.json` with its `.md` (only `adopt-questions.ts`; the user
+  types after `Answer:`). `protect-files.ts` blocks hand edits of both, `adopt-draft.ts` writes neither. **The gate**
+  (`draftErrors`, run by `adopt-draft.ts report` and again by `merge`) is the enforcement in both harnesses;
+  `path-guard.ts --draft` and the OpenCode `edit` rules only fail earlier and mirror `isDraftPath` – change them
+  together. A draft never writes `target`. **The ripple** is computed from the diff, never from what a model says
+  changed; `--also` can only add. **Nothing commits or resets inside a script** – `adopt/scripts/*` is pre-approved,
+  so that would get around a project's `deny`: scripts print the `git` commands and check afterwards. A failed draft
+  is parked on `adopt/<run>-failed-<slug>`; a blocked or refused revision can be set aside (`revise-skip`, parked on
+  `…-revision`) and the slice stays drafted until a later pass. `marathon-state.ts start-run` refuses while an adopt
+  run is `running`. No budget yet. Design record: `docs/specs/adopt-marathon-plan.md`.
 - **Lease:** one orchestrator and one worker per run (`lib/lease.ts`, `.claude/state/marathon-lease.json`). The hooks
   append `--caller` to `worker.ts`/`marathon-state.ts`; `start-run`/`resume` and `worker.ts start` take the lease, a
   replaced session is refused by the scripts and blocked on every tool call by `hooks/marathon-guard.ts` (wired in
@@ -134,7 +150,9 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   one line and a superseded, rejected or deprecated one is left out (counted) unless the story names it; the data model
   is the block of the story's aggregate, found by the ID in a `##`–`####` heading (both layouts of the templates). The
   glossary files are `glossary` in `project.json` (`glossaryPaths` in `lib/config.ts`, default `["CONTEXT.md"]`; the
-  pack and `check-language.ts` read them all); `doctor` has a copy of the path rule in `src/cli.mjs` – change both.
+  pack and `check-language.ts` read them all); the installer and `doctor` have a copy of the path rule in `src/util.mjs` –
+  change both. The OpenCode `slice-drafter` names the glossary files in its `edit` rules, so the installer writes the list
+  into that file (`drafterGlossary`); a changed `glossary` reaches it with `upgrade`.
 - **Query:** `q` (`domain-model/scripts/q.ts`, `kataster q …`) answers from the discovery files; `lib/query.ts` holds the pure
   parts (a `QueryData` in, text and the same content as data out) and the script is the only reader of files. Read-only
   and index-free: every call parses the files again, so there is nothing to invalidate. One renderer per kind of element –
@@ -142,11 +160,12 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   unknown ID or section is exit 2 with the three nearest. `feature-pack` opens the three best contexts and names the rest.
   A skill says *ask, read a whole file only to edit it*; an agent without a shell (`researcher`, `domain-architect`) gets
   no shell for it. `ALLOW` carries `domain-model/scripts/*`; the script must stay read-only (`query.test.mjs`).
-- **Skill size:** `implement` and `marathon` keep the normal path in `SKILL.md` and a case that not every session meets
-  in its own file, named in `SKILL.md` where the case starts (`WORKER.md`, `REVIEW.md`, `FINISH.md`, `PROTOTYPE.md`,
-  `SPIKE.md`, `FOUNDATION.md`; `RESUME.md`, `HARNESS.md`, `END.md`). `test/skill-size.test.mjs` holds the sizes, that every
-  named file exists and that the worker rules are still in `SKILL.md` + `WORKER.md`. A new case is a new file, not a
-  longer `SKILL.md`; a harness-specific text goes into a file of its own.
+- **Skill size:** `implement`, `marathon` and `adopt` keep the normal path in `SKILL.md` and a case that not every
+  session meets in its own file, named in `SKILL.md` where the case starts (`WORKER.md`, `REVIEW.md`, `FINISH.md`,
+  `PROTOTYPE.md`, `SPIKE.md`, `FOUNDATION.md`; `RESUME.md`, `HARNESS.md`, `END.md`; `MARATHON.md`, `RESUME.md`,
+  `DRAFT.md`, `ANSWERS.md`). `test/skill-size.test.mjs` holds the sizes, that every named file exists, that the worker
+  rules are still in `SKILL.md` + `WORKER.md` and that the single-slice flow of `adopt` matches its fixture. A new case
+  is a new file, not a longer `SKILL.md`; a harness-specific text goes into a file of its own.
 - **Agent model and effort:** every Claude Code agent pins `model` and `effort` in its frontmatter (never `inherit`,
   never `max`; table in the README, checked by `test/agent-settings.test.mjs`). A project overrides only these two
   through `agents` in `project.json`: `src/agent-settings.mjs` renders them into the file as `copyWorkflowDirs` copies

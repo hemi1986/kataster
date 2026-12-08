@@ -62,7 +62,7 @@ test("the skills the model can call have a short description that still says whe
 
 test("agent descriptions are short and the same in both harnesses", () => {
   const names = readdirSync(join(root, ".claude", "agents")).filter((f) => f.endsWith(".md"));
-  assert.ok(names.length >= 7);
+  assert.ok(names.length >= 8);
   for (const file of names) {
     const claude = frontmatter(join(root, ".claude", "agents", file)).description;
     const opencode = frontmatter(join(root, ".opencode", "agents", file)).description;

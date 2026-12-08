@@ -6,7 +6,8 @@
  *   start-run [--base <branch>] [--max-stories 6] [--max-failures 3] [--no-gate-foundation]
  *             [--budget-tokens <n>] [--budget-usd <n>]
  *       Starts a run: names it after the day, cuts the integration branch `marathon/<date>` from the base (the
- *       default branch) and writes the state. Refuses while an earlier run is not finished.
+ *       default branch) and writes the state. Refuses while an earlier run is not finished, and while an adopt
+ *       marathon is running on this checkout.
  *   claim ST-NNN [--continue]
  *       Takes the planned story for a worker. `--continue` starts a further pass on a story that is claimed already.
  *       Exit 3 = the run has to stop (limit, budget, red verify, foundation gate, nothing planned).
@@ -54,7 +55,7 @@ import { gitRaw } from "../../../lib/git.ts";
 import * as m from "../../../lib/marathon.ts";
 import type { ReviewVerdict } from "../../../lib/metrics.ts";
 import { appendMarker, appendReview, callerMarker, collectPass, REVIEW_VERDICTS, stateDir } from "../../../lib/metrics.ts";
-import { emptyLease, leaseOf, readLease, readReport, reportFile, orchestratorError, supersedeWorker, takeOrchestrator, type Lease } from "../../../lib/lease.ts";
+import { ADOPT_STATE_FILE, emptyLease, leaseOf, readLease, readReport, reportFile, orchestratorError, runningRun, supersedeWorker, takeOrchestrator, type Lease } from "../../../lib/lease.ts";
 import { countTagged, untaggedFindings } from "../../../lib/merge-blockers.ts";
 import { storyBranch, workerFacts } from "../../../lib/worker.ts";
 
@@ -284,6 +285,10 @@ try {
       const existing = load();
       if (existing?.status === "running") {
         throw new m.MarathonError(`Run ${existing.run} (${existing.integrationBranch}) is not finished – \`${SCRIPT} resume\` goes on with it, \`${SCRIPT} finish --reason …\` ends it.`);
+      }
+      const adopting = runningRun(ADOPT_STATE_FILE);
+      if (adopting) {
+        throw new m.MarathonError(`The adopt run ${adopting} is running on this checkout – end it first: \`node .claude/skills/adopt/scripts/adopt-state.ts status\`.`);
       }
       const base = args.values.get("--base") ?? m.defaultBranch();
       if (gitRaw(d.ROOT, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]) === null) throw new m.MarathonError(`The base '${base}' does not exist in this checkout.`);

@@ -31,6 +31,12 @@ const RUN_FILE = join(STATE_DIR, "marathon.json");
 export const REPORTS_DIR = join(STATE_DIR, "marathon-reports");
 export const STATE_FILE = RUN_FILE;
 export const reportFile = (story: string, dir = REPORTS_DIR): string => join(dir, `${story.toUpperCase()}.json`);
+/** The same three for an adopt marathon: a run of its own, with its own lease. */
+export const ADOPT_STATE_FILE = join(STATE_DIR, "adopt-marathon.json");
+export const ADOPT_LEASE_FILE = join(STATE_DIR, "adopt-marathon-lease.json");
+export const ADOPT_REPORTS_DIR = join(STATE_DIR, "adopt-marathon-reports");
+/** The slice an adopt marathon is revising and the commit the revision stands on – not where the drafter writes. */
+export const ADOPT_REVISION_FILE = join(STATE_DIR, "adopt-marathon-revision.json");
 
 export type Role = "orchestrator" | "worker";
 
@@ -116,13 +122,13 @@ export function takeWorker(lease: Lease | null, run: string, story: string, pass
 const stopNow = "Stop now: end your turn without further tool calls and without a report.";
 
 /** Why `caller` may not write as the orchestrator of `run`; null when it may. A missing caller is not checked. */
-export function orchestratorError(lease: Lease | null, run: string, caller: string | null): string | null {
+export function orchestratorError(lease: Lease | null, run: string, caller: string | null, takeover = "marathon-state.ts resume"): string | null {
   if (!caller) return null;
   const l = lease && lease.run === run ? lease : null;
   const gone = isSuperseded(l, caller);
   if (gone) return `this session was replaced as the ${gone.role} of run ${run} at ${gone.at} (by ${gone.by}). ${stopNow}`;
   if (l?.orchestrator && l.orchestrator.caller !== caller) {
-    return `${l.orchestrator.caller} is the orchestrator of run ${run} since ${l.orchestrator.since} – only one session runs a marathon. Take the run over with \`marathon-state.ts resume\`, after that session is closed.`;
+    return `${l.orchestrator.caller} is the orchestrator of run ${run} since ${l.orchestrator.since} – only one session runs a marathon. Take the run over with \`${takeover}\`, after that session is closed.`;
   }
   return null;
 }

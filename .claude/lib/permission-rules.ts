@@ -11,9 +11,10 @@
  *
  * Built-ins only: the PreToolUse path must work before `npm install --prefix .claude`.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { readJsonc } from "./jsonc.ts";
 import { segments } from "./shell.ts";
 
 /** `*` is any text, `?` one character, a trailing ` *` is optional – as both harnesses read a rule. */
@@ -21,18 +22,6 @@ export function matchesRule(pattern: string, text: string): boolean {
   let source = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
   if (source.endsWith(" .*")) source = `${source.slice(0, -3)}( .*)?`;
   return new RegExp(`^${source}$`, "s").test(text);
-}
-
-/** JSON with comments and trailing commas. */
-function readJsonc(path: string): any {
-  try {
-    const text = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
-    // Strings first, so that `//` inside one is not taken for a comment.
-    const bare = text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, str) => str ?? "");
-    return JSON.parse(bare.replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (_, str, close) => str ?? close));
-  } catch {
-    return undefined;
-  }
 }
 
 function claudePatterns(root: string): string[] {

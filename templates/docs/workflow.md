@@ -40,6 +40,8 @@ is what to read when you are unsure where something belongs.
 | Open questions | `docs/stories/OPEN_QUESTIONS.md` | everyone |
 | Story metrics (append-only) | `docs/stories/metrics/ST-NNN.json`, `feature-<slug>.json` | `story-metrics.ts mark … end`, `review` and the session hooks – never by hand; `report` derives cost and spec share; committed unless `artifacts.commitMetrics` is `false` |
 | Marathon run (not committed) | `.claude/state/marathon.json` | `marathon-state.ts` only – locked, atomic, validated; a hook blocks hand edits |
+| Questions of an adopt marathon | `docs/domain/adoption/questions-<run>.md` and `.json` | `adopt-questions.ts` only; the user types after `Answer:` in the `.md`; a hook blocks hand edits of the `.json` |
+| Adopt marathon run (not committed) | `.claude/state/adopt-marathon.json` | `adopt-state.ts` and the scripts next to it; a hook blocks hand edits |
 | Reviews | `docs/reviews/` | spec linter and `acceptance-tester`/`code-reviewer` (domain lane only; findings, no stories); committed unless `artifacts.commitReviews` is `false` |
 | Engineering conventions, seam catalog | `docs/engineering/conventions.md` | written after the foundation, user approves |
 | Application code and tests | `repo.codeRoots` in `.claude/project.json` | `/implement` |
@@ -50,6 +52,8 @@ is what to read when you are unsure where something belongs.
 |---|---|
 | `/bootstrap` | greenfield: vision → event storming → model → architecture → UX → stories |
 | `/adopt [scope] [--stories]` | brownfield: repo map → one concept or package slice (+ shared library) → evidence → domain draft → context docs → grilling → gap register; scope may be a package path, `--paths`, `--route`, `--table`, `--event`, `--cluster` or a term; stories only with `--stories` |
+| `/adopt --marathon [resume]` | experimental: drafts several slices without the user on `adopt/<date>`; uncertainties become questions with evidence; no code, tests, checks, stories or push; `--max-slices`, `--max-questions`, `--max-failures`, `--base` |
+| `/adopt answers` | experimental: applies the user's answers, revises what they change, short live grilling, finishes the slices with no open question, then the pull request |
 | `/shape <idea \| ticket>` | before a large feature: frame, place (existing/new context, shared library), impact, slices, rough cost range, recommendation; creates no stories; `--dry-run` writes nothing |
 | `boundary-check.ts` | architecture boundaries: `--init`, `--update-baseline`, `--changed`, `--json` |
 | `affected.ts` | monorepo fast loop: changed files or `--base` → affected packages + native test command |
@@ -140,7 +144,7 @@ is what to read when you are unsure where something belongs.
   verify and answers no open question: a story it cannot finish is escalated with its reason, and
   `.claude/state/marathon.json` changes only through `marathon-state.ts`.
 - **Subagents don't know the conversation**: when delegating, pass file paths and a clear task.
-- **Adopt in slices, by concept.** One concept or domain plus at most one shared library per session; never the
+- **Adopt in slices, by concept.** One concept or domain plus at most one shared library per slice; never the
   whole monorepo. In a layered repository a domain runs through `api/`, `services/` and `repositories/` – a
   generic `services`/`utils` package is a layer, not a domain. The ranking and the concept clusters in
   `docs/architecture/repo-map.md` suggest where to start; `slice.ts` resolves the candidate files.
@@ -179,7 +183,8 @@ is what to read when you are unsure where something belongs.
 
 Discovery, first time: `/bootstrap` (greenfield) or `/adopt` (existing code), then `/review-stories` until stories
 are `ready`. A monorepo is adopted slice by slice: finish one domain plus its shared library, then run
-`/adopt <next path>` – the map keeps track of what is adopted. Later features: `/feature <idea | ticket>`; an idea
+`/adopt <next path>` – the map keeps track of what is adopted. `/adopt --marathon` drafts several slices without the
+user; they stay drafts until `/adopt answers` has applied the user's answers. Later features: `/feature <idea | ticket>`; an idea
 larger than one feature goes through `/shape` first and then `/feature` per slice. When a UI, flow or state
 question cannot be settled on paper, `/feature --prototype` adds a throwaway prototype between grilling and the
 stories; the verdict goes into the story and the UX guidelines.

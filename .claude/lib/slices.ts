@@ -11,11 +11,12 @@
  * The resolver is evidence, not a verdict. It returns candidate files with reasons; `/adopt` confirms the scope
  * with the user. No runtime dependency, no project knowledge.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { ignoredDirs } from "./git.ts";
 import { globToRegExp } from "./glob.ts";
 import type { RepoMap, RepoPackage } from "./repo.ts";
+import { aliasResolver } from "./tsconfig.ts";
 
 export type PackageRole = "domain" | "layer" | "shared" | "unknown";
 
@@ -334,36 +335,94 @@ export function clusterSlices(
 const IMPORT_RE =
   /(?:import\s+(?:[^'"]*?\s+from\s+)?|export\s+[^'"]*?\s+from\s+|require\s*\(\s*|import\s*\(\s*)["']([^"']+)["']/g;
 
-function resolveRelative(root: string, file: string, specifier: string): string | undefined {
-  if (!specifier.startsWith(".")) return undefined;
-  const base = join(root, dirname(file), specifier);
-  const candidates = [base];
-  for (const ext of JS_EXT) candidates.push(`${base}${ext}`);
-  for (const ext of JS_EXT) candidates.push(join(base, `index${ext}`));
-  for (const candidate of candidates) {
-    if (!existsSync(candidate)) continue;
-    const rel = relative(root, candidate).split("\\").join("/");
-    return rel;
+/** TypeScript under ESM names the file it compiles to: `./order.js` is written in `order.ts`. */
+const SOURCE_EXT: Record<string, string[]> = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"] };
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
   }
-  return undefined;
 }
 
-function importGraph(root: string, files: string[]): { forward: Map<string, Set<string>>; reverse: Map<string, Set<string>> } {
+function fileCandidates(base: string): string[] {
+  const candidates = [base];
+  const compiled = extname(base);
+  for (const ext of SOURCE_EXT[compiled] ?? []) candidates.push(`${base.slice(0, -compiled.length)}${ext}`);
+  for (const ext of JS_EXT) candidates.push(`${base}${ext}`);
+  for (const ext of JS_EXT) candidates.push(join(base, `index${ext}`));
+  return candidates;
+}
+
+function resolveImport(
+  root: string,
+  file: string,
+  specifier: string,
+  aliases: ReturnType<typeof aliasResolver>,
+): string | undefined {
+  const bases = specifier.startsWith(".") ? [join(root, dirname(file), specifier)] : aliases(file, specifier);
+  const found = bases.flatMap(fileCandidates).find(isFile);
+  return found === undefined ? undefined : relative(root, found).split("\\").join("/");
+}
+
+/** Who imports whom, from the relative and aliased imports of the JS/TS files. Other languages are not read. */
+export function importGraph(root: string, files: string[]): { forward: Map<string, Set<string>>; reverse: Map<string, Set<string>> } {
   const forward = new Map<string, Set<string>>();
   const reverse = new Map<string, Set<string>>();
   const present = new Set(files);
+  const aliases = aliasResolver(root);
   for (const file of files) {
     if (!JS_EXT.has(extname(file))) continue;
     const text = readText(join(root, file));
     if (!text) continue;
     for (const match of text.matchAll(IMPORT_RE)) {
-      const target = resolveRelative(root, file, match[1]);
+      const target = resolveImport(root, file, match[1], aliases);
       if (!target || !present.has(target)) continue;
       forward.set(file, new Set([...(forward.get(file) ?? []), target]));
       reverse.set(target, new Set([...(reverse.get(target) ?? []), file]));
     }
   }
   return { forward, reverse };
+}
+
+/** `cluster` builds on `dependsOn`: the names of two concept clusters. */
+export interface ClusterEdge {
+  cluster: string;
+  dependsOn: string;
+}
+
+/**
+ * The dependencies between concept clusters, read from the import graph: A depends on B when a file of A imports a
+ * file of B, unless B imports A more often. Equal counts give both directions – a cycle the caller has to cut.
+ * A file that belongs to both clusters (table evidence) says nothing about either direction.
+ */
+export function clusterEdges(
+  clusters: readonly Pick<SliceSuggestion, "name" | "files">[],
+  forward: ReadonlyMap<string, ReadonlySet<string>>,
+): ClusterEdge[] {
+  const members = new Map(clusters.map((cluster) => [cluster.name, new Set(cluster.files)]));
+  const imports = (from: string, to: string): number => {
+    const own = members.get(from)!;
+    const other = members.get(to)!;
+    let count = 0;
+    for (const file of own) {
+      if (other.has(file)) continue;
+      for (const target of forward.get(file) ?? []) if (other.has(target) && !own.has(target)) count += 1;
+    }
+    return count;
+  };
+
+  const names = [...members.keys()].sort();
+  const out: ClusterEdge[] = [];
+  for (const cluster of names) {
+    for (const dependsOn of names) {
+      if (cluster === dependsOn) continue;
+      const there = imports(cluster, dependsOn);
+      if (there && there >= imports(dependsOn, cluster)) out.push({ cluster, dependsOn });
+    }
+  }
+  return out;
 }
 
 function addFile(

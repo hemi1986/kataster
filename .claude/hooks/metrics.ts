@@ -2,8 +2,9 @@
  * Metrics hook – shared by Claude Code (settings.json) and OpenCode (the plugin sends the same JSON).
  *
  *   PreToolUse (Bash)   a `story-metrics.ts mark …` call gets the caller's identity appended right after `mark`:
- *                       --harness, --session, --agent/--agent-type (subagents), --transcript. A `worker.ts start|report`
- *                       or `marathon-state.ts <command>` call gets `--caller <harness>:<id>` – the marathon lease
+ *                       --harness, --session, --agent/--agent-type (subagents), --transcript. A `worker.ts start|report`,
+ *                       `marathon-state.ts <command>`, `adopt-state.ts <command>`, `adopt-questions.ts <command>` or
+ *                       `adopt-draft.ts start|report` call gets `--caller <harness>:<id>` – the lease of the run
  *                       (lib/lease.ts) decides with it who may write. The command is rewritten through `updatedInput`;
  *                       the permission decision stays with the harness. The harness judges the rewritten command, so
  *                       a command that a `deny` or `ask` rule matches only as written is left as it is
@@ -58,11 +59,13 @@ function rewriteMark(command: string, payload: Record<string, any>): string | nu
   return command.replace(MARK_RE, (m) => `${m} ${flags.join(" ")}`);
 }
 
-const CALLER_RE = /((?:worker\.ts['"]?\s+(?:start|report))|(?:marathon-state\.ts['"]?\s+(?:start-run|claim|review|result|escalate|release|resume|finish|status|summary)))(?=\s|$)/g;
-const CALLER_RUN_RE = /(?:^|\s)\S*(?:worker\.ts\s+(?:start|report)|marathon-state\.ts\s+[a-z-]+)(?:\s|$)/;
+const CALLER_RE =
+  /((?:(?:worker|adopt-draft)\.ts['"]?\s+(?:start|report))|(?:marathon-state\.ts['"]?\s+(?:start-run|claim|review|result|escalate|release|resume|finish|status|summary))|(?:adopt-(?:state|questions)\.ts['"]?\s+[a-z][a-z-]*))(?=\s|$)/g;
+const CALLER_RUN_RE =
+  /(?:^|\s)\S*(?:(?:worker|adopt-draft)\.ts\s+(?:start|report)|marathon-state\.ts\s+[a-z-]+|adopt-(?:state|questions)\.ts\s+[a-z][a-z-]*)(?:\s|$)/;
 
 /**
- * The command with `--caller` after every worker/marathon subcommand that really runs; null when there is nothing to
+ * The command with `--caller` after every subcommand of a run's scripts that really runs; null when there is nothing to
  * do. Same care as `rewriteMark`: text in a heredoc, a string or an `echo` is never touched – then nothing is.
  */
 function rewriteCaller(command: string, payload: Record<string, any>): string | null {

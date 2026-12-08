@@ -63,6 +63,8 @@ export interface LockOptions {
   /** A lock older than this belongs to a writer that hangs or died on another host. */
   staleMs?: number;
   warn?: (message: string) => void;
+  /** The script that writes the locked file, for the text of the error. */
+  owner?: string;
 }
 
 /** Why the lock file is stale, or null while its writer may still be at work. */
@@ -102,6 +104,7 @@ export function acquireLock(path: string, opts: LockOptions = {}): () => void {
   const waitMs = opts.waitMs ?? Number(process.env.KATASTER_MARATHON_LOCK_WAIT_MS ?? 10_000);
   const staleMs = opts.staleMs ?? 60_000;
   const warn = opts.warn ?? ((m: string) => console.error(`⚠ ${m}`));
+  const owner = opts.owner ?? "marathon-state.ts";
   const lock = `${path}.lock`;
   mkdirSync(dirname(lock), { recursive: true });
   const deadline = Date.now() + waitMs;
@@ -132,7 +135,7 @@ export function acquireLock(path: string, opts: LockOptions = {}): () => void {
         continue;
       }
       if (Date.now() > deadline) {
-        throw new MarathonError(`${d.rel(path)} is locked by another writer – try again, or remove ${d.rel(lock)} when no marathon-state.ts is running`);
+        throw new MarathonError(`${d.rel(path)} is locked by another writer – try again, or remove ${d.rel(lock)} when no ${owner} is running`);
       }
       sleep(25);
     }
@@ -160,7 +163,7 @@ export function withStateLock<T>(path: string, fn: () => T, opts: LockOptions = 
 }
 
 /** Atomic JSON write: a temp file in the same directory, then a rename. */
-function writeJson(path: string, value: unknown): void {
+export function writeJson(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
@@ -168,12 +171,12 @@ function writeJson(path: string, value: unknown): void {
 }
 
 /** Reads, changes and writes the lease under its own lock (always taken after the state's lock, never before). */
-export function updateLease(change: (lease: Lease | null) => Lease, path = LEASE_FILE): Lease {
+export function updateLease(change: (lease: Lease | null) => Lease, path = LEASE_FILE, opts: LockOptions = {}): Lease {
   return withStateLock(path, () => {
     const next = change(readLease(path));
     writeJson(path, next);
     return next;
-  });
+  }, opts);
 }
 
 /** Keeps a worker's report for the run: a resumed orchestrator reads it instead of starting another pass. */
@@ -200,12 +203,12 @@ export const archiveFile = (run: string, path = e.MARATHON_STATE_FILE): string =
 // Start
 // --------------------------------------------------------------------------
 /** Run ID and integration branch for a day: `2026-11-26` → `marathon/2026-11-26`, a second run of the day gets `-2`. */
-export function runName(now: Date, taken: (branch: string) => boolean): { run: string; branch: string } {
+export function runName(now: Date, taken: (branch: string) => boolean, prefix = "marathon"): { run: string; branch: string } {
   const pad = (n: number): string => String(n).padStart(2, "0");
   const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   for (let i = 1; ; i += 1) {
     const run = i === 1 ? day : `${day}-${i}`;
-    if (!taken(`marathon/${run}`)) return { run, branch: `marathon/${run}` };
+    if (!taken(`${prefix}/${run}`)) return { run, branch: `${prefix}/${run}` };
   }
 }
 

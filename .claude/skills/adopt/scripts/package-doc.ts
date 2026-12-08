@@ -54,7 +54,7 @@ try {
 
   if (result.status === "created") {
     console.log(`Created ${agentsRel} and ${claudeRel}`);
-    console.log("Fill the [OPEN] sections in AGENTS.md during the grilling – do not invent domain meaning.");
+    console.log("Fill the [OPEN] sections in AGENTS.md from evidence and the user's answers – do not invent domain meaning.");
   } else if (result.status === "refreshed") {
     console.log(`Refreshed the generated block in ${agentsRel}`);
   } else {

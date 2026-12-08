@@ -132,7 +132,8 @@ function emptyRegister(block: string): string {
   ].join("\n");
 }
 
-function replaceBlock(existing: string, block: string): string | null {
+/** `existing` with its managed block replaced; null when it has none. */
+export function replaceBlock(existing: string, block: string): string | null {
   const start = existing.indexOf(GAP_BEGIN);
   const stop = existing.indexOf(GAP_END);
   if (start === -1 || stop === -1 || stop <= start) return null;

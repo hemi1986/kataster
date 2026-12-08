@@ -1,8 +1,8 @@
 ---
 name: adopt
-description: Brownfield entry point – maps the repository, adopts it in slices (one domain plus at most one shared library), drafts the domain model with evidence, grills the user, documents each package where it lives and records the gap; it derives stories only when asked (--stories). Use when the workflow is dropped into a repository that already has code.
+description: Brownfield entry point – maps the repository, adopts it in slices (one domain plus at most one shared library), drafts the domain model with evidence, grills the user, documents each package where it lives and records the gap; it derives stories only when asked (--stories). `--marathon` drafts several slices without the user and collects the questions in one document, `answers` applies what the user answered there. Use when the workflow is dropped into a repository that already has code.
 disable-model-invocation: true
-argument-hint: "[package path or concept scope (--paths/--route/--table/--event/--cluster/term) – empty = map the repository and choose a slice; add --stories to derive stories now]"
+argument-hint: "[package path or concept scope (--paths/--route/--table/--event/--cluster/term) – empty = map the repository and choose a slice; add --stories to derive stories now] | --marathon [resume] [--max-slices 4] [--max-questions 60] [--max-failures 2] | answers"
 ---
 
 # Adopt an Existing Repository
@@ -15,6 +15,10 @@ Scope: the arguments from the invocation (empty = map the repository and choose 
 explicit opt-in for Phase 6; without it the adoption records the gap but creates no stories. Pick a short
 kebab-case slug for the slice; the report of each adoption is its own file, `docs/domain/adoption/<YYYY-MM-DD>-<slug>.md`
 (below: *the report*).
+
+**A marathon run** takes another path than the phases below. `--marathon` → read `MARATHON.md` and follow it
+(`--marathon resume` → `RESUME.md`); with `--stories` it is refused: say so and stop. `answers` → `ANSWERS.md`. The
+drafter of such a run reads Phase 3 and *Rules for the draft* here, then `DRAFT.md`.
 
 ## Preconditions
 
@@ -90,7 +94,8 @@ code is not layered; otherwise use the resolver. Never "the whole monorepo"; a s
 than a confirmed model of two.
 
 Create the report with the answers under `## Scope`; fill the rest as you go. Earlier slices are known from
-`ls docs/domain/adoption/` (a file per slice, its date in the name) and the *adopted slices* of the repository map –
+`ls docs/domain/adoption/` (a file per slice, its date in the name;
+`questions-…` files belong to a marathon run) and the *adopted slices* of the repository map –
 do not read their reports. Name the next slice and what changed since the last one was adopted (`git log --since=<date>`).
 A project that still has the single `docs/domain/adoption-report.md` keeps it as it is; new reports go to the folder.
 

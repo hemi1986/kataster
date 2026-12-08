@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentSettingProblems, applyAgentSettings, validSettings } from "./agent-settings.mjs";
 import { addProperty, appendItems, inline, insertItems, nodeValue, parseTree, replaceValue } from "./jsonc.mjs";
 import { earlierConfigs, fileRules, planRules, rulesOf, TARGET_CONFIG } from "./permissions.mjs";
 import {
-  exists, mergeUnique, parseJsonc, read, readJson, relPosix, sha, timestamp, toPosix, upsertBlock, write, writeJson,
+  exists, mergeUnique, parseJsonc, read, readJson, relPosix, sha, timestamp, toPosix, upsertBlock, validGlossaryPath, write,
+  writeJson,
 } from "./util.mjs";
 
 export const VERSION = readJson(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"))?.version ?? "0.0.0";
@@ -141,6 +142,23 @@ const NPM_LOCK = ".claude/package-lock.json";
 export function shippedAgents() {
   const dir = join(PKG, ".claude", "agents");
   return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".md")).map((f) => f.slice(0, -3)).sort() : [];
+}
+
+/** The OpenCode drafter of the adopt marathon, whose `edit` rules name the glossary files. */
+const OPENCODE_DRAFTER = ".opencode/agents/slice-drafter.md";
+const glossaryRule = (resource) => `  - action: edit\n    resource: ${resource}\n    effect: allow\n`;
+
+/**
+ * The drafter's write scope with the project's `glossary` in the place of `CONTEXT.md`. An OpenCode agent file is
+ * static, so the list is written into it; the Claude Code hook reads the profile itself. A path with a wildcard
+ * character would allow more than the file it names and gets no rule.
+ */
+function drafterGlossary(text, profile) {
+  const entries = [profile?.glossary ?? []].flat().filter((entry) => typeof entry === "string").map((entry) => entry.trim());
+  const valid = entries.filter((entry) => entry && validGlossaryPath(entry));
+  const paths = (valid.length ? valid : ["CONTEXT.md"]).map((path) => posix.normalize(toPosix(path))).filter((path) => !/[*?]/.test(path));
+  const plain = (path) => (/^[A-Za-z0-9_][\w./-]*$/.test(path) ? path : JSON.stringify(path));
+  return text.replace(glossaryRule("CONTEXT.md"), () => [...new Set(paths)].map((path) => glossaryRule(plain(path))).join(""));
 }
 
 export function toolingManager(profile) {
@@ -329,8 +347,12 @@ export class Installer {
     this.pruneObsolete(present);
   }
 
-  /** A Claude Code agent file with the `model` / `effort` the project sets in `agents`; any other file as it is. */
+  /**
+   * A Claude Code agent file with the `model` / `effort` the project sets in `agents`, the OpenCode drafter with the
+   * project's glossary files; any other file as it is.
+   */
   agentFile(profile, agents, key, text) {
+    if (key === OPENCODE_DRAFTER) return drafterGlossary(text, profile);
     const match = /^\.claude\/agents\/([^/]+)\.md$/.exec(key);
     if (!match) return text;
     const settings = validSettings(profile?.agents?.[match[1]], match[1], agents);

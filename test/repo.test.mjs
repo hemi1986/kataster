@@ -126,6 +126,8 @@ test("writes package docs and preserves hand-written prose on refresh", () => {
   const created = script(dir, "package-doc.ts", "apps/billing");
   assert.equal(created.code, 0, created.out);
   assert.match(created.out, /Created apps\/billing\/AGENTS\.md/);
+  // The line holds for a drafter without a user as well as for a session that grills one.
+  assert.match(created.out, /Fill the \[OPEN\] sections in AGENTS\.md from evidence and the user's answers/);
 
   const agentsPath = "apps/billing/AGENTS.md";
   const doc = read(dir, agentsPath);
