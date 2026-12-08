@@ -118,6 +118,38 @@ test("detects Nx with pnpm workspaces and builds the repository map", () => {
   assert.match(agents, /docs\/architecture\/repo-map\.md/);
 });
 
+test("a library every consumer lists as a dev dependency only is tooling", () => {
+  const dir = repo({
+    "package.json": JSON.stringify({ name: "acme", private: true, workspaces: ["apps/*", "libs/*"] }),
+    "apps/shop/package.json": JSON.stringify({
+      name: "@acme/shop",
+      dependencies: { "@acme/kernel": "workspace:*" },
+      devDependencies: { "@acme/lint": "workspace:*", "@acme/kernel": "workspace:*", "@acme/both": "workspace:*" },
+    }),
+    "apps/shop/src/index.ts": "export const shop = true;\n",
+    "apps/web/package.json": JSON.stringify({
+      name: "@acme/web",
+      dependencies: { "@acme/both": "workspace:*" },
+      devDependencies: { "@acme/lint": "workspace:*" },
+    }),
+    "apps/web/src/index.ts": "export const web = true;\n",
+    ...Object.fromEntries(["kernel", "lint", "both"].flatMap((name) => [
+      [`libs/${name}/package.json`, JSON.stringify({ name: `@acme/${name}`, main: "src/index.ts" })],
+      [`libs/${name}/src/index.ts`, "export const x = 1;\n"],
+    ])),
+  });
+  init(dir);
+  const result = script(dir, "repo-map.ts");
+  assert.equal(result.code, 0, result.out);
+  const map = json(dir, "docs/architecture/repo-map.json");
+  const tooling = (path) => map.packages.find((p) => p.path === path).tooling === true;
+  assert.equal(tooling("libs/lint"), true);
+  assert.equal(tooling("libs/kernel"), false, "a runtime dependency too");
+  assert.equal(tooling("libs/both"), false, "one consumer needs it at runtime");
+  assert.equal(tooling("apps/shop"), false, "no consumers");
+  assert.ok(map.ranking.find((r) => r.path === "libs/lint").reasons.includes("tooling – its consumers list it as a dev dependency only"));
+});
+
 test("writes package docs and preserves hand-written prose on refresh", () => {
   const dir = monorepo();
   init(dir);

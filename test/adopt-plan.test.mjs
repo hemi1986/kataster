@@ -9,7 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const lib = (name) => import(pathToFileURL(resolve(here, "..", ".claude", "lib", name)).href);
 const { conceptScope, planAdoption, sliceSlug, sliceUnits } = await lib("adopt-marathon.ts");
-const { clusterEdges, importGraph } = await lib("slices.ts");
+const { clusterEdges, importGraph, packageConcepts, resolveSlice } = await lib("slices.ts");
+const { adoptSkip } = await lib("config.ts");
 
 function pkg(path, { kind = "app", role = "domain", deps = [], adopted = false, name } = {}) {
   return {
@@ -35,10 +36,10 @@ function repoMap({ packages, slices = [], ranking = {}, monorepo = true }) {
 }
 
 /** A resolved scope for every unit, with `overrides` by slug. */
-function plan(map, { edges = [], drafted = [], overrides = {} } = {}) {
+function plan(map, { edges = [], drafted = [], overrides = {}, skip } = {}) {
   const scopes = {};
-  for (const unit of sliceUnits(map, edges).units) scopes[unit.slug] = { files: 3, seeds: 1, truncated: false, layers: ["src"] };
-  return planAdoption({ map, clusterEdges: edges, drafted, scopes: { ...scopes, ...overrides } });
+  for (const unit of sliceUnits(map, edges, drafted, skip).units) scopes[unit.slug] = { files: 3, seeds: 1, truncated: false, layers: ["src"] };
+  return planAdoption({ map, clusterEdges: edges, drafted, scopes: { ...scopes, ...overrides }, ...(skip ? { skip } : {}) });
 }
 
 const brief = (result) => result.slices.map((s) => [s.position, s.slug, s.reasons]);
@@ -187,6 +188,31 @@ test("a truncated or empty scope is left with its reason and blocks nobody", () 
     [1, "shop", ["package, score 0.9", "takes libs/pricing along, its only consumer", "builds on kernel, which is left"]],
     [2, "admin", ["package, score 0.7", "builds on billing, kernel, which is left"]],
   ]);
+});
+
+test("tooling and adopt.skip are left with their reason, and nothing waits for them", () => {
+  const map = repoMap({
+    packages: [
+      pkg("apps/shop", { deps: ["kernel", "lint", "logging"] }),
+      pkg("apps/billing", { deps: ["kernel", "lint", "logging"] }),
+      { ...lib_("libs/lint"), tooling: true },
+      lib_("libs/logging"),
+      lib_("libs/kernel"),
+    ],
+    slices: [cluster("audit", ["apps/shop/src/audit.ts"])],
+  });
+  const result = plan(map, { skip: ["libs/log*"] });
+  assert.deepEqual(result.left, [
+    { slug: "lint", reason: "tooling – its consumers list it as a dev dependency only" },
+    { slug: "logging", reason: "set aside in .claude/project.json (adopt.skip)" },
+  ]);
+  assert.deepEqual(result.slices.map((slice) => [slice.slug, slice.dependsOn]), [["kernel", []], ["billing", ["kernel"]], ["shop", ["kernel"]]]);
+  assert.ok(result.slices.every((slice) => !slice.reasons.some((reason) => /which is left/.test(reason))));
+  assert.deepEqual(sliceUnits(map, [], [], ["libs/log*"]).units.map((unit) => unit.slug), ["billing", "shop", "kernel"]);
+
+  // A library that only a set-aside unit uses does not ride along with it.
+  const alone = repoMap({ packages: [pkg("apps/shop", { deps: ["kernel"] }), lib_("libs/kernel")] });
+  assert.deepEqual(plan(alone, { skip: ["apps/shop"] }).slices.map((slice) => [slice.slug, slice.library]), [["kernel", undefined]]);
 });
 
 test("a narrowed scope says so in the plan", () => {
@@ -371,4 +397,85 @@ test("importGraph follows the aliases of the nearest tsconfig, through what it e
   assert.deepEqual([...forward.get("src/a.ts")], ["src/orders/service.ts", "lib/money.ts"]);
   // `web/` has its own config, so the root aliases do not reach it.
   assert.deepEqual([...forward.get("web/page.js")], ["web/app/cart.js"]);
+});
+
+test("adoptSkip reads adopt.skip and names what is not a path, glob or name", () => {
+  assert.deepEqual(adoptSkip({}), { skip: [], invalid: [] });
+  assert.deepEqual(adoptSkip({ adopt: { skip: "libs/*" } }), { skip: ["libs/*"], invalid: [] });
+  assert.deepEqual(adoptSkip({ adopt: { skip: [" libs/log ", "", 3] } }), { skip: ["libs/log"], invalid: ["", 3] });
+  assert.deepEqual(adoptSkip({ adopt: ["libs/*"] }), { skip: [], invalid: [] });
+});
+
+test("packageConcepts: a package too large for one slice is cut by its concept folders across layers", () => {
+  const app = pkg("apps/menu");
+  const small = pkg("apps/small");
+  const files = [];
+  const add = (path, n) => { for (let i = 0; i < n; i += 1) files.push(`${path}/f${i}.ts`); };
+  add("apps/menu/src/api/menu-plan", 40);
+  add("apps/menu/src/application/menu-plan", 40);
+  add("apps/menu/src/api/canteen", 30);
+  add("apps/menu/src/application/canteen", 30);
+  add("apps/menu/src/shared", 20); // technical: stays with the package
+  add("apps/menu/src/api/tag", 5); // too small: stays with the package
+  add("apps/menu/src/kitchen/stove", 30); // kitchen is too large below → cut one folder deeper
+  add("apps/menu/src/kitchen/oven", 30);
+  add("apps/menu/src/kitchen/sink", 190);
+  files.push("apps/menu/src/domain/entities/menu-plan.entity.ts", "apps/menu/src/domain/entities/unrelated.entity.ts");
+  add("apps/small/src/order", 50);
+
+  const concepts = packageConcepts([app, small], files);
+  assert.deepEqual(concepts.map((c) => [c.name, c.files.length, c.within]), [
+    ["menu-canteen", 60, "apps/menu"],
+    ["menu-kitchen-oven", 30, "apps/menu"],
+    ["menu-kitchen-sink", 190, "apps/menu"],
+    ["menu-kitchen-stove", 30, "apps/menu"],
+    ["menu-menu-plan", 81, "apps/menu"],
+  ]);
+  const plan = concepts.find((c) => c.name === "menu-menu-plan");
+  assert.ok(plan.files.includes("apps/menu/src/domain/entities/menu-plan.entity.ts"), "a loose file joins by its name");
+  assert.deepEqual(plan.packages, ["apps/menu"]);
+  assert.ok(!concepts.some((c) => c.files.some((f) => f.includes("/shared/") || f.includes("/tag/") || f.includes("unrelated"))));
+  assert.deepEqual(packageConcepts([small], files.filter((f) => f.startsWith("apps/small/"))), [], "small enough: no cut");
+
+  // One concept is no cut: the package stays whole.
+  const one = Array.from({ length: 210 }, (_, i) => `apps/menu/src/api/menu-plan/f${i}.ts`);
+  assert.deepEqual(packageConcepts([app], one), []);
+});
+
+test("the concepts of a package come after what the package keeps, and the package keeps only that", () => {
+  const map = repoMap({
+    packages: [pkg("apps/menu", { deps: ["kernel"] }), lib_("libs/kernel"), lib_("libs/other")],
+    slices: [
+      { ...cluster("menu-canteen", ["apps/menu/src/api/canteen/a.ts"]), within: "apps/menu" },
+      { ...cluster("menu-menu-plan", ["apps/menu/src/api/menu-plan/a.ts"]), within: "apps/menu" },
+      cluster("stem", ["apps/menu/src/x/stem.ts", "libs/kernel/stem.ts"]),
+    ],
+  });
+  const units = sliceUnits(map, []).units;
+  assert.deepEqual(units.map((u) => [u.slug, u.kind, u.dependsOn]), [
+    ["menu", "package", ["kernel"]],
+    ["kernel", "package", []],
+    ["other", "package", []],
+    ["menu-canteen", "cluster", ["kernel", "menu"]],
+    ["menu-menu-plan", "cluster", ["kernel", "menu"]],
+  ], "no stem cluster outside a layered repository");
+});
+
+test("conceptScope: a concept of a package takes its imports and no namesakes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kataster-plan-"));
+  const files = {
+    "apps/menu/src/api/canteen/canteen-command.ts": 'import { kitchen } from "../../shared/kitchen";\nexport const c = kitchen;\n',
+    "apps/menu/src/shared/kitchen.ts": "export const kitchen = 1;\n",
+    "apps/menu/src/api/menu-plan/menu-plan-command.ts": "export const m = 1;\n",
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content, "utf8");
+  }
+  const concept = { ...cluster("menu-canteen", ["apps/menu/src/api/canteen/canteen-command.ts"]), within: "apps/menu" };
+  const map = repoMap({ packages: [pkg("apps/menu")], slices: [concept] });
+  assert.deepEqual(conceptScope(dir, map, "menu-canteen").files, ["apps/menu/src/api/canteen/canteen-command.ts", "apps/menu/src/shared/kitchen.ts"]);
+  // The same cluster without `within` also takes the namesake `menu-plan-command.ts` (stem `command`).
+  const stems = resolveSlice(dir, repoMap({ packages: [pkg("apps/menu")], slices: [{ ...concept, within: undefined }] }), { cluster: "menu-canteen" });
+  assert.ok(stems.files.some((f) => f.file.endsWith("menu-plan-command.ts")));
 });

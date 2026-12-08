@@ -124,6 +124,26 @@ test("slice-doc writes a path-scoped concept document that path-rules can load",
   assert.match(duplicate.out, /already exists/);
 });
 
+test("slice-doc --from fills an existing document and keeps its paths, so a drafter needs no edit below .claude/", () => {
+  const dir = workspace();
+  assert.equal(script(dir, "slice-doc.ts", ["order", "--paths", "apps/**"]).code, 0);
+  const work = ".kataster/adopt/run/order/rule.md";
+  mkdirSync(join(dir, dirname(work)), { recursive: true });
+  // A widened paths: in the text is dropped: the document is loaded where the first call said.
+  writeFileSync(join(dir, work), '---\npaths:\n  - "**"\n---\n\n# Order\n\n## Purpose\n\nCustomers place orders.', "utf8");
+  const filled = script(dir, "slice-doc.ts", ["order", "--from", work]);
+  assert.equal(filled.code, 0, filled.out);
+  const rule = readFileSync(join(dir, ".claude", "rules", "order.md"), "utf8");
+  assert.equal(rule, '---\npaths:\n  - "apps/**"\n---\n\n# Order\n\n## Purpose\n\nCustomers place orders.\n');
+
+  const missing = script(dir, "slice-doc.ts", ["billing", "--from", work]);
+  assert.notEqual(missing.code, 0);
+  assert.match(missing.out, /does not exist – create it with --paths first/);
+  assert.match(script(dir, "slice-doc.ts", ["order", "--from", "nowhere.md"]).out, /nowhere\.md does not exist/);
+  writeFileSync(join(dir, ".claude", "rules", "hand.md"), "# By hand\n", "utf8");
+  assert.match(script(dir, "slice-doc.ts", ["hand", "--from", work]).out, /has no paths: frontmatter/);
+});
+
 test("path-rules is quiet and safe when there is nothing to match", () => {
   const dir = repo({ "package.json": JSON.stringify({ name: "solo" }) });
   assert.deepEqual(rules(dir, { paths: ["src/index.ts"] }), []);

@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { ignoredDirs } from "./git.ts";
 import { graphLabel, graphOrigin, graphToolLabel, queryToolGraph, type ToolGraph } from "./toolgraph.ts";
-import { classifyPackageRoles, clusterSlices, sourceFiles, type PackageRole, type SliceSuggestion } from "./slices.ts";
+import { classifyPackageRoles, clusterSlices, packageConcepts, sourceFiles, type PackageRole, type SliceSuggestion } from "./slices.ts";
 
 export const ROOT = resolve(import.meta.dirname, "..", "..");
 export const REPO_MAP_JSON = join("docs", "architecture", "repo-map.json");
@@ -58,6 +58,8 @@ export interface RepoPackage {
   roleReasons?: string[];
   /** Nx project name when it differs from the package name. */
   projectName?: string;
+  /** Every consumer lists it as a dev dependency only: build, lint or test tooling, not a domain. */
+  tooling?: boolean;
 }
 
 export interface RankedPackage {
@@ -373,6 +375,8 @@ interface ParsedManifest {
   name: string;
   scripts: Record<string, string>;
   deps: Record<string, string>;
+  /** Names that appear in devDependencies and nowhere else. */
+  devOnly?: string[];
   externalDeps: number;
 }
 
@@ -392,10 +396,13 @@ function parseManifest(file: ManifestFile): ParsedManifest {
         if (typeof version === "string") deps[name] = version;
       }
     }
+    const runtime = ["dependencies", "peerDependencies", "optionalDependencies"].flatMap((key) => (isObject(pkg?.[key]) ? Object.keys(pkg[key]) : []));
+    const devOnly = isObject(pkg?.devDependencies) ? Object.keys(pkg.devDependencies).filter((name) => !runtime.includes(name)) : [];
     return {
       name: typeof pkg?.name === "string" ? pkg.name : basename(file.dir),
       scripts,
       deps,
+      devOnly,
       externalDeps: Object.keys(deps).length,
     };
   }
@@ -605,6 +612,7 @@ export function scanRepo(root: string, options: { toolGraph?: boolean } = {}): R
   }
 
   // Resolve internal edges by name or workspace path.
+  const devEdges = new Set<string>();
   for (const file of manifests) {
     const path = projectPath(root, file.dir);
     const pkg = packages.find((p) => p.path === path);
@@ -614,6 +622,7 @@ export function scanRepo(root: string, options: { toolGraph?: boolean } = {}): R
     for (const [name, version] of Object.entries(parsed.deps)) {
       const target = resolveWorkspaceDep(name, version, packages);
       if (target && target !== pkg.name) internal.push(target);
+      if (target && parsed.devOnly?.includes(name)) devEdges.add(`${pkg.name}\n${target}`);
     }
     pkg.internalDeps = [...new Set(internal)];
     pkg.externalDeps = Math.max(0, parsed.externalDeps - pkg.internalDeps.length);
@@ -626,7 +635,10 @@ export function scanRepo(root: string, options: { toolGraph?: boolean } = {}): R
       if (target && !target.consumers.includes(pkg.name)) target.consumers.push(pkg.name);
     }
   }
-  for (const pkg of packages) pkg.consumers.sort();
+  for (const pkg of packages) {
+    pkg.consumers.sort();
+    if (pkg.consumers.length && pkg.consumers.every((consumer) => devEdges.has(`${consumer}\n${pkg.name}`))) pkg.tooling = true;
+  }
   packages.sort((a, b) => a.path.localeCompare(b.path));
 
   // A layered repository needs concept slices: generic packages such as services/ or utils/ host many concepts
@@ -641,7 +653,10 @@ export function scanRepo(root: string, options: { toolGraph?: boolean } = {}): R
   }
 
   const ranking = rankPackages(root, packages);
-  const slices = clusterSlices(root, packages, files);
+  const stems = clusterSlices(root, packages, files);
+  const taken = new Set(stems.map((slice) => slice.name));
+  // A package too large for one slice is offered as its concepts too.
+  const slices = [...stems, ...packageConcepts(packages, files).filter((concept) => !taken.has(concept.name))];
   const map: RepoMap = { version: 1, tooling, packages, ranking, slices };
   // Enrichment only. The manifest graph remains the source of truth, so the map stays usable without the
   // build tool: Turbo exposes a task graph, Nx a project graph, Bazel its BUILD deps.
@@ -695,6 +710,7 @@ export function rankPackages(root: string, packages: RepoPackage[]): RankedPacka
       if (pkg.kind !== "package") reasons.push(pkg.kind === "library" ? "shared library" : pkg.kind);
       if (pkg.role === "layer") reasons.push("layer package – hosts many concepts, not a domain slice");
       if (pkg.role === "shared") reasons.push("shared infrastructure – not a domain slice");
+      if (pkg.tooling) reasons.push("tooling – its consumers list it as a dev dependency only");
       if (!reasons.length) reasons.push("no churn or consumers recorded");
       return { path: pkg.path, score: Math.round(score * 100) / 100, reasons };
     })

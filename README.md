@@ -312,6 +312,13 @@ Claude Code loads it on demand; OpenCode loads the nested `AGENTS.md` itself. A 
 `.claude/rules/<context>.md` with `paths:` instead, loaded by both harnesses when a matching file is touched. The
 root `AGENTS.md` stays short and free of domain.
 
+A package with more than 200 files is too large for one slice. The repository map offers its **concepts** as well:
+a file belongs to the first folder of its path that is not a technical one (`src/api/menu-plan/…` and
+`src/application/menu-plan/…` are both `menu-plan`), a file straight in a technical folder joins the concept its name
+holds, and groups below eight files stay with the package. Each concept is a concept slice named
+`<package>-<concept>` (`/adopt --cluster menu-menu-plan`); the package itself keeps what no concept took – its shell
+and shared code – and comes first.
+
 Commands use the detected tool instead of assuming a single package: `nx affected -t test`,
 `turbo run test --filter=<package>`, `bazel test //<package>/...`, `pnpm --filter <package> test`. The map also
 stores the tool's own graph – Turborepo via `turbo run <task> --dry=json`, Nx via `nx graph`, Bazel from the
@@ -350,6 +357,7 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
   "review": { "preview": "vercel", "pullRequest": "gh" },
   "artifacts": { "commitReviews": true, "commitMetrics": true },
   "glossary": ["CONTEXT.md", "docs/glossary.md"], // optional, default ["CONTEXT.md"]
+  "adopt": { "skip": ["libs/logging", "libs/nest-*"] }, // optional: what an adopt marathon leaves out
   "backlog": {
     "provider": "local",
     "github": { "repo": "", "labelPrefix": "kataster" },
@@ -383,6 +391,12 @@ for under the new name, and its branch is not found.
 `CONTEXT.md`. The default is `["CONTEXT.md"]`, which is what earlier versions read. A project whose `CONTEXT.md` imports
 a shared product glossary (`Imports: docs/glossary.md`) lists both files; `doctor` warns when an `Imports:` line names a
 file the list leaves out. Adding a file makes the pack larger by the entries of the terms a story uses.
+
+`adopt.skip` lists what an adopt marathon does not plan: package paths, globs of them, or concept names. Use it for
+infrastructure without domain language – logging, configuration, a database client – that every app depends on and
+that the plan would otherwise draft first. A package that all its consumers list as a dev dependency only (lint, test
+and build configuration) is left out without it. Both show under `LEFT` in the plan with their reason, and no slice
+waits for them.
 
 `artifacts` says whether the review files (`docs/reviews/`) and the story metrics (`docs/stories/metrics/`) are
 committed. Both default to `true`. `false` keeps the directory local: git ignores it, nothing in the workflow commits
@@ -619,8 +633,10 @@ to `/adopt answers`, which you attend, so a prompt there is fine. Three things t
 - **OpenCode** has not run an adopt marathon unattended yet.
 - **Claude Code protects `.claude/`.** Its documentation of
   [protected paths](https://code.claude.com/docs/en/permission-modes#protected-paths) says that `dontAsk` mode denies
-  a write there and that no `allow` rule changes it. A concept slice is documented in `.claude/rules/<slug>.md`:
-  `slice-doc.ts` creates that file, but the drafter's edit of its text would be refused.
+  a write there and that no `allow` rule changes it – tried with Claude Code 2.1: the Write tool is refused, an
+  allowed script is not. A concept slice is documented in `.claude/rules/<slug>.md`, so the drafter fills a copy in
+  its work directory and `slice-doc.ts <slug> --from <file>` writes the text; the `paths:` of the document stay as
+  `slice-doc.ts` created them.
 
 In Claude Code's `dontAsk` mode a command with a heredoc is refused, so the skills pass JSON to the scripts as files
 under `.kataster/details/`. In OpenCode, `.opencode/opencode.jsonc` ships `"automations": false`: an automation runs
