@@ -79,10 +79,13 @@ function repository() {
     mkdirSync(join(base, ".claude", "node_modules"), { recursive: true });
     cpSync(join(root, ".claude", "node_modules", "yaml"), join(base, ".claude", "node_modules", "yaml"), { recursive: true });
     git(base, "init", "-q", "-b", "main");
+    // No background maintenance: a detached `git maintenance` moving objects while the template is copied failed CI.
+    git(base, "config", "maintenance.auto", "false");
+    git(base, "config", "gc.auto", "0");
     commit(base, "base");
   }
   const dir = mkdtempSync(join(tmpdir(), "kataster-adopt-lease-copy-"));
-  cpSync(base, dir, { recursive: true });
+  copyRepo(base, dir);
   return dir;
 }
 
@@ -367,3 +370,14 @@ test("path-guard --draft allows the documents of a draft and blocks everything e
   write(dir, ".claude/project.json", JSON.stringify({ ...profile, glossary: ["docs/glossary.md"] }));
   assert.equal(guarded("docs/glossary.md").code, 0);
 });
+
+/** A template repository copied; once more from scratch if a file vanished under the copy (seen on CI). */
+function copyRepo(from, to) {
+  try {
+    cpSync(from, to, { recursive: true });
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    rmSync(to, { recursive: true, force: true });
+    cpSync(from, to, { recursive: true });
+  }
+}

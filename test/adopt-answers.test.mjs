@@ -233,6 +233,9 @@ function example(change = () => {}) {
     cpSync(join(root, ".claude", "node_modules", "yaml"), join(base, ".claude", "node_modules", "yaml"), { recursive: true });
     ok(skill(base, "repo-map", []));
     git(base, "init", "-q", "-b", "main");
+    // No background maintenance: a detached `git maintenance` moving objects while the template is copied failed CI.
+    git(base, "config", "maintenance.auto", "false");
+    git(base, "config", "gc.auto", "0");
     commit(base, "base");
     git(base, "switch", "-q", "-c", BRANCH);
     write(base, "CONTEXT.md", GLOSSARY);
@@ -240,7 +243,7 @@ function example(change = () => {}) {
     write(base, "docs/adr/0007-clock.md", "---\nstatus: proposed\n---\n\n# Time is read through the kernel's clock\n");
   }
   const dir = mkdtempSync(join(tmpdir(), "kataster-adopt-answers-copy-"));
-  cpSync(base, dir, { recursive: true });
+  copyRepo(base, dir);
   const stored = store();
   change(stored);
   write(dir, STORE, `${JSON.stringify(stored, null, 2)}\n`);
@@ -389,7 +392,7 @@ test("the answers of the example: sync, apply, revise, the live round, the slice
   assert.equal(runState(dir).status, "waiting");
 
   const now = mkdtempSync(join(tmpdir(), "kataster-adopt-answers-pr-"));
-  cpSync(dir, now, { recursive: true });
+  copyRepo(dir, now);
   const ended = ok(st(now, "finish", "--pr", "https://example.test/pr/1"));
   assert.match(ended, /PR {11}https:\/\/example\.test\/pr\/1\nLEFT {9}order – stays drafted: finish it with `\/adopt --cluster order`\nLEFT {9}billing – .*`\/adopt --cluster invoice`/);
   assert.equal(runState(now).status, "finished");
@@ -572,3 +575,14 @@ test("answers typed where a hotspot was resolved elsewhere, and answers that are
   no(qs(dir, "applied"), 2, /applied needs the ID/);
   no(qs(dir, "applied", "order"), 2, /not the ID of a question/);
 });
+
+/** A template repository copied; once more from scratch if a file vanished under the copy (seen on CI). */
+function copyRepo(from, to) {
+  try {
+    cpSync(from, to, { recursive: true });
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    rmSync(to, { recursive: true, force: true });
+    cpSync(from, to, { recursive: true });
+  }
+}
