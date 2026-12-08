@@ -504,10 +504,13 @@ function repository() {
     cpSync(join(root, ".claude", "node_modules", "yaml"), join(base, ".claude", "node_modules", "yaml"), { recursive: true });
     ok(skill(base, "gap-register", []));
     git(base, "init", "-q", "-b", "main");
+    // No background maintenance: a detached `git maintenance` moving objects while the template is copied failed CI.
+    git(base, "config", "maintenance.auto", "false");
+    git(base, "config", "gc.auto", "0");
     commit(base, "base");
   }
   const dir = mkdtempSync(join(tmpdir(), "kataster-adopt-questions-copy-"));
-  cpSync(base, dir, { recursive: true });
+  copyRepo(base, dir);
   return dir;
 }
 
@@ -792,3 +795,14 @@ test("merge --revise: the revision is taken up and marks the later slices that s
   ok(qs(dir, "check"));
   no(qs(dir, "merge", "shared-kernel", "--revise"), 1, /HEAD is '\w+', not the slice's start commit/);
 });
+
+/** A template repository copied; once more from scratch if a file vanished under the copy (seen on CI). */
+function copyRepo(from, to) {
+  try {
+    cpSync(from, to, { recursive: true });
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    rmSync(to, { recursive: true, force: true });
+    cpSync(from, to, { recursive: true });
+  }
+}
