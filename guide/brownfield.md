@@ -151,7 +151,8 @@ The next session sees the progress in `AGENTS.md` and the map, and starts the ne
 
 ## Adopting several slices unattended
 
-> **Experimental.** Only the test suite has run this; no run with real agents yet. There is no cost or token budget:
+> **Experimental.** One real run so far (Claude Code, two package slices of a monorepo: about 20 minutes and, at list
+> prices, roughly 10 USD per slice for the drafting); concept slices and OpenCode have not run unattended yet. There is no cost or token budget:
 > the slice limit and the question limit are what bound a run. Read the first questions document critically – a
 > script checks that a question has evidence, options and a recommendation, not that it is the right question.
 

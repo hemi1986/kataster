@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 – 2026-12-08
+
+A minor release. New: the adopt marathon (experimental – tried in one real run, two slices of a monorepo, see below),
+`kataster q`, and `BACKLOG.md` / `DONE.md` instead of one growing backlog. Nothing to migrate. Two behaviour changes:
+the agents pin their own model and effort instead of inheriting the session's, and an edited `implement/SKILL.md` or
+`marathon/SKILL.md` is a conflict on upgrade (their cases moved into files of their own) – read those two sections.
 
 **Adopt marathon (experimental): several slices drafted without you.** `/adopt` needs you for the whole session of a
-slice, because the grilling sits in the middle. Now the two can be taken apart. Only the test suite has run it – no
-run with real agents yet.
+slice, because the grilling sits in the middle. Now the two can be taken apart. One real run so far: two package
+slices of a monorepo drafted in 23 minutes, twelve answers applied and the dependent slice revised twice. A concept
+slice (`.claude/rules/<slug>.md`) has not run unattended yet.
 
 ```bash
 /adopt --marathon            # drafts up to 4 slices on adopt/<date>; no push, no pull request
