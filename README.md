@@ -350,6 +350,7 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
   "review": { "preview": "vercel", "pullRequest": "gh" },
   "artifacts": { "commitReviews": true, "commitMetrics": true },
   "glossary": ["CONTEXT.md", "docs/glossary.md"], // optional, default ["CONTEXT.md"]
+  "adopt": { "skip": ["libs/logging", "libs/nest-*"] }, // optional: what an adopt marathon leaves out
   "backlog": {
     "provider": "local",
     "github": { "repo": "", "labelPrefix": "kataster" },
@@ -383,6 +384,12 @@ for under the new name, and its branch is not found.
 `CONTEXT.md`. The default is `["CONTEXT.md"]`, which is what earlier versions read. A project whose `CONTEXT.md` imports
 a shared product glossary (`Imports: docs/glossary.md`) lists both files; `doctor` warns when an `Imports:` line names a
 file the list leaves out. Adding a file makes the pack larger by the entries of the terms a story uses.
+
+`adopt.skip` lists what an adopt marathon does not plan: package paths, globs of them, or concept names. Use it for
+infrastructure without domain language – logging, configuration, a database client – that every app depends on and
+that the plan would otherwise draft first. A package that all its consumers list as a dev dependency only (lint, test
+and build configuration) is left out without it. Both show under `LEFT` in the plan with their reason, and no slice
+waits for them.
 
 `artifacts` says whether the review files (`docs/reviews/`) and the story metrics (`docs/stories/metrics/`) are
 committed. Both default to `true`. `false` keeps the directory local: git ignores it, nothing in the workflow commits

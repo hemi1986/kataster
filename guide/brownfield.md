@@ -174,7 +174,10 @@ an earlier adopt run is unfinished. For a run you leave alone, set up
 
 1. **Plan.** A script, not the model, orders the slices from the repository map: upstream first, concept clusters in
    a layered repository, a shared library with a single consumer together with that consumer. A unit that is too
-   large or has no files is left to you. Where the dependencies cannot be read (clusters of a language other than
+   large or has no files is left to you. Tooling (a package every consumer lists as a dev dependency only) and
+   whatever `adopt.skip` in `.claude/project.json` names are left out on purpose: shared infrastructure such as
+   logging or configuration comes first otherwise, because everything depends on it. Check the plan with
+   `node .claude/skills/adopt/scripts/adopt-plan.ts` before you start a run. Where the dependencies cannot be read (clusters of a language other than
    JavaScript or TypeScript; Maven, Gradle, Bazel, `setup.py` and `Gemfile` packages), the order is by score and name
    and the plan says so.
 2. **Per slice.** The `repo-analyst` subagents file their reports under `.kataster/adopt/`, a `slice-drafter` writes
