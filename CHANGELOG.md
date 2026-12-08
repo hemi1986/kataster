@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**A package too large for one slice is adopted by its concepts.** In the first real run five apps of a monorepo
+(207 to 758 files) were left as *too large for one slice – needs a person to cut the scope*. Most of them are layered
+inside (`api/`, `application/`, `domain/`, `infrastructure/`) with one folder per concept in each layer.
+
+- The repository map adds the concepts of every package with more than 200 files to its concept slices
+  (`within: <package>`): the first non-technical folder of a path names the concept across the layers, a file straight
+  in a technical folder joins the concept its name holds, groups below eight files stay with the package, a concept
+  still too large is cut one folder deeper. Fewer than two concepts is no cut.
+- The adopt marathon plans these concepts in every repository, after the package, which keeps what no concept took.
+- A concept's scope is its files and one import step, without the namesake pass: names like `command` or `dto` are
+  shared by the whole package. On the trial repository the plan went from 25 slices and 70 left to 85 and one left.
+- A run over a whole large repository is correspondingly long: plan it with `--max-slices`.
+
 **The adopt marathon starts with the domain, not with the infrastructure.** In the first real run the plan put
 `eslint-config`, `vitest-config`, `nest-config`, `nest-logging` and a dozen more shared packages before the first app,
 because every app depends on them – a run with two slices would have drafted two lint configurations.

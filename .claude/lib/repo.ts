@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { ignoredDirs } from "./git.ts";
 import { graphLabel, graphOrigin, graphToolLabel, queryToolGraph, type ToolGraph } from "./toolgraph.ts";
-import { classifyPackageRoles, clusterSlices, sourceFiles, type PackageRole, type SliceSuggestion } from "./slices.ts";
+import { classifyPackageRoles, clusterSlices, packageConcepts, sourceFiles, type PackageRole, type SliceSuggestion } from "./slices.ts";
 
 export const ROOT = resolve(import.meta.dirname, "..", "..");
 export const REPO_MAP_JSON = join("docs", "architecture", "repo-map.json");
@@ -653,7 +653,10 @@ export function scanRepo(root: string, options: { toolGraph?: boolean } = {}): R
   }
 
   const ranking = rankPackages(root, packages);
-  const slices = clusterSlices(root, packages, files);
+  const stems = clusterSlices(root, packages, files);
+  const taken = new Set(stems.map((slice) => slice.name));
+  // A package too large for one slice is offered as its concepts too.
+  const slices = [...stems, ...packageConcepts(packages, files).filter((concept) => !taken.has(concept.name))];
   const map: RepoMap = { version: 1, tooling, packages, ranking, slices };
   // Enrichment only. The manifest graph remains the source of truth, so the map stays usable without the
   // build tool: Turbo exposes a task graph, Nx a project graph, Bazel its BUILD deps.

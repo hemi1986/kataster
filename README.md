@@ -312,6 +312,13 @@ Claude Code loads it on demand; OpenCode loads the nested `AGENTS.md` itself. A 
 `.claude/rules/<context>.md` with `paths:` instead, loaded by both harnesses when a matching file is touched. The
 root `AGENTS.md` stays short and free of domain.
 
+A package with more than 200 files is too large for one slice. The repository map offers its **concepts** as well:
+a file belongs to the first folder of its path that is not a technical one (`src/api/menu-plan/…` and
+`src/application/menu-plan/…` are both `menu-plan`), a file straight in a technical folder joins the concept its name
+holds, and groups below eight files stay with the package. Each concept is a concept slice named
+`<package>-<concept>` (`/adopt --cluster menu-menu-plan`); the package itself keeps what no concept took – its shell
+and shared code – and comes first.
+
 Commands use the detected tool instead of assuming a single package: `nx affected -t test`,
 `turbo run test --filter=<package>`, `bazel test //<package>/...`, `pnpm --filter <package> test`. The map also
 stores the tool's own graph – Turborepo via `turbo run <task> --dry=json`, Nx via `nx graph`, Bazel from the
