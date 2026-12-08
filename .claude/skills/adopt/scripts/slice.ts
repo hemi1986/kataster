@@ -133,31 +133,32 @@ if (!hasScope) {
 
 const result = resolveSlice(d.ROOT, map, options);
 if (args.includes("--json")) {
-  console.log(JSON.stringify(result, null, 2));
-  process.exit(result.seeds.length ? 0 : 1);
-}
-
-console.log(`Scope: ${result.query}`);
-if (result.seeds.length) {
-  console.log(`\nSeeds (${result.seeds.length}):`);
-  for (const seed of result.seeds) console.log(`- ${seed.file} – ${seed.reasons.join("; ")}`);
+  // process.exit() would cut a long answer off at the pipe buffer; setting the code lets stdout drain first.
+  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  process.exitCode = result.seeds.length ? 0 : 1;
 } else {
-  console.log("\nNo seed file found.");
-}
+  console.log(`Scope: ${result.query}`);
+  if (result.seeds.length) {
+    console.log(`\nSeeds (${result.seeds.length}):`);
+    for (const seed of result.seeds) console.log(`- ${seed.file} – ${seed.reasons.join("; ")}`);
+  } else {
+    console.log("\nNo seed file found.");
+  }
 
-if (result.files.length) {
-  console.log(`\nCandidate files (${result.files.length}):`);
-  for (const [layer, files] of Object.entries(result.byLayer)) {
-    console.log(`\n## ${layer}`);
-    for (const file of files) {
-      const entry = result.files.find((candidate) => candidate.file === file);
-      console.log(`- ${file} – ${entry?.reasons.join("; ") ?? ""}`);
+  if (result.files.length) {
+    console.log(`\nCandidate files (${result.files.length}):`);
+    for (const [layer, files] of Object.entries(result.byLayer)) {
+      console.log(`\n## ${layer}`);
+      for (const file of files) {
+        const entry = result.files.find((candidate) => candidate.file === file);
+        console.log(`- ${file} – ${entry?.reasons.join("; ") ?? ""}`);
+      }
     }
   }
-}
 
-for (const warning of result.warnings) console.log(`\nWARNING ${warning}`);
-if (result.files.length) {
-  console.log("\nThis is a candidate scope, not a verdict. Confirm it with the user before dispatching the analysts.");
+  for (const warning of result.warnings) console.log(`\nWARNING ${warning}`);
+  if (result.files.length) {
+    console.log("\nThis is a candidate scope, not a verdict. Confirm it with the user before dispatching the analysts.");
+  }
+  process.exitCode = result.seeds.length ? 0 : 1;
 }
-process.exit(result.seeds.length ? 0 : 1);

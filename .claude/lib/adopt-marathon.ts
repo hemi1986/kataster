@@ -73,6 +73,8 @@ export interface ScopeFacts {
   seeds: number;
   truncated: boolean;
   layers: string[];
+  /** Set when the scope follows one import step: the files two steps would have taken. */
+  narrowed?: number;
 }
 
 export interface PlanInput {
@@ -364,6 +366,7 @@ export function planAdoption(input: PlanInput): AdoptionPlan {
     if (missing.length) reasons.push(`builds on ${missing.join(", ")}, which is left`);
     planned.add(unit.slug);
     const scope = scopes[unit.slug];
+    if (scope.narrowed) reasons.push(`one import step – two reach ${scope.narrowed} files`);
     return {
       slug: unit.slug,
       kind: unit.kind,
@@ -1887,16 +1890,29 @@ export interface SliceScope {
   warnings: string[];
 }
 
+/**
+ * The files of a concept slice: two import steps out from its seeds, or one when two take more than a slice holds. A
+ * barrel file that re-exports a whole package is one step from every seed it exports, so the second step through it
+ * reaches nearly every other concept – the cut would leave them all to a person.
+ */
+export function conceptScope(root: string, map: RepoMap, name: string): { files: string[]; seeds: number; warnings: string[]; narrowed?: number } {
+  const resolve = (depth: number) => resolveSlice(root, map, { cluster: name, depth, maxFiles: Number.MAX_SAFE_INTEGER });
+  const wide = resolve(2);
+  const files = (resolved: typeof wide) => resolved.files.map((entry) => entry.file);
+  if (wide.files.length <= MAX_SCOPE_FILES) return { files: files(wide), seeds: wide.seeds.length, warnings: wide.warnings };
+  const near = resolve(1);
+  const warning = `${wide.files.length} files two import steps out – the scope follows one step; read a neighbour's neighbours when the evidence needs them`;
+  return { files: files(near), seeds: near.seeds.length, warnings: [...near.warnings, warning], narrowed: wide.files.length };
+}
+
 function scopeFor(unit: SliceUnit, map: RepoMap, all: string[]): { scope: SliceScope; facts: ScopeFacts } {
   const inPackage = (path: string): string[] => all.filter((file) => packageForFile(map.packages, file)?.path === path);
   let own: string[];
   let seeds: number;
   let warnings: string[] = [];
+  let narrowed: number | undefined;
   if (unit.kind === "cluster") {
-    const resolved = resolveSlice(d.ROOT, map, { cluster: unit.target, maxFiles: Number.MAX_SAFE_INTEGER });
-    own = resolved.files.map((entry) => entry.file);
-    seeds = resolved.seeds.length;
-    warnings = resolved.warnings;
+    ({ files: own, seeds, warnings, narrowed } = conceptScope(d.ROOT, map, unit.target));
   } else {
     own = unit.kind === "repository" ? all : inPackage(unit.target);
     seeds = own.length;
@@ -1906,7 +1922,7 @@ function scopeFor(unit: SliceUnit, map: RepoMap, all: string[]): { scope: SliceS
   for (const file of files) (byLayer[layerOf(file)] ??= []).push(file);
   return {
     scope: { files, byLayer, warnings },
-    facts: { files: files.length, seeds, truncated: own.length > MAX_SCOPE_FILES, layers: Object.keys(byLayer) },
+    facts: { files: files.length, seeds, truncated: own.length > MAX_SCOPE_FILES, layers: Object.keys(byLayer), ...(narrowed ? { narrowed } : {}) },
   };
 }
 

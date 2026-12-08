@@ -22,6 +22,9 @@ run with real agents yet.
   the commit. A failed draft is parked on `adopt/<run>-failed-<slug>`, a revision that cannot be done is set aside
   (`adopt-questions.ts revise-skip`, branch `…-revision`) and its slice stays drafted until a later pass.
 - Limits: `--max-slices 4`, `--max-questions 60`, `--max-failures 2`. **No cost or token budget yet.**
+- A concept that two import steps take past 200 files is planned with one step instead of left to you: through a
+  barrel file (`index.ts` re-exporting a package) the second step reached nearly every other concept. The plan says
+  *one import step* for such a slice.
 - The single-slice `/adopt` works as before.
 
 What you notice without running one:
@@ -29,6 +32,7 @@ What you notice without running one:
 - `package-doc.ts` and `slice-doc.ts` now say to fill the `[OPEN]` sections *from evidence and the user's answers*
   instead of *during the grilling*.
 - `repo-analyst` can write, below `.kataster/adopt/` only.
+- `slice.ts --json` no longer cuts a long answer off at 64 KB when its output goes into a pipe.
 - `marathon-state.ts start-run` refuses while an adopt run is `running` (not while one waits for answers).
 
 **Upgrade.** Nothing to migrate. An `adopt/SKILL.md` you edited is kept and does not route `--marathon` or `answers`;
