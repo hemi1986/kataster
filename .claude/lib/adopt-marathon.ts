@@ -19,7 +19,8 @@ import {
   orderQuestions, questionState, rippleOf, snapshot, storeErrors,
   type DrafterReport, type Elements, type Question, type QuestionStore, type Ripple, type SliceRecord,
 } from "./adopt-questions.ts";
-import { glossaryPaths } from "./config.ts";
+import { adoptSkip, glossaryPaths } from "./config.ts";
+import { globToRegExp } from "./glob.ts";
 import * as d from "./discovery.ts";
 import { GAP_REGISTER_FILE, replaceBlock } from "./gaps.ts";
 import { gitRaw, isMetricsPath } from "./git.ts";
@@ -84,12 +85,16 @@ export interface PlanInput {
   drafted: string[];
   /** By slug. A unit without an entry has no scope. */
   scopes: Record<string, ScopeFacts>;
+  /** `adopt.skip` of the profile: package paths, globs or concept names the plan leaves out. */
+  skip?: string[];
 }
 
 /** A unit with what only the planner needs. */
 interface Candidate extends SliceUnit {
   isLibrary: boolean;
   adopted: boolean;
+  /** Why the plan leaves it out: tooling, or `adopt.skip`. Nothing waits for it. */
+  setAside?: string;
   /** Adoption ranking for a package, cluster score for a cluster. */
   score: number;
 }
@@ -154,7 +159,11 @@ function packageOf(map: RepoMap, file: string): RepoPackage | undefined {
     .sort((a, b) => b.path.length - a.path.length)[0];
 }
 
-function candidates(map: RepoMap, edges: ClusterEdge[], drafted: ReadonlySet<string>, ride = true): Candidate[] {
+/** `adopt.skip` names a package by path or glob, a concept by name. */
+const skipped = (skip: readonly string[], target: string): boolean =>
+  skip.some((entry) => entry === target || globToRegExp(entry).test(target));
+
+function candidates(map: RepoMap, edges: ClusterEdge[], drafted: ReadonlySet<string>, ride = true, skip: readonly string[] = []): Candidate[] {
   const layered = isLayered(map);
   const packages = [...map.packages].sort((a, b) => compare(a.path, b.path));
   const clusters = layered ? clustersOf(map) : [];
@@ -180,6 +189,9 @@ function candidates(map: RepoMap, edges: ClusterEdge[], drafted: ReadonlySet<str
     isLibrary: isLibrary(pkg),
     adopted: pkg.adopted,
     score: map.ranking.find((entry) => entry.path === pkg.path)?.score ?? 0,
+    ...(skipped(skip, pkg.path)
+      ? { setAside: "set aside in .claude/project.json (adopt.skip)" }
+      : pkg.tooling ? { setAside: "tooling – its consumers list it as a dev dependency only" } : {}),
   }));
 
   for (const cluster of clusters) {
@@ -199,9 +211,13 @@ function candidates(map: RepoMap, edges: ClusterEdge[], drafted: ReadonlySet<str
       isLibrary: false,
       adopted: cluster.adopted === true,
       score: cluster.score,
+      ...(skipped(skip, cluster.name) ? { setAside: "set aside in .claude/project.json (adopt.skip)" } : {}),
     });
   }
 
+  // Nothing waits for what the plan leaves out on purpose.
+  const aside = new Set(units.filter((unit) => unit.setAside).map((unit) => unit.slug));
+  for (const unit of units) unit.dependsOn = unit.dependsOn.filter((slug) => !aside.has(slug));
   return ride ? rideAlong(units, drafted) : units;
 }
 
@@ -210,14 +226,14 @@ function candidates(map: RepoMap, edges: ClusterEdge[], drafted: ReadonlySet<str
  * own. It never rides with another library, and a unit takes one: the best ranked.
  */
 function rideAlong(units: Candidate[], drafted: ReadonlySet<string>): Candidate[] {
-  const open = (unit: Candidate): boolean => !unit.adopted && !drafted.has(unit.slug);
+  const open = (unit: Candidate): boolean => !unit.adopted && !unit.setAside && !drafted.has(unit.slug);
   const bySlug = new Map(units.map((unit) => [unit.slug, unit]));
   const libraries = units
     .filter((unit) => unit.isLibrary && open(unit))
     .sort((a, b) => b.score - a.score || compare(a.slug, b.slug));
 
   for (const library of libraries) {
-    const consumers = units.filter((unit) => bySlug.has(unit.slug) && !unit.adopted && unit.dependsOn.includes(library.slug));
+    const consumers = units.filter((unit) => bySlug.has(unit.slug) && open(unit) && unit.dependsOn.includes(library.slug));
     const [consumer] = consumers;
     if (consumers.length !== 1 || consumer.isLibrary || consumer.library) continue;
     consumer.library = library.target;
@@ -232,8 +248,13 @@ function rideAlong(units: Candidate[], drafted: ReadonlySet<string>): Candidate[
 }
 
 /** Every unit of the repository, adopted ones included. A library drafted earlier rides along with nobody. */
-export function sliceUnits(map: RepoMap, clusterEdges: ClusterEdge[], drafted: readonly string[] = []): { units: SliceUnit[]; layered: boolean } {
-  const units = candidates(map, clusterEdges, new Set(drafted)).map(({ slug, kind, target, library, dependsOn }) => ({
+export function sliceUnits(
+  map: RepoMap,
+  clusterEdges: ClusterEdge[],
+  drafted: readonly string[] = [],
+  skip: readonly string[] = [],
+): { units: SliceUnit[]; layered: boolean } {
+  const units = candidates(map, clusterEdges, new Set(drafted), true, skip).filter((unit) => !unit.setAside).map(({ slug, kind, target, library, dependsOn }) => ({
     slug,
     kind,
     target,
@@ -346,12 +367,16 @@ export function planAdoption(input: PlanInput): AdoptionPlan {
   const { map, scopes } = input;
   const drafted = new Set(input.drafted);
   const layered = isLayered(map);
-  const units = candidates(map, input.clusterEdges, drafted);
+  const units = candidates(map, input.clusterEdges, drafted, true, input.skip ?? []);
 
   const left: AdoptionPlan["left"] = [];
   const plannable: Candidate[] = [];
   for (const unit of [...units].sort((a, b) => compare(a.slug, b.slug))) {
     if (unit.adopted || drafted.has(unit.slug)) continue;
+    if (unit.setAside) {
+      left.push({ slug: unit.slug, reason: unit.setAside });
+      continue;
+    }
     const scope = scopes[unit.slug];
     if (!scope?.seeds) left.push({ slug: unit.slug, reason: "no file found for its scope – needs a person to cut the scope" });
     else if (scope.truncated) left.push({ slug: unit.slug, reason: "too large for one slice – needs a person to cut the scope" });
@@ -1934,14 +1959,18 @@ export function planFromRepo(): { plan: AdoptionPlan; scopes: Record<string, Sli
   if (!map) throw new MarathonError("No docs/architecture/repo-map.json – run `node .claude/skills/adopt/scripts/repo-map.ts` and commit it first.");
   const all = sourceFiles(d.ROOT);
   const edges = edgesBetween((map.slices ?? []).filter((slice) => slice.files.length > 0), importGraph(d.ROOT, all).forward);
+  const { skip, invalid } = adoptSkip();
+  if (invalid.length) {
+    throw new MarathonError(`adopt.skip in .claude/project.json holds ${invalid.map((value) => JSON.stringify(value)).join(", ")} – it is a list of package paths, globs or concept names.`);
+  }
   const drafted = draftedUnits(map, edges, draftedRecords());
   const scopes: Record<string, SliceScope> = {};
   const facts: Record<string, ScopeFacts> = {};
-  for (const unit of sliceUnits(map, edges, drafted).units) {
+  for (const unit of sliceUnits(map, edges, drafted, skip).units) {
     if (drafted.includes(unit.slug)) continue;
     ({ scope: scopes[unit.slug], facts: facts[unit.slug] } = scopeFor(unit, map, all));
   }
-  const plan = planAdoption({ map, clusterEdges: edges, drafted, scopes: facts });
+  const plan = planAdoption({ map, clusterEdges: edges, drafted, scopes: facts, skip });
   return { plan, scopes: Object.fromEntries(plan.slices.map((slice) => [slice.slug, scopes[slice.slug]])) };
 }
 

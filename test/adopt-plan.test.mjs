@@ -10,6 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const lib = (name) => import(pathToFileURL(resolve(here, "..", ".claude", "lib", name)).href);
 const { conceptScope, planAdoption, sliceSlug, sliceUnits } = await lib("adopt-marathon.ts");
 const { clusterEdges, importGraph } = await lib("slices.ts");
+const { adoptSkip } = await lib("config.ts");
 
 function pkg(path, { kind = "app", role = "domain", deps = [], adopted = false, name } = {}) {
   return {
@@ -35,10 +36,10 @@ function repoMap({ packages, slices = [], ranking = {}, monorepo = true }) {
 }
 
 /** A resolved scope for every unit, with `overrides` by slug. */
-function plan(map, { edges = [], drafted = [], overrides = {} } = {}) {
+function plan(map, { edges = [], drafted = [], overrides = {}, skip } = {}) {
   const scopes = {};
-  for (const unit of sliceUnits(map, edges).units) scopes[unit.slug] = { files: 3, seeds: 1, truncated: false, layers: ["src"] };
-  return planAdoption({ map, clusterEdges: edges, drafted, scopes: { ...scopes, ...overrides } });
+  for (const unit of sliceUnits(map, edges, drafted, skip).units) scopes[unit.slug] = { files: 3, seeds: 1, truncated: false, layers: ["src"] };
+  return planAdoption({ map, clusterEdges: edges, drafted, scopes: { ...scopes, ...overrides }, ...(skip ? { skip } : {}) });
 }
 
 const brief = (result) => result.slices.map((s) => [s.position, s.slug, s.reasons]);
@@ -187,6 +188,31 @@ test("a truncated or empty scope is left with its reason and blocks nobody", () 
     [1, "shop", ["package, score 0.9", "takes libs/pricing along, its only consumer", "builds on kernel, which is left"]],
     [2, "admin", ["package, score 0.7", "builds on billing, kernel, which is left"]],
   ]);
+});
+
+test("tooling and adopt.skip are left with their reason, and nothing waits for them", () => {
+  const map = repoMap({
+    packages: [
+      pkg("apps/shop", { deps: ["kernel", "lint", "logging"] }),
+      pkg("apps/billing", { deps: ["kernel", "lint", "logging"] }),
+      { ...lib_("libs/lint"), tooling: true },
+      lib_("libs/logging"),
+      lib_("libs/kernel"),
+    ],
+    slices: [cluster("audit", ["apps/shop/src/audit.ts"])],
+  });
+  const result = plan(map, { skip: ["libs/log*"] });
+  assert.deepEqual(result.left, [
+    { slug: "lint", reason: "tooling – its consumers list it as a dev dependency only" },
+    { slug: "logging", reason: "set aside in .claude/project.json (adopt.skip)" },
+  ]);
+  assert.deepEqual(result.slices.map((slice) => [slice.slug, slice.dependsOn]), [["kernel", []], ["billing", ["kernel"]], ["shop", ["kernel"]]]);
+  assert.ok(result.slices.every((slice) => !slice.reasons.some((reason) => /which is left/.test(reason))));
+  assert.deepEqual(sliceUnits(map, [], [], ["libs/log*"]).units.map((unit) => unit.slug), ["billing", "shop", "kernel"]);
+
+  // A library that only a set-aside unit uses does not ride along with it.
+  const alone = repoMap({ packages: [pkg("apps/shop", { deps: ["kernel"] }), lib_("libs/kernel")] });
+  assert.deepEqual(plan(alone, { skip: ["apps/shop"] }).slices.map((slice) => [slice.slug, slice.library]), [["kernel", undefined]]);
 });
 
 test("a narrowed scope says so in the plan", () => {
@@ -371,4 +397,11 @@ test("importGraph follows the aliases of the nearest tsconfig, through what it e
   assert.deepEqual([...forward.get("src/a.ts")], ["src/orders/service.ts", "lib/money.ts"]);
   // `web/` has its own config, so the root aliases do not reach it.
   assert.deepEqual([...forward.get("web/page.js")], ["web/app/cart.js"]);
+});
+
+test("adoptSkip reads adopt.skip and names what is not a path, glob or name", () => {
+  assert.deepEqual(adoptSkip({}), { skip: [], invalid: [] });
+  assert.deepEqual(adoptSkip({ adopt: { skip: "libs/*" } }), { skip: ["libs/*"], invalid: [] });
+  assert.deepEqual(adoptSkip({ adopt: { skip: [" libs/log ", "", 3] } }), { skip: ["libs/log"], invalid: ["", 3] });
+  assert.deepEqual(adoptSkip({ adopt: ["libs/*"] }), { skip: [], invalid: [] });
 });

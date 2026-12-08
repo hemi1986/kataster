@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**The adopt marathon starts with the domain, not with the infrastructure.** In the first real run the plan put
+`eslint-config`, `vitest-config`, `nest-config`, `nest-logging` and a dozen more shared packages before the first app,
+because every app depends on them – a run with two slices would have drafted two lint configurations.
+
+- A package that every consumer lists in `devDependencies` only is marked `tooling` in the repository map and left out
+  of the plan (`LEFT … tooling`).
+- `adopt.skip` in `.claude/project.json` lists package paths, globs or concept names the plan leaves out – for runtime
+  infrastructure that no manifest tells apart from a domain library. A wrong entry stops the plan with its value.
+- No slice waits for what is left out on purpose, and none of them rides along with a slice.
+
+**Upgrade.** Nothing to migrate; `kataster upgrade`, then `repo-map.ts` again to get the `tooling` mark.
+
 ## 0.12.0 – 2026-12-08
 
 A minor release. New: the adopt marathon (experimental – tried in one real run, two slices of a monorepo, see below),
