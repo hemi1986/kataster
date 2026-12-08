@@ -250,7 +250,9 @@ evidence per slice is exactly the load the brief keeps out of the orchestrator.
 - **A slice below a failed slice is not drafted.** It is listed as *left – waits for `<slug>`*; the run goes on with
   slices that do not depend on the failed one.
 - **A slice too large to be a slice is not planned.** When `resolveSlice` truncates the scope (`maxFiles`) or finds
-  no seed, the unit is listed as *left – needs a person to cut the scope*.
+  no seed, the unit is listed as *left – needs a person to cut the scope*. A concept slice that two import steps take
+  past the cap is first tried with one (`conceptScope`, added 2026-12-08): through a barrel file that re-exports a
+  whole package, the second step reached nearly every concept, and a trial plan of a real repository left 13 of 14.
 - **A library rides along only when one slice uses it.** A shared library is a slice of its own, planned before its
   consumers – except a library with exactly one unadopted consumer, which is that consumer's "at most one shared
   library".

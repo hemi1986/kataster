@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const lib = (name) => import(pathToFileURL(resolve(here, "..", ".claude", "lib", name)).href);
-const { planAdoption, sliceSlug, sliceUnits } = await lib("adopt-marathon.ts");
+const { conceptScope, planAdoption, sliceSlug, sliceUnits } = await lib("adopt-marathon.ts");
 const { clusterEdges, importGraph } = await lib("slices.ts");
 
 function pkg(path, { kind = "app", role = "domain", deps = [], adopted = false, name } = {}) {
@@ -187,6 +187,44 @@ test("a truncated or empty scope is left with its reason and blocks nobody", () 
     [1, "shop", ["package, score 0.9", "takes libs/pricing along, its only consumer", "builds on kernel, which is left"]],
     [2, "admin", ["package, score 0.7", "builds on billing, kernel, which is left"]],
   ]);
+});
+
+test("a narrowed scope says so in the plan", () => {
+  const result = plan(monorepo(), { overrides: { kernel: { files: 40, seeds: 4, truncated: false, layers: ["src"], narrowed: 900 } } });
+  const kernel = result.slices.find((slice) => slice.slug === "kernel");
+  assert.equal(kernel.reasons.at(-1), "one import step – two reach 900 files");
+  assert.ok(result.slices.filter((slice) => slice.slug !== "kernel").every((slice) => !slice.reasons.some((reason) => reason.startsWith("one import step"))));
+});
+
+test("conceptScope follows one import step when two go through a barrel file into the whole package", () => {
+  const write = (files) => {
+    const dir = mkdtempSync(join(tmpdir(), "kataster-plan-"));
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), content, "utf8");
+    }
+    return dir;
+  };
+  const map = repoMap({ monorepo: false, packages: [pkg(".")], slices: [cluster("order", ["src/order.ts"])] });
+  const small = {
+    "src/order.ts": 'import { money } from "./money";\nexport const order = money;\n',
+    "src/money.ts": 'import { cent } from "./cent";\nexport const money = cent;\n',
+    "src/cent.ts": "export const cent = 1;\n",
+  };
+  const near = conceptScope(write(small), map, "order");
+  assert.deepEqual(near.files, ["src/cent.ts", "src/money.ts", "src/order.ts"], "two steps while they fit");
+  assert.equal(near.narrowed, undefined);
+
+  const modules = Array.from({ length: 220 }, (_, i) => `part${String(i).padStart(3, "0")}`);
+  const barrel = {
+    "src/order.ts": "export const order = 1;\n",
+    "src/index.ts": ["order", ...modules].map((name) => `export * from "./${name}";`).join("\n"),
+    ...Object.fromEntries(modules.map((name) => [`src/${name}.ts`, `export const ${name} = 1;\n`])),
+  };
+  const wide = conceptScope(write(barrel), map, "order");
+  assert.deepEqual(wide.files, ["src/index.ts", "src/order.ts"]);
+  assert.equal(wide.narrowed, 222);
+  assert.match(wide.warnings.at(-1), /^222 files two import steps out – the scope follows one step/);
 });
 
 test("a simple repository is one unit with five lenses", () => {

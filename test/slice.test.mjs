@@ -89,6 +89,15 @@ test("--paths resolves a concept across the layers it imports", () => {
   assert.match(result.out, /imported by src\/services\/orderService\.ts/);
 });
 
+test("--json writes a long answer whole into a pipe", () => {
+  const dir = repo();
+  for (let i = 0; i < 600; i += 1) writeFileSync(join(dir, "src", `orderPart${String(i).padStart(3, "0")}.ts`), "export const x = 1;\n", "utf8");
+  const result = slice(dir, ["--paths", "src/orderPart*", "--max-files", "1000", "--json"]);
+  assert.equal(result.code, 0, result.out.slice(0, 500));
+  assert.ok(result.stdout.length > 65536, `only ${result.stdout.length} bytes – the test does not cross the pipe buffer`);
+  assert.ok(JSON.parse(result.stdout).files.length >= 600);
+});
+
 test("--table and --route find the entry point and the layers behind it", () => {
   const dir = repo();
   const table = slice(dir, ["--table", "orders"]);
