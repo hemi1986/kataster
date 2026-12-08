@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**OpenCode: an agent's `allow` no longer beats your `deny`.** OpenCode applies the rules of an agent file after every
+config file (measured with `opencode debug agents`, 2.4.1), so an agent such as the `repo-analyst`, which allows the
+shell as a whole, ran what the project denied.
+
+- `kataster init` / `upgrade` follow each `allow` (and `ask`) of an OpenCode agent file with the project's rules, cut
+  down to what that rule covers (`# from your OpenCode config`). Your `deny` wins again, your `ask` yields only to
+  Kataster's own scripts, and the agent's own limits stay – a project rule never opens what the agent closes.
+- The OpenCode config is merged before the agent files are written, so they carry the rules this run ends up with.
+- `doctor` warns when your OpenCode rules changed since the last upgrade (`kataster upgrade` writes them).
+- Not read: the global OpenCode config (`~/.config/opencode/`).
+
 ## 0.12.0 – 2026-12-08
 
 A minor release. New: the adopt marathon (experimental – tried in one real run, two slices of a monorepo, see below),

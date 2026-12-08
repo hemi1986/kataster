@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ALLOW, OPENCODE_ALLOW } from "../src/install.mjs";
-import { covers, fileRules, matches, overlaps, planRules } from "../src/permissions.mjs";
+import { agentGuard, covers, fileRules, matches, overlaps, planRules } from "../src/permissions.mjs";
 import { parseJsonc } from "../src/util.mjs";
 
 const cli = resolve(dirname(fileURLToPath(import.meta.url)), "..", "bin", "kataster.mjs");
@@ -250,4 +250,102 @@ test("the pattern helpers: overlap, cover, and where a rule goes", () => {
   const script = rule("node .claude/skills/backlog/scripts/*", "allow");
   const plan = planRules({ earlier: [], list, wanted: [script] });
   assert.deepEqual(plan.inserts, [{ index: 1, rules: [script] }]);
+});
+
+// --------------------------------------------------------------------------
+// OpenCode agent files
+// --------------------------------------------------------------------------
+const AGENTS = ["acceptance-tester", "code-reviewer", "domain-architect", "repo-analyst", "researcher", "slice-drafter", "story-worker", "ux-designer"];
+const shipped = (name) => readFileSync(join(dirname(cli), "..", ".opencode", "agents", `${name}.md`), "utf8");
+
+/** The rules of an agent file's frontmatter, read here without the installer's code. */
+function agentRules(text) {
+  const head = text.split("\n---")[0];
+  const value = (v) => (v.startsWith('"') ? JSON.parse(v) : v.trim());
+  return [...head.matchAll(/^ {2}- action: (.+)\n {4}resource: (.+)\n {4}effect: (.+)$/gm)].map(([, action, resource, effect]) => ({
+    action: value(action), resource: value(resource), effect: value(effect),
+  }));
+}
+
+/** OpenCode's decision for any action: the last matching rule wins, `allow` when none does. */
+function decideAny(rules, action, resource) {
+  const hit = (pattern, text) => {
+    let re = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+    if (re.endsWith(" .*")) re = `${re.slice(0, -3)}( .*)?`;
+    return new RegExp(`^${re}$`, "s").test(text);
+  };
+  return rules.filter((r) => hit(r.action, action) && hit(r.resource, resource)).at(-1)?.effect ?? "allow";
+}
+
+const CASES = [
+  ...[...OWN, ...OTHER, "node .claude/skills/adopt/scripts/adopt-draft.ts start x", "git log --oneline", "git log --force", "npm test", "npm test --force"].map((c) => ["shell", c]),
+  ...["CONTEXT.md", "docs/adr/0001-x.md", "docs/reviews/ST-001.md", "apps/x/AGENTS.md", "secrets/AGENTS.md", ".kataster/adopt/r/x/report.json", "src/a.ts"].map((p) => ["edit", p]),
+  ["skill", "tdd"], ["webfetch", "https://example.org"],
+];
+
+/** Every case is at least as strict as the project alone and as the shipped agent alone – but an `ask` about Kataster's own scripts. */
+function assertAgentsHold(dir) {
+  const project = [...rulesOfDir(dir)];
+  for (const name of AGENTS) {
+    const agent = agentRules(shipped(name));
+    const effective = [...project, ...agentRules(read(dir, `.opencode/agents/${name}.md`))];
+    for (const [action, resource] of CASES) {
+      const is = decideAny(effective, action, resource);
+      const floor = Math.max(STRICTNESS[decideAny(project, action, resource)], STRICTNESS[decideAny(agent, action, resource)]);
+      const own = action === "shell" && resource.startsWith("node .claude/skills/") && decideAny(project, action, resource) === "ask";
+      assert.ok(STRICTNESS[is] >= floor || (own && is === "allow"), `${name}: ${action} '${resource}' is ${is}, project and agent say at least ${Object.keys(STRICTNESS)[floor]}`);
+      // Nor stricter: the agent's own scope still works where the project allows it.
+      assert.ok(STRICTNESS[is] <= floor || own, `${name}: ${action} '${resource}' is ${is}, stricter than project and agent`);
+    }
+  }
+}
+const rulesOfDir = (dir) => {
+  const out = [];
+  for (const file of ["opencode.json", ".opencode/opencode.jsonc"]) {
+    let config;
+    try { config = parseJsonc(read(dir, file)); } catch { continue; }
+    if (config) out.push(...fileRules(config));
+  }
+  return out;
+};
+
+test("OpenCode agents: an agent file's allow no longer beats the project's deny or ask", () => {
+  const dir = repo({
+    "opencode.json": { permission: { bash: { "*": "ask", "npm test": "allow", "git log *": "deny", "* --force*": "deny" }, edit: { "secrets/*": "deny" } } },
+  });
+  install(dir);
+  assertAgentsHold(dir);
+  const analyst = read(dir, ".opencode/agents/repo-analyst.md");
+  assert.match(analyst, /resource: "\*"\n {4}effect: allow\n {2}# from your OpenCode config/);
+  const effective = [...rulesOfDir(dir), ...agentRules(read(dir, ".opencode/agents/slice-drafter.md"))];
+  assert.equal(decideAny(effective, "shell", "git log --oneline"), "deny", "the drafter's `git log *` allow yields to the deny");
+  assert.equal(decideAny(effective, "shell", "git diff HEAD"), "ask");
+  assert.equal(decideAny(effective, "edit", "secrets/AGENTS.md"), "deny");
+  assert.equal(decideAny(effective, "edit", "apps/x/AGENTS.md"), "allow", "the drafter's own scope stays");
+  assert.equal(decideAny(effective, "edit", "src/a.ts"), "deny", "and so does its own deny");
+  install(dir);
+  assert.equal(read(dir, ".opencode/agents/repo-analyst.md"), analyst, "a second upgrade changes nothing");
+});
+
+test("OpenCode agents: rules in the installer's own file count too, and a project without restrictions gets the shipped files", () => {
+  const plainDir = repo();
+  install(plainDir);
+  for (const name of AGENTS.filter((n) => n !== "slice-drafter")) assert.equal(read(plainDir, `.opencode/agents/${name}.md`), shipped(name), name);
+  assert.doesNotMatch(read(plainDir, ".opencode/agents/slice-drafter.md"), /from your OpenCode config/);
+
+  const dir = repo({ ".opencode/opencode.jsonc": { permissions: [rule("*", "deny"), rule("git status *", "allow"), rule("webfetch", "deny", "*")] } });
+  install(dir);
+  assertAgentsHold(dir);
+});
+
+test("OpenCode agents: doctor says when the project's rules changed since the last upgrade, upgrade writes them", () => {
+  const dir = repo();
+  install(dir);
+  assert.deepEqual(warnings(dir), []);
+  writeFileSync(join(dir, "opencode.json"), JSON.stringify({ permission: { bash: { "git log *": "deny" } } }), "utf8");
+  assert.match(warnings(dir).join("\n"), /! OpenCode: your rules changed since the last upgrade.*repo-analyst\.md.*kataster upgrade/);
+  const r = run(["upgrade", dir, "--no-install"]);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(warnings(dir).join("\n"), /rules changed/);
+  assertAgentsHold(dir);
 });

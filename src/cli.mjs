@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { agentSettingProblems, AGENT_KEYS, frontmatterValue, validSettings } from "./agent-settings.mjs";
-import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, shippedAgents, toolingInstall, toolingManager, VERSION } from "./install.mjs";
+import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, shippedAgents, staleOpencodeAgents, toolingInstall, toolingManager, VERSION } from "./install.mjs";
 import { buildProfile, detectProject } from "./detect.mjs";
 import { readJson, validGlossaryPath, write } from "./util.mjs";
 import { formatToolIgnoreHint, toolIgnoreGaps } from "./tool-ignores.mjs";
@@ -212,9 +212,10 @@ async function init(options) {
   installer.migrateLegacy();
   // A project.json that is already there stays, so it says how this project installs.
   const effective = readJson(join(root, ".claude", "project.json")) ?? profile;
+  // The OpenCode config first: the agent files carry the rules it ends up with.
+  installer.mergeOpencodeConfig();
   installer.copyWorkflowDirs(effective);
   installer.mergeSettings();
-  installer.mergeOpencodeConfig();
   installer.mergeAgentsFile(profile);
   installer.copyDocsSkeleton(profile);
   installer.putContext(profile);
@@ -255,9 +256,9 @@ async function upgrade(options) {
 
   console.log(`Upgrading ${root} from ${installer.manifest.version ?? "?"} to ${VERSION}\n`);
   installer.migrateLegacy();
+  installer.mergeOpencodeConfig();
   installer.copyWorkflowDirs(profile);
   installer.mergeSettings();
-  installer.mergeOpencodeConfig();
   if (profile.name) installer.mergeAgentsFile(profile);
   installer.copyDocsSkeleton(profile);
   installer.putContext(profile);
@@ -660,6 +661,15 @@ function doctor(options) {
   for (const finding of localArtifactFindings(root, profile)) add(finding.name, false, finding.detail, { warn: true });
 
   for (const finding of permissionFindings(root)) add(finding.name, false, finding.detail, { warn: finding.warn });
+  const stale = staleOpencodeAgents(root, profile);
+  if (stale.length) {
+    add(
+      "OpenCode: your rules changed since the last upgrade",
+      false,
+      `${stale.length} agent file(s) still carry the old ones (${stale.map((key) => key.split("/").pop()).join(", ")}) – an agent's allow may beat your deny until \`kataster upgrade\``,
+      { warn: true },
+    );
+  }
 
   banner();
   console.log(`Doctor – ${root}\n`);

@@ -4,7 +4,7 @@ import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentSettingProblems, applyAgentSettings, validSettings } from "./agent-settings.mjs";
 import { addProperty, appendItems, inline, insertItems, nodeValue, parseTree, replaceValue } from "./jsonc.mjs";
-import { earlierConfigs, fileRules, planRules, rulesOf, TARGET_CONFIG } from "./permissions.mjs";
+import { agentGuard, earlierConfigs, fileRules, planRules, readConfig, rulesOf, TARGET_CONFIG } from "./permissions.mjs";
 import {
   exists, mergeUnique, parseJsonc, read, readJson, relPosix, sha, timestamp, toPosix, upsertBlock, validGlossaryPath, write,
   writeJson,
@@ -159,6 +159,64 @@ function drafterGlossary(text, profile) {
   const paths = (valid.length ? valid : ["CONTEXT.md"]).map((path) => posix.normalize(toPosix(path))).filter((path) => !/[*?]/.test(path));
   const plain = (path) => (/^[A-Za-z0-9_][\w./-]*$/.test(path) ? path : JSON.stringify(path));
   return text.replace(glossaryRule("CONTEXT.md"), () => [...new Set(paths)].map((path) => glossaryRule(plain(path))).join(""));
+}
+
+/** One rule of an OpenCode agent file, in the shipped layout: `action`, `resource`, `effect`, one line each. */
+const AGENT_RULE = /^  - action: (.+)\n    resource: (.+)\n    effect: (.+)\n/gm;
+const yamlText = (value) => (value.startsWith('"') ? JSON.parse(value) : value.trim());
+const yamlPlain = (value) => (/^[A-Za-z0-9_.][\w./-]*$/.test(value) ? value : JSON.stringify(value));
+const GUARD_NOTE = "  # from your OpenCode config – the rule above loosens none of yours (kataster upgrade writes these)\n";
+
+/**
+ * Every rule of the project's OpenCode configs as OpenCode applies them, the installer's own file included – as
+ * `text` when given (what this run writes), else as it is on disk.
+ */
+export function opencodeProjectRules(root, text) {
+  const target = join(root, TARGET_CONFIG);
+  const own = text ?? (existsSync(target) ? read(target) : undefined);
+  return rulesOf([...earlierConfigs(root), ...(own === undefined ? [] : [{ file: TARGET_CONFIG, config: readConfig(own) }])]);
+}
+
+/**
+ * An OpenCode agent file whose loosening rules are each followed by the project rules they would override
+ * (`agentGuard`): the agent's rules come after every config file, so without these an agent's `allow` would beat the
+ * project's `deny`. Only the frontmatter is touched.
+ */
+export function guardAgent(text, project) {
+  const end = text.indexOf("\n---", 4);
+  if (!text.startsWith("---\n") || end === -1 || !project.length) return text;
+  const head = text.slice(0, end + 1).replace(AGENT_RULE, (entry, action, resource, effect) => {
+    const extra = agentGuard({ action: yamlText(action), resource: yamlText(resource), effect: yamlText(effect) }, project);
+    if (!extra.length) return entry;
+    const lines = extra.map((rule) => `  - action: ${yamlPlain(rule.action)}\n    resource: ${yamlPlain(rule.resource)}\n    effect: ${rule.effect}\n`);
+    return `${entry}${GUARD_NOTE}${lines.join("")}`;
+  });
+  return head + text.slice(end + 1);
+}
+
+/** An OpenCode agent file as the installer writes it: the drafter's glossary, then the project's rules. */
+export function opencodeAgent(key, text, profile, rules) {
+  return guardAgent(key === OPENCODE_DRAFTER ? drafterGlossary(text, profile) : text, rules);
+}
+
+/**
+ * The OpenCode agent files an upgrade would rewrite because the project's OpenCode rules changed since: unchanged by
+ * the user (the manifest's hash) and not what `opencodeAgent` makes of the shipped file now.
+ */
+export function staleOpencodeAgents(root, profile) {
+  const files = readJson(join(root, ".claude", "install.json"))?.files ?? {};
+  const dir = join(PKG, ".opencode", "agents");
+  if (!existsSync(dir)) return [];
+  const rules = opencodeProjectRules(root);
+  return readdirSync(dir)
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => `.opencode/agents/${name}`)
+    .filter((key) => {
+      const path = join(root, key);
+      if (!existsSync(path) || files[key] === undefined) return false;
+      const text = read(path);
+      return sha(text) === files[key] && text !== opencodeAgent(key, read(join(PKG, key)), profile, rules);
+    });
 }
 
 export function toolingManager(profile) {
@@ -324,6 +382,8 @@ export class Installer {
     const manager = toolingManager(profile);
     const present = new Set();
     const agents = shippedAgents();
+    // After mergeOpencodeConfig, so the rules are those this run writes.
+    this.opencodeRules = opencodeProjectRules(this.root, this.opencodeTarget);
     for (const problem of agentSettingProblems(profile?.agents, agents)) {
       this.notes.push(`project.json agents${problem.agent ? `.${problem.agent}` : ""}: ${problem.message} – ignored, the shipped value stays`);
     }
@@ -348,11 +408,12 @@ export class Installer {
   }
 
   /**
-   * A Claude Code agent file with the `model` / `effort` the project sets in `agents`, the OpenCode drafter with the
-   * project's glossary files; any other file as it is.
+   * A Claude Code agent file with the `model` / `effort` the project sets in `agents`; an OpenCode agent file with
+   * the project's restricting rules after its own (`guardAgent`), the drafter also with the project's glossary files;
+   * any other file as it is.
    */
   agentFile(profile, agents, key, text) {
-    if (key === OPENCODE_DRAFTER) return drafterGlossary(text, profile);
+    if (key.startsWith(".opencode/agents/")) return opencodeAgent(key, text, profile, this.opencodeRules ?? opencodeProjectRules(this.root));
     const match = /^\.claude\/agents\/([^/]+)\.md$/.exec(key);
     if (!match) return text;
     const settings = validSettings(profile?.agents?.[match[1]], match[1], agents);
@@ -482,6 +543,7 @@ export class Installer {
         text = replaceValue(text, ["automations"], JSON.stringify(theirs));
       }
       this.reportRules(plan);
+      this.opencodeTarget = text;
       this.put(path, text);
       return;
     }
@@ -529,6 +591,7 @@ export class Installer {
       }
       this.reportRules(plan);
     }
+    this.opencodeTarget = text;
     this.put(path, text, { merge: true });
   }
 
