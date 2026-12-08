@@ -134,6 +134,11 @@ function start(): void {
   say("SCOPE", a.workPath(state.run, slug, "scope.json"));
   for (const file of a.lensFilesOf(state.run, slug)) say("EVIDENCE", a.workPath(state.run, slug, "evidence", file));
   if (mode === "revise") say("REVISE", a.workPath(state.run, slug, "revise.json"));
+  const kind = planned?.kind ?? a.storeOfRun(state)?.slices[slug]?.kind;
+  if (kind === "cluster") {
+    const work = a.workPath(state.run, slug, "rule.md");
+    say("RULE", `.claude/rules/${slug}.md – no edit tool may write below .claude/ in an unattended run: fill ${work}, then \`node .claude/skills/adopt/scripts/slice-doc.ts ${slug} --from ${work}\``);
+  }
   if (a.storeOfRun(state)) say("QUESTIONS", "node .claude/skills/adopt/scripts/adopt-questions.ts list – what the slices so far stand on");
   const dirty = m.dirtyPaths();
   if (dirty.length) say("CONTINUE", `the tree holds ${dirty.length} uncommitted path(s), go on from them: ${dirty.slice(0, 10).join(", ")}${dirty.length > 10 ? ", …" : ""}`);
