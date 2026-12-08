@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+**OpenCode: an agent's `allow` no longer beats your `deny`.** OpenCode applies the rules of an agent file after every
+config file (measured with `opencode debug agents`, 2.4.1), so an agent such as the `repo-analyst`, which allows the
+shell as a whole, ran what the project denied.
+
+- `kataster init` / `upgrade` follow each `allow` (and `ask`) of an OpenCode agent file with the project's rules, cut
+  down to what that rule covers (`# from your OpenCode config`). Your `deny` wins again, your `ask` yields only to
+  Kataster's own scripts, and the agent's own limits stay – a project rule never opens what the agent closes.
+- The OpenCode config is merged before the agent files are written, so they carry the rules this run ends up with.
+- `doctor` warns when your OpenCode rules changed since the last upgrade (`kataster upgrade` writes them).
+- Not read: the global OpenCode config (`~/.config/opencode/`).
+
 **A package too large for one slice is adopted by its concepts.** In the first real run five apps of a monorepo
 (207 to 758 files) were left as *too large for one slice – needs a person to cut the scope*. Most of them are layered
 inside (`api/`, `application/`, `domain/`, `infrastructure/`) with one folder per concept in each layer.

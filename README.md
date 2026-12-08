@@ -625,12 +625,11 @@ with your rights, so use a repository and credentials you can afford to have tou
 
 **An adopt marathon** (`/adopt --marathon`) needs less: `git add`, `git commit` and `git switch` (plus `git pull`
 for its setup) and **no push at all**. The push (`git push -u origin adopt/*`), `gh pr create` and `gh pr edit` belong
-to `/adopt answers`, which you attend, so a prompt there is fine. Two things to know:
+to `/adopt answers`, which you attend, so a prompt there is fine. Three things to know:
 
-- **OpenCode: the rules of an agent file apply after yours**, so what an agent allows wins over your `deny`. That is
-  true for the `slice-drafter` (the adopt, domain-model and event-storming scripts, `git log`, `git diff`,
-  `git status` and the document paths it may edit) and for the `repo-analyst`: its write below `.kataster/adopt/`,
-  and its shell, which its agent file allows as a whole.
+- **OpenCode: the rules of an agent file apply after yours.** The installer writes your rules again after each
+  `allow` of an agent file, so your `deny` wins there too (the `repo-analyst` allows the shell as a whole and gets
+  all of them). After you change your OpenCode rules, run `kataster upgrade`; `doctor` warns until you do.
 - **OpenCode** has not run an adopt marathon unattended yet.
 - **Claude Code protects `.claude/`.** Its documentation of
   [protected paths](https://code.claude.com/docs/en/permission-modes#protected-paths) says that `dontAsk` mode denies
@@ -837,8 +836,10 @@ into `.claude/` is yours to commit.
 Kataster's own scripts. In OpenCode, where the last matching rule wins, a Kataster rule that would override one of
 yours is added in front of it, or left out when yours stands in another config file; the upgrade lists these and
 `doctor` says what does not work because of them. A `.claude/settings.json` that is not plain JSON is left untouched –
-fix it and run the upgrade again. This is about the config files the installer merges: the rules inside an OpenCode
-agent file apply after yours ([what that means](#permissions-for-an-unattended-run)).
+fix it and run the upgrade again. The rules of an OpenCode agent file come after every config file, so each `allow` in
+one is followed by your rules, cut down to what that `allow` covers – marked `# from your OpenCode config`. Your global
+OpenCode config (`~/.config/opencode/`) is not read. After you change your OpenCode rules, run `kataster upgrade`;
+`doctor` warns until you do.
 
 Project content includes `docs/workflow.md` and the context maps. An upgrade does not rewrite them; compare
 `docs/workflow.md` with `templates/docs/workflow.md` if you want the new rules in an existing project. The schema

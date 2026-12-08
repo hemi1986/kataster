@@ -23,6 +23,9 @@ Rules:
   file that cannot be parsed is never rewritten. A hook never rewrites a command that a `deny` or `ask` rule matches
   only as written (`.claude/lib/permission-rules.ts`) – both harnesses judge the rewritten command. The order OpenCode
   merges its configs in was measured with `opencode debug agents` (2.4.1); check it again for a new major version.
+  An OpenCode agent file's rules come after every config, so the installer writes the project's rules, cut to each
+  loosening agent rule, right after it (`agentGuard` in `src/permissions.mjs`, `guardAgent` in `src/install.mjs`);
+  the OpenCode config is merged before the agent files are copied, and `doctor` names agent files with stale rules.
 - A file the installer manages is tracked in `.claude/install.json`; project content (`CONTEXT.md`, `docs/`,
   `project.json`, `AGENTS.md` block) is not. Never make an upgrade overwrite user content. The manifest does keep the
   hash of the `AGENTS.md` block as last written (`blocks`): an edited block is a conflict, and one without a hash is

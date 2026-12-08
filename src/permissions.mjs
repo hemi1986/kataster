@@ -229,6 +229,47 @@ export function overridden(all, wanted) {
 }
 
 // --------------------------------------------------------------------------
+// OpenCode agent files
+// --------------------------------------------------------------------------
+// The rules of an agent file come after every config file (measured with `opencode debug agents`, 2.4.1), so an
+// agent's `allow` would win over the project's `deny`. Each loosening rule of an agent file is therefore followed by
+// the project's rules, cut down to what that rule decides: there they decide again, and nowhere else.
+
+const RANK = { allow: 0, ask: 1, deny: 2 };
+const fits = (outer, inner) => covers(outer.action, inner.action) && covers(outer.resource, inner.resource);
+const meets = (a, b) => overlaps(a.action, b.action) && overlaps(a.resource, b.resource);
+
+/**
+ * The rules that go right after the agent rule `ours` so that it loosens none of `project` (the config files' rules
+ * in OpenCode's order): `[]` for a `deny`, and for a rule that no project rule restricts.
+ *
+ * A project rule inside `ours` comes as it is, one that holds `ours` is cut to `ours`; an `allow` lifts no further
+ * than `ours` itself. A `deny` that only crosses `ours` comes whole – it forbids nothing the project does not forbid
+ * too – and an `ask` that crosses it is cut to `ours`, the safe side. A project's `ask` does not hold up Kataster's
+ * own commands (`isOwnRule`); its `deny` does.
+ */
+export function agentGuard(ours, project) {
+  if (!(ours.effect in RANK) || ours.effect === "deny") return [];
+  const out = [];
+  for (const theirs of project) {
+    if (!(theirs.effect in RANK) || !meets(theirs, ours)) continue;
+    if (theirs.effect === "ask" && isOwnRule(ours)) continue;
+    const effect = RANK[theirs.effect] < RANK[ours.effect] ? ours.effect : theirs.effect;
+    const cut = { action: ours.action, resource: ours.resource, effect };
+    if (fits(ours, theirs)) out.push({ action: theirs.action, resource: theirs.resource, effect });
+    else if (fits(theirs, ours)) out.push(cut);
+    else if (effect === "deny") out.push({ action: theirs.action, resource: theirs.resource, effect });
+    else if (effect !== ours.effect) out.push(cut);
+  }
+  // A rule that holds all of `ours` decides it alone: what stands before it is moot, and so is a lead of rules that
+  // say what `ours` says.
+  const last = out.findLastIndex((rule) => fits(rule, ours));
+  const rest = out.slice(Math.max(last, 0));
+  while (rest.length && rest[0].effect === ours.effect) rest.shift();
+  return rest;
+}
+
+// --------------------------------------------------------------------------
 // Claude Code
 // --------------------------------------------------------------------------
 /** The command pattern of a `Bash(…)` permission entry (`Bash` alone is every command), or null for another tool. */
