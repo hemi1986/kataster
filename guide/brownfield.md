@@ -268,9 +268,9 @@ no push and no pull request. It never writes `docs/domain/context-map.md` (the t
 - **A `SKILL.md` you edited** (`.claude/skills/adopt/SKILL.md`) is kept by `kataster upgrade` and does not route
   `--marathon` or `answers` – merge the new paragraph *A marathon run* into it, or take the shipped file with
   `upgrade --force`. The same upgrade rule keeps an edited `repo-analyst` agent, which then cannot file its report.
-- **Claude Code, `dontAsk` mode:** `.claude/` is a protected path, so the drafter may not be able to fill the slice
-  document `.claude/rules/<slug>.md` of a concept slice. See
-  [the permissions](../README.md#permissions-for-an-unattended-run).
+- **Claude Code, `dontAsk` mode:** `.claude/` is a protected path – no edit tool may write there, whatever the allow
+  rules say. The drafter fills the document of a concept slice (`.claude/rules/<slug>.md`) in its work directory, and
+  `slice-doc.ts --from` writes it. See [the permissions](../README.md#permissions-for-an-unattended-run).
 - **OpenCode and `glossary`:** the drafter's write rules name the glossary files. After changing `glossary` in
   `.claude/project.json`, run `kataster upgrade`; `doctor` does not warn.
 - **A meaning that shifts without a rename** (a reworded definition, a changed invariant) does not show in the diff:

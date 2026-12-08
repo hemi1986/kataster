@@ -611,16 +611,19 @@ with your rights, so use a repository and credentials you can afford to have tou
 
 **An adopt marathon** (`/adopt --marathon`) needs less: `git add`, `git commit` and `git switch` (plus `git pull`
 for its setup) and **no push at all**. The push (`git push -u origin adopt/*`), `gh pr create` and `gh pr edit` belong
-to `/adopt answers`, which you attend, so a prompt there is fine. Two limits, neither tried in a real run yet:
+to `/adopt answers`, which you attend, so a prompt there is fine. Two things to know:
 
 - **OpenCode: the rules of an agent file apply after yours**, so what an agent allows wins over your `deny`. That is
   true for the `slice-drafter` (the adopt, domain-model and event-storming scripts, `git log`, `git diff`,
   `git status` and the document paths it may edit) and for the `repo-analyst`: its write below `.kataster/adopt/`,
   and its shell, which its agent file allows as a whole.
+- **OpenCode** has not run an adopt marathon unattended yet.
 - **Claude Code protects `.claude/`.** Its documentation of
   [protected paths](https://code.claude.com/docs/en/permission-modes#protected-paths) says that `dontAsk` mode denies
-  a write there and that no `allow` rule changes it. A concept slice is documented in `.claude/rules/<slug>.md`:
-  `slice-doc.ts` creates that file, but the drafter's edit of its text would be refused.
+  a write there and that no `allow` rule changes it – tried with Claude Code 2.1: the Write tool is refused, an
+  allowed script is not. A concept slice is documented in `.claude/rules/<slug>.md`, so the drafter fills a copy in
+  its work directory and `slice-doc.ts <slug> --from <file>` writes the text; the `paths:` of the document stay as
+  `slice-doc.ts` created them.
 
 In Claude Code's `dontAsk` mode a command with a heredoc is refused, so the skills pass JSON to the scripts as files
 under `.kataster/details/`. In OpenCode, `.opencode/opencode.jsonc` ships `"automations": false`: an automation runs
