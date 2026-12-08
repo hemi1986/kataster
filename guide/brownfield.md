@@ -174,7 +174,8 @@ an earlier adopt run is unfinished. For a run you leave alone, set up
 
 1. **Plan.** A script, not the model, orders the slices from the repository map: upstream first, concept clusters in
    a layered repository, a shared library with a single consumer together with that consumer. A unit that is too
-   large or has no files is left to you. Tooling (a package every consumer lists as a dev dependency only) and
+   large or has no files is left to you – a package with more than 200 files is planned as its concepts instead
+   (see [Monorepos](../README.md#monorepos)), after what the package keeps besides them. Tooling (a package every consumer lists as a dev dependency only) and
    whatever `adopt.skip` in `.claude/project.json` names are left out on purpose: shared infrastructure such as
    logging or configuration comes first otherwise, because everything depends on it. Check the plan with
    `node .claude/skills/adopt/scripts/adopt-plan.ts` before you start a run. Where the dependencies cannot be read (clusters of a language other than

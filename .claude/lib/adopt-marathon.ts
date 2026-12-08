@@ -33,7 +33,7 @@ import { acquireLock, branchExists, currentBranch, MarathonError, updateLease, w
 import { adrNumber, isOpenHotspot, parseAdr, type AdrInfo } from "./pack.ts";
 import { readRepoMap, type RepoMap, type RepoPackage } from "./repo.ts";
 import {
-  clusterEdges as edgesBetween, importGraph, layerOf, packageForFile, resolveSlice, sourceFiles,
+  clusterEdges as edgesBetween, importGraph, layerOf, packageForFile, resolveSlice, SLICE_FILE_LIMIT, sourceFiles,
   type ClusterEdge, type SliceSuggestion,
 } from "./slices.ts";
 
@@ -166,7 +166,8 @@ const skipped = (skip: readonly string[], target: string): boolean =>
 function candidates(map: RepoMap, edges: ClusterEdge[], drafted: ReadonlySet<string>, ride = true, skip: readonly string[] = []): Candidate[] {
   const layered = isLayered(map);
   const packages = [...map.packages].sort((a, b) => compare(a.path, b.path));
-  const clusters = layered ? clustersOf(map) : [];
+  // A package too large for one slice brings its concepts in every repository; the stem clusters only a layered one.
+  const clusters = clustersOf(map).filter((cluster) => layered || cluster.within);
 
   if (!map.tooling.monorepo && !layered && (packages.length <= 1 || !clustersOf(map).length)) {
     const adopted = packages.length > 0 && packages.every((pkg) => pkg.adopted);
@@ -199,6 +200,9 @@ function candidates(map: RepoMap, edges: ClusterEdge[], drafted: ReadonlySet<str
     // A cluster has no manifest: it uses the libraries that the packages holding its files depend on.
     const hosts = cluster.files.map((file) => packageOf(map, file)).filter((pkg): pkg is RepoPackage => pkg !== undefined);
     const libraries = upstream(hosts.flatMap((pkg) => byName.get(pkg.name)?.internalDeps ?? []), slug);
+    // What the package keeps besides its concepts – its shell, shared code – comes first.
+    const host = cluster.within ? map.packages.find((pkg) => pkg.path === cluster.within) : undefined;
+    if (host && packageSlug.has(host.name)) libraries.push(packageSlug.get(host.name)!);
     const others = edges
       .filter((edge) => edge.cluster === cluster.name && edge.dependsOn !== cluster.name)
       .map((edge) => clusterSlug.get(edge.dependsOn))
@@ -1908,7 +1912,7 @@ export function runTaken(branch: string, base: string, previous: string | null):
 }
 
 /** More files than this are no slice – the cap `slice.ts` puts on a candidate set. */
-const MAX_SCOPE_FILES = 200;
+const MAX_SCOPE_FILES = SLICE_FILE_LIMIT;
 
 /** What the analysts and the drafter of a planned slice are given, as `scope.json`. */
 export interface SliceScope {
@@ -1923,7 +1927,11 @@ export interface SliceScope {
  * reaches nearly every other concept – the cut would leave them all to a person.
  */
 export function conceptScope(root: string, map: RepoMap, name: string): { files: string[]; seeds: number; warnings: string[]; narrowed?: number } {
-  const resolve = (depth: number) => resolveSlice(root, map, { cluster: name, depth, maxFiles: Number.MAX_SAFE_INTEGER });
+  // A concept of one package is grouped across its layers already; its file names share words like `command` or
+  // `dto` with the whole package, so it takes its imports and no namesakes.
+  const within = map.slices?.find((slice) => slice.name === name)?.within !== undefined;
+  const resolve = (depth: number) =>
+    resolveSlice(root, map, { cluster: name, depth: within ? Math.min(depth, 1) : depth, maxFiles: Number.MAX_SAFE_INTEGER, ...(within ? { sameStem: false } : {}) });
   const wide = resolve(2);
   const files = (resolved: typeof wide) => resolved.files.map((entry) => entry.file);
   if (wide.files.length <= MAX_SCOPE_FILES) return { files: files(wide), seeds: wide.seeds.length, warnings: wide.warnings };
@@ -1941,7 +1949,9 @@ function scopeFor(unit: SliceUnit, map: RepoMap, all: string[]): { scope: SliceS
   if (unit.kind === "cluster") {
     ({ files: own, seeds, warnings, narrowed } = conceptScope(d.ROOT, map, unit.target));
   } else {
-    own = unit.kind === "repository" ? all : inPackage(unit.target);
+    // A package that was cut into concepts keeps what none of them took.
+    const taken = new Set(clustersOf(map).filter((cluster) => cluster.within === unit.target).flatMap((cluster) => cluster.files));
+    own = unit.kind === "repository" ? all : inPackage(unit.target).filter((file) => !taken.has(file));
     seeds = own.length;
   }
   const files = sorted([...own, ...(unit.library ? inPackage(unit.library) : [])]);

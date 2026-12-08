@@ -36,6 +36,8 @@ export interface SliceSuggestion {
   reasons: string[];
   adopted?: boolean;
   adoptedAt?: string;
+  /** A concept inside one package too large for a slice: that package's path. */
+  within?: string;
 }
 
 export interface ResolvedFile {
@@ -62,6 +64,8 @@ export interface ResolveOptions {
   term?: string;
   maxFiles?: number;
   depth?: number;
+  /** Also take every file whose name shares a concept stem with a seed (default). */
+  sameStem?: boolean;
 }
 
 export interface EventLookup {
@@ -332,6 +336,93 @@ export function clusterSlices(
   return out.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name)).slice(0, 20);
 }
 
+/** More files than this are no slice: the cap of a resolved scope and of the adopt marathon's plan. */
+export const SLICE_FILE_LIMIT = 200;
+
+/** A concept of a package needs at least this many files; smaller groups stay with the package. */
+const MIN_CONCEPT_FILES = 8;
+
+/** Folder names that say how code is built, not what it is about. */
+const TECHNICAL_FOLDERS = new Set([
+  ...LAYER_WORDS, ...ROOT_SEGMENTS, "domain", "interfaces", "presentation", "feature", "features", "value", "values",
+  "type", "types", "enum", "enums", "guard", "guards", "pipe", "pipes", "interceptor", "interceptors", "decorator",
+  "decorators", "schemas", "test", "tests", "__tests__", "e2e", "spec", "specs", "asset", "assets", "environment",
+  "environments", "i18n", "locale", "locales", "style", "styles", "impl", "implementation", "validator", "validators",
+  "exception", "exceptions", "error", "errors", "parser", "parsers", "widget", "widgets", "directive", "directives",
+]);
+
+/** The first `depth + 1` folders of a package-relative path that name a concept. */
+function conceptKey(relative: string, depth: number): string | null {
+  const folders = relative.split("/").slice(0, -1).filter((folder) => !TECHNICAL_FOLDERS.has(folder.toLowerCase()));
+  return folders.slice(0, depth + 1).join("/") || null;
+}
+
+/**
+ * The concepts of a package too large for one slice. A file belongs to the first folder of its path that is not a
+ * technical one – `src/api/menu-plan/…` and `src/application/menu-plan/…` are both `menu-plan`; a concept still too
+ * large is cut one folder deeper. A file that lies straight in a technical folder (`domain/entities/menu-plan.ts`)
+ * joins the concept whose words its name holds. Groups below eight files, and what no concept takes, stay with the
+ * package. Fewer than two concepts is no cut: the package stays as it is.
+ */
+export function packageConcepts(packages: RepoPackage[], files: string[]): SliceSuggestion[] {
+  const out: SliceSuggestion[] = [];
+  for (const pkg of packages) {
+    if (pkg.path === ".") continue;
+    const prefix = `${pkg.path}/`;
+    const own = files.filter((file) => file.startsWith(prefix) && packageForFile(packages, file)?.path === pkg.path);
+    if (own.length <= SLICE_FILE_LIMIT) continue;
+
+    const grouped = (list: string[], depth: number): Map<string, string[]> => {
+      const groups = new Map<string, string[]>();
+      for (const file of list) {
+        const key = conceptKey(file.slice(prefix.length), depth) ?? "";
+        groups.set(key, [...(groups.get(key) ?? []), file]);
+      }
+      return groups;
+    };
+    const groups = grouped(own, 0);
+    for (const [key, list] of [...groups]) {
+      if (!key || list.length <= SLICE_FILE_LIMIT) continue;
+      groups.delete(key);
+      for (const [deeper, part] of grouped(list, 1)) {
+        const name = deeper === key ? "" : deeper;
+        groups.set(name, [...(groups.get(name) ?? []), ...part]);
+      }
+    }
+    const loose = groups.get("") ?? [];
+    groups.delete("");
+    const words = [...groups.keys()]
+      .map((key) => [key, tokenize(key.split("/").pop() ?? "")] as const)
+      .filter(([, tokens]) => tokens.length)
+      .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+    for (const file of loose) {
+      const name = tokenize(basename(file, extname(file)));
+      const hit = words.find(([, tokens]) => tokens.every((token) => name.includes(token)));
+      if (hit) groups.get(hit[0])!.push(file);
+    }
+
+    const concepts = [...groups].filter(([, list]) => list.length >= MIN_CONCEPT_FILES && list.length <= SLICE_FILE_LIMIT);
+    if (concepts.length < 2) continue;
+    const short = (pkg.path.split("/").pop() ?? pkg.name).toLowerCase();
+    for (const [key, list] of concepts) {
+      const conceptFiles = [...list].sort();
+      const layers = [...new Set(conceptFiles.map(layerOf))].sort();
+      out.push({
+        name: `${short}-${key.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
+        terms: [...new Set(tokenize(key))].sort(),
+        tables: [],
+        files: conceptFiles,
+        packages: [pkg.path],
+        layers,
+        score: layers.length * 3 + Math.min(conceptFiles.length, 6) + 1,
+        reasons: [`a concept of ${pkg.path}, which is too large for one slice`, `${conceptFiles.length} files`],
+        within: pkg.path,
+      });
+    }
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
 const IMPORT_RE =
   /(?:import\s+(?:[^'"]*?\s+from\s+)?|export\s+[^'"]*?\s+from\s+|require\s*\(\s*|import\s*\(\s*)["']([^"']+)["']/g;
 
@@ -556,8 +647,8 @@ export function resolveSlice(root: string, map: RepoMap, options: ResolveOptions
   }
 
   // Same concept stem across layers, even when the layers do not import each other (the classic layered case).
-  const seedStems = new Set([...seeds.keys()].flatMap((file) => conceptStems(file)));
-  for (const file of files) {
+  const seedStems = new Set(options.sameStem === false ? [] : [...seeds.keys()].flatMap((file) => conceptStems(file)));
+  for (const file of options.sameStem === false ? [] : files) {
     if (resolved.has(file)) continue;
     const stems = conceptStems(file);
     if (stems.some((stem) => seedStems.has(stem))) addFile(resolved, file, `same concept (${stems.join(", ")})`, map.packages);
