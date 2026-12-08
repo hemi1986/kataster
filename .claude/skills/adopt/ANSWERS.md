@@ -48,9 +48,9 @@ In the printed order, one batch at a time: answers named `together` are one batc
    - `Term` → its `[OPEN]` goes. `ADR` → `status: accepted` or `rejected`; the file stays.
    - Accepting the recommendation changes only that mark. Another answer also changes what its `→` line names; a
      renamed ID or term is renamed wherever `events.yaml` and the glossary use it.
-   - An aggregate gets the status the answer says. `target` only when the user chose it – and `applied` takes it only
-     on a `boundary` question that names that aggregate under *Depends on it*. For any other aggregate the status
-     stays, and you tell the user.
+   - An aggregate gets the status the answer says. `target` only when the user chose it – `applied` takes it only
+     on a `boundary` question, for an aggregate under *Depends on it* or a new one (write the status). For any other
+     aggregate the status stays, and you tell the user.
 3. `node .claude/skills/adopt/scripts/adopt-questions.ts applied Q-NNN [Q-NNN …]`. Add `--also AGG-…,term:<word>` (one
    answer only) when a meaning moved without a rename: a reworded definition, a changed invariant.
 4. Commit as `NEXT` says, then go on with `THEN`.

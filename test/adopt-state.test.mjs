@@ -703,7 +703,7 @@ test("appliedErrors: the anchor is closed, or still open for 'still unclear'", (
   assert.match(appliedTo(accept, { question: { withdrawn: { at: NOW, reason: "moot" } } }), /withdrawn/);
 });
 
-test("appliedErrors: target only through a boundary answer that names the aggregate and that the user chose", () => {
+test("appliedErrors: target only through a boundary answer the user chose, for an aggregate it names or creates", () => {
   const target = { aggregate: { status: "target" } };
   const became = /AGG-Order became `target`/;
   assert.equal(appliedTo(wantIt, target), "");
@@ -713,8 +713,15 @@ test("appliedErrors: target only through a boundary answer that names the aggreg
   assert.match(appliedTo(wantIt, { ...target, question: { kind: "lifecycle" } }), became);
   assert.match(appliedTo(wantIt, { ...target, question: { affects: { ids: [], terms: [] } } }), became);
   assert.match(appliedTo(wantIt, { aggregate: { status: undefined }, question: { kind: "term" } }), became);
-  const second = { after: { aggregates: [{ ...ORDER }, { id: "AGG-OrderLine", status: "target" }], hotspots: [resolved] } };
-  assert.match(appliedTo(wantIt, second), /AGG-OrderLine became `target`/);
+  const created = (line) => ({ after: { aggregates: [{ ...ORDER }, { id: "AGG-OrderLine", ...line }], hotspots: [resolved] } });
+  const lineBecame = /AGG-OrderLine became `target`/;
+  assert.equal(appliedTo(wantIt, created({ status: "target" })), "", "the answer created it");
+  assert.equal(appliedTo({ form: "free" }, created({ status: "target" })), "");
+  assert.match(appliedTo(accept, created({ status: "target" })), lineBecame);
+  assert.match(appliedTo(wantIt, { ...created({ status: "target" }), question: { kind: "lifecycle" } }), lineBecame);
+  assert.match(appliedTo(wantIt, created({})), lineBecame, "a forgotten status is not a decision");
+  const unnamed = { ...target, question: { affects: { ids: [], terms: [] } } };
+  assert.match(appliedTo({ form: "free" }, unnamed), became, "one that was there has to be named");
   const already = { before: { aggregates: [{ ...ORDER, status: "target" }] }, ...target, question: { kind: "term" } };
   assert.equal(appliedTo(accept, already), "", "it was target before");
 });

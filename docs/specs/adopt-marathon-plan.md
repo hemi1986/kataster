@@ -255,8 +255,9 @@ evidence per slice is exactly the load the brief keeps out of the orchestrator.
   consumers – except a library with exactly one unadopted consumer, which is that consumer's "at most one shared
   library".
 - **`target` in `/adopt answers`.** The drafting run never writes `target` (gate). `applied` accepts an aggregate
-  that became `target` only when the applied question is a `boundary` question that names that aggregate in
-  `affects`.
+  that became `target` only when the applied question is a `boundary` question, the answer does not just keep the
+  draft, and the aggregate is named in `affects` or was created by that answer with `status: target` written out
+  (extended with the user, 2026-12-08: no question can name an aggregate that does not exist yet).
 - **Nothing commits or resets inside a script.** Commits are the orchestrator's own `git` commands, judged by the
   project's permission rules like in the story marathon; the scripts verify afterwards. A script that committed or
   reset internally would run under the pre-approved `adopt/scripts/*` rule and so get around a project's `deny` –

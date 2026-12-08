@@ -1406,8 +1406,8 @@ export interface AppliedFacts {
 
 /**
  * Has applying an answer done what it says? The anchor is closed – or, for "still unclear", the hotspot is still
- * open – and an aggregate became `target` only through a boundary question that names it and an answer that is not
- * the draft's own reading.
+ * open – and an aggregate became `target` only through a boundary question and an answer that is not the draft's own
+ * reading: one the question names, or one the answer created, which then has to say `target` itself.
  */
 export function appliedErrors(facts: AppliedFacts): string[] {
   const { question } = facts;
@@ -1439,9 +1439,12 @@ export function appliedErrors(facts: AppliedFacts): string[] {
   for (const [aggregate, now] of itemsOf(facts.after, "aggregates")) {
     const before = was.get(aggregate);
     if (!isTarget(now) || (before && isTarget(before))) continue;
-    const chosen = question.kind === "boundary" && question.affects.ids.includes(aggregate) && !option?.keepsDraft && !option?.keepsOpen;
-    if (!chosen) {
-      errors.push(`${id}: ${aggregate} became \`target\` – only a boundary answer that names it and that the user chose does that`);
+    const decided = question.kind === "boundary" && !option?.keepsDraft && !option?.keepsOpen;
+    // No question can name an aggregate that its answer creates; a forgotten status is not a decision.
+    const meant = question.affects.ids.includes(aggregate) || (!before && now.status === "target");
+    if (!decided || !meant) {
+      errors.push(`${id}: ${aggregate} became \`target\` – only a boundary answer that the user chose does that, ` +
+        "for an aggregate it names or one it creates with that status written out");
     }
   }
   return errors;
