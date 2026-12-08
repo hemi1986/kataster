@@ -821,6 +821,9 @@ function project(prefix, files) {
   mkdirSync(join(dir, ".claude", "node_modules"), { recursive: true });
   cpSync(yamlSource, join(dir, ".claude", "node_modules", "yaml"), { recursive: true });
   git(dir, "init", "-q", "-b", "main");
+  // No background maintenance: a detached `git maintenance` moving objects while the template is copied failed CI.
+  git(dir, "config", "maintenance.auto", "false");
+  git(dir, "config", "gc.auto", "0");
   commit(dir, "base");
   return dir;
 }
@@ -845,7 +848,7 @@ function monorepo() {
 }
 function copyOf(base) {
   const dir = mkdtempSync(join(tmpdir(), "kataster-adopt-copy-"));
-  cpSync(base, dir, { recursive: true });
+  copyRepo(base, dir);
   return dir;
 }
 
@@ -1285,3 +1288,14 @@ test("adopt-state.ts is the only code that writes the state", () => {
   assert.doesNotMatch(readFileSync(join(root, ".claude/hooks/marathon-guard.ts"), "utf8"), /writeFileSync|renameSync|rmSync/);
   assert.doesNotMatch(readFileSync(join(root, ".claude/skills/marathon/scripts/marathon-state.ts"), "utf8"), /(?:write\w*|renameSync|rmSync)\([^)]*ADOPT_STATE_FILE/);
 });
+
+/** A template repository copied; once more from scratch if a file vanished under the copy (seen on CI). */
+function copyRepo(from, to) {
+  try {
+    cpSync(from, to, { recursive: true });
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+    rmSync(to, { recursive: true, force: true });
+    cpSync(from, to, { recursive: true });
+  }
+}

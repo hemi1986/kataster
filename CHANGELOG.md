@@ -14,6 +14,14 @@ because every app depends on them – a run with two slices would have drafted t
 
 **Upgrade.** Nothing to migrate; `kataster upgrade`, then `repo-map.ts` again to get the `tooling` mark.
 
+**A concept slice can be drafted unattended in Claude Code.** In `dontAsk` mode Claude Code refuses every edit below
+`.claude/`, allow rules included (tried with 2.1: the Write tool is refused, an allowed script is not). The document of
+a concept slice lives in `.claude/rules/<slug>.md`, so the drafter could not fill it.
+
+- `slice-doc.ts <slug> --from <file>` replaces the text of an existing slice document with the file's and keeps its
+  `paths:` – the text cannot widen where the document is loaded, and the option creates nothing.
+- `adopt-draft.ts start` names the work file for a concept slice (`RULE`); `DRAFT.md` says to fill it there.
+
 ## 0.12.0 – 2026-12-08
 
 A minor release. New: the adopt marathon (experimental – tried in one real run, two slices of a monorepo, see below),

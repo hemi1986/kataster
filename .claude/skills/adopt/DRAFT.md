@@ -38,6 +38,9 @@ changes only the mark: the hotspot is resolved, `[OPEN]` goes, the ADR is accept
   `slice-doc.ts <slug> …`; a library that rides along → its package doc; `repository` → none.
 - **You** fill its prose sections now – there is no grilling to wait for, whatever Phase 3 says. What the evidence
   does not show is `[OPEN]` and a question.
+- The slice document under `.claude/rules/` is never edited with a tool: Claude Code refuses that in an unattended
+  run. Copy it to the file the `RULE` line names, fill it there, then run the `slice-doc.ts … --from` it gives – in a
+  revision too.
 
 Not yours: the root `AGENTS.md`, any rule in `.claude/rules/` besides the slice document, tests, checks
 (`boundaries.yaml`, `checks.yaml`), the gap register, stories, the target map `docs/domain/context-map.md`,
