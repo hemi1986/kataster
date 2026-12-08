@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 – 2026-12-08
+
+A minor release with what the first real adopt marathon showed: the plan starts with the domain, a package too large
+for one slice is adopted by its concepts, a concept slice can be drafted unattended in Claude Code, and in OpenCode an
+agent no longer overrides your `deny`. Nothing to migrate. Concept slices have not run with real agents yet.
 
 **OpenCode: an agent's `allow` no longer beats your `deny`.** OpenCode applies the rules of an agent file after every
 config file (measured with `opencode debug agents`, 2.4.1), so an agent such as the `repo-analyst`, which allows the
@@ -36,8 +40,6 @@ because every app depends on them – a run with two slices would have drafted t
   infrastructure that no manifest tells apart from a domain library. A wrong entry stops the plan with its value.
 - No slice waits for what is left out on purpose, and none of them rides along with a slice.
 
-**Upgrade.** Nothing to migrate; `kataster upgrade`, then `repo-map.ts` again to get the `tooling` mark.
-
 **A concept slice can be drafted unattended in Claude Code.** In `dontAsk` mode Claude Code refuses every edit below
 `.claude/`, allow rules included (tried with 2.1: the Write tool is refused, an allowed script is not). The document of
 a concept slice lives in `.claude/rules/<slug>.md`, so the drafter could not fill it.
@@ -45,6 +47,11 @@ a concept slice lives in `.claude/rules/<slug>.md`, so the drafter could not fil
 - `slice-doc.ts <slug> --from <file>` replaces the text of an existing slice document with the file's and keeps its
   `paths:` – the text cannot widen where the document is loaded, and the option creates nothing.
 - `adopt-draft.ts start` names the work file for a concept slice (`RULE`); `DRAFT.md` says to fill it there.
+
+**Upgrade.** `kataster upgrade`, then `node .claude/skills/adopt/scripts/repo-map.ts` again so the map gets the
+`tooling` mark and the concepts of large packages. The upgrade writes your OpenCode rules into the OpenCode agent files;
+an agent file you edited is kept as a conflict and gets none – take the shipped one with `upgrade --force` (your file is
+backed up) and carry your change over.
 
 ## 0.12.0 – 2026-12-08
 
