@@ -335,6 +335,31 @@ test("mergeReport: a revision adds to the slice and withdraws what became moot",
   assert.deepEqual(mergeReport(revised, "shipping", revision, computed), revised);
 });
 
+test("findings: listed per slice at the end of the document, never asked, kept through a revision", () => {
+  const found = [{ ref: "src/a.ts:3", note: "swallows the error" }];
+  const first = mergeReport(store(), "shipping", report([reportQuestion("q1", "First?")], { findings: found }), facts());
+  assert.deepEqual(first.slices.shipping.findings, found);
+  assert.deepEqual(storeErrors(first), []);
+  assert.equal("findings" in mergeReport(store(), "shipping", report([]), facts()).slices.shipping, false, "none, no field");
+
+  first.slices.shipping.revise = { because: ["Q-002"], ids: [], terms: [] };
+  const more = [...found, { ref: "commit 1a2b3c4d", note: "reverted without a reason" }];
+  const revised = mergeReport(first, "shipping", report([], { mode: "revise", findings: more.slice(1) }), facts());
+  assert.deepEqual(revised.slices.shipping.findings, more, "a revision adds, the draft's stay");
+
+  const document = renderDocument(revised, null, GENERATED);
+  assert.match(document, /\n- \*Findings\* at the end are what the code does wrong or untidily – for your backlog, no answer needed\.\n/);
+  assert.ok(document.endsWith("## Findings\n\n### Slice `shipping`\n\n- `src/a.ts:3` – swallows the error\n- commit `1a2b3c4d` – reverted without a reason\n"));
+  const bare = structuredClone(revised);
+  delete bare.slices.shipping.findings;
+  assert.deepEqual(parseAnswers(document).answers, parseAnswers(renderDocument(bare, null, GENERATED)).answers, "nothing in it is read back");
+  assert.doesNotMatch(renderDocument(store(), null, GENERATED), /Findings/);
+
+  const broken = structuredClone(first);
+  broken.slices.shipping.findings = [{ ref: "src/a.ts:3" }];
+  assert.match(storeErrors(broken).join("\n"), /note/);
+});
+
 test("mergeReport: what it refuses", () => {
   const refused = (r, expected) => assert.throws(() => mergeReport(store(), "shipping", r, facts()), expected);
   refused(report([], { slice: "other" }), /for slice 'other'/);

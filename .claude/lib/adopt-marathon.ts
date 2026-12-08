@@ -1135,6 +1135,7 @@ const REPORT_SCHEMA = closed(["report", "slice", "mode", "result"], {
   builtOn: questionIds,
   withdrawn: questionIds,
   questions: { type: "array", items: { type: "object" } },
+  findings: { type: "array", items: closed(["ref", "note"], { ref: text, note: text }) },
   notes: strings,
 });
 
@@ -1389,6 +1390,7 @@ export function draftSummary(facts: DraftFacts, file: string): Record<string, un
     terms: facts.added.terms.length,
     hotspots,
     questions: report.questions.length,
+    findings: report.findings?.length ?? 0,
     builtOn: builtOnOf(facts, report),
     file,
   };
