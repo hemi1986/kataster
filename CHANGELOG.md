@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**A marathon verifies the merge only when it changed code.** In a serial run the story branch is cut from the head of
+the integration branch, so its merge holds exactly the code the worker verified – yet the full `verify.ts` ran again
+after every merge, a third or fourth full run per story.
+
+- `verify.ts --reuse` records the last green run for HEAD without running anything when that run was on committed
+  code and nothing but collected metrics and review files changed since (`docs/stories/metrics/`, `docs/reviews/`);
+  `--e2e` needs a run that had the browser tests. Otherwise every step runs as before. The record names the run it
+  reuses (`reusedFrom`).
+- The marathon's integration step runs `verify.ts --reuse`; the merge gate is unchanged.
+
 ## 0.13.0 – 2026-12-08
 
 A minor release with what the first real adopt marathon showed: the plan starts with the domain, a package too large

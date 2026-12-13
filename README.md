@@ -564,7 +564,7 @@ choice stays with the session you start. `CLAUDE_CODE_EFFORT_LEVEL`, if set, ove
   one fix pass – minors too, and reviewer questions the orchestrator decided with their conservative default – the
   same agent session where the harness can continue one, otherwise a fresh worker on the same branch. A pass for
   minors and decided questions alone is not reviewed again. A second `not accepted` escalates the story. A run
-  creates no follow-up stories: only real product or domain questions are left for you. Then: merge into the integration branch, `verify.ts` there, `done`, new
+  creates no follow-up stories: only real product or domain questions are left for you. Then: merge into the integration branch, `verify.ts --reuse` there (the worker's green run stands when the merge changed no code), `done`, new
   glossary terms and `proposed` ADRs from the report (the orchestrator alone gives out ADR numbers), `BACKLOG.md`,
   metrics.
 - **It stops** when nothing is left to plan, a limit or the budget is reached, the foundation tasks

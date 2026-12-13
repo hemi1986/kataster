@@ -9,17 +9,43 @@
  *
  * Writes the result to .claude/state/last-verify.json (shown at session start). Exit 1 if any step failed.
  *
- * Usage: node verify.ts [--e2e]
+ * --reuse: when the last run was green on committed code and nothing but collected metrics and review files
+ * changed since (`isReusablePath`), its result is recorded for HEAD without running anything – a merge commit whose
+ * code equals the verified story branch (a serial marathon) needs no second run. Otherwise it runs as usual.
+ *
+ * Usage: node verify.ts [--e2e] [--reuse]
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
-import { changedPaths, isMetricsPath } from "../../../lib/git.ts";
+import { changedPaths, gitRaw, isMetricsPath } from "../../../lib/git.ts";
 
 const here = import.meta.dirname;
 const steps: e.VerifyState["steps"] = [];
+
+if (process.argv.includes("--reuse")) {
+  const last = e.readVerifyState();
+  const diff = last?.commit ? gitRaw(d.ROOT, ["diff", "--name-only", last.commit, "HEAD"]) : null;
+  const changed = diff === null ? null : diff.split("\n").filter(Boolean);
+  const refusal = e.reuseRefusal(last, changed, changedPaths(d.ROOT), process.argv.includes("--e2e"));
+  if (refusal === null && last?.commit) {
+    const from = last.reusedFrom ?? { branch: last.branch, commit: last.commit, at: last.at };
+    e.writeVerifyState({
+      at: new Date().toISOString(),
+      branch: e.git("rev-parse", "--abbrev-ref", "HEAD"),
+      commit: e.git("rev-parse", "--short", "HEAD"),
+      dirty: false,
+      ok: true,
+      steps: last.steps,
+      reusedFrom: from,
+    });
+    console.log(`✓ verify reused: the code is the code of the green run on ${from.branch ?? "?"}@${from.commit} (${from.at}) – nothing ran`);
+    process.exit(0);
+  }
+  console.log(`━━ reuse ━━\nnot reused (${refusal}) – running every step`);
+}
 
 function run(name: string, command: string, args: string[] = [], advisory = false): void {
   console.log(`\n━━ ${name} ━━`);
