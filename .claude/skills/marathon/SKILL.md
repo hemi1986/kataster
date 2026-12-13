@@ -180,8 +180,9 @@ Every sub-step is safe to repeat; after a resume skip what is already done.
    into the summary for the user.
    Then `… story-metrics.ts mark ST-NNN integration start`, `git switch <integration branch>`,
    `git merge --no-ff <story branch> -m "Merge ST-NNN: <title>"`.
-2. `mark ST-NNN verify start`, `node .claude/skills/implement/scripts/verify.ts` (with `--e2e` when browser tests
-   exist), `mark ST-NNN verify end`.
+2. `mark ST-NNN verify start`, `node .claude/skills/implement/scripts/verify.ts --reuse` (with `--e2e` when browser
+   tests exist), `mark ST-NNN verify end`. `--reuse` takes the worker's green run when the merge changed no code –
+   the usual case in a serial run – and runs everything otherwise.
    **Red → the run stops here.** `marathon-state.ts result ST-NNN failed --reason "verify red on <integration branch> after the merge: <failed steps>"`,
    `mark ST-NNN integration end`, then `END.md`. The merge stays as it is.
 3. `node .claude/skills/implement/scripts/story-status.ts ST-NNN done`. With a tracker this is where it follows

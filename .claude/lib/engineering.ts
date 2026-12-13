@@ -710,6 +710,32 @@ export interface VerifyState {
   dirty: boolean;
   ok: boolean;
   steps: { name: string; ok: boolean; skipped?: boolean }[];
+  /** Set by `verify.ts --reuse`: this result is the green run on the same code, not a run of its own. */
+  reusedFrom?: { branch: string | null; commit: string; at: string };
+}
+
+/**
+ * Paths that may change between a green run and the code it is reused for: collected metrics and review files.
+ * Everything else – code, tests, stories, the event catalog, configuration, the lock file – is read by a step of
+ * `verify.ts`, so a change there needs a run of its own.
+ */
+export const isReusablePath = (path: string): boolean => path.startsWith("docs/stories/metrics/") || path.startsWith("docs/reviews/");
+
+/**
+ * Why the last run may not stand for the code at hand (`verify.ts --reuse`); null means it may. `changed` lists the
+ * paths that differ between the run's commit and HEAD (null when git cannot tell), `uncommitted` the paths with
+ * uncommitted changes.
+ */
+export function reuseRefusal(last: VerifyState | null, changed: string[] | null, uncommitted: string[], e2e: boolean): string | null {
+  if (!last) return "no earlier run";
+  if (!last.ok) return "the last run was red";
+  if (last.dirty) return "the last run was on uncommitted code";
+  if (!last.commit) return "the last run names no commit";
+  if (e2e && !last.steps.some((s) => (s.name === "e2e" || s.name === "npm run e2e") && !s.skipped)) return "the last run had no browser tests";
+  if (changed === null) return `git cannot compare ${last.commit} with HEAD`;
+  const code = [...changed, ...uncommitted].filter((p) => !isReusablePath(p));
+  if (code.length) return `changed since ${last.commit}: ${code.slice(0, 5).join(", ")}${code.length > 5 ? ", …" : ""}`;
+  return null;
 }
 
 export function writeVerifyState(state: VerifyState): void {
