@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.13.1 – 2026-12-13
+
+A patch release: a marathon no longer runs the full `verify.ts` again after a merge that changed no code. Nothing to
+migrate.
 
 **A marathon verifies the merge only when it changed code.** In a serial run the story branch is cut from the head of
 the integration branch, so its merge holds exactly the code the worker verified – yet the full `verify.ts` ran again
@@ -11,6 +14,8 @@ after every merge, a third or fourth full run per story.
   `--e2e` needs a run that had the browser tests. Otherwise every step runs as before. The record names the run it
   reuses (`reusedFrom`).
 - The marathon's integration step runs `verify.ts --reuse`; the merge gate is unchanged.
+
+**Upgrade.** `kataster upgrade`.
 
 ## 0.13.0 – 2026-12-08
 
