@@ -62,6 +62,18 @@ other paid the fixed cost of a worker, a review and a verify for each of them.
 - For this, a story may become `in-progress` while a dependency is `in-progress` in the same checkout with nothing
   left to build. `done` still needs every dependency `done`.
 
+**verify: a failed test file is retried on its own.** A flaky timing test made each verify two or three full runs
+of the suite.
+
+- `verify.ts` runs each failed test file once more, alone. All green → the step is green and the run says
+  `flaky: <file>`; red again → red, as before. The suite itself never runs a second time.
+- The command for one file is `commands.testFile` in `.claude/project.json` (`"npx vitest run {file}"`), else
+  derived from the test command where the tool takes a file (`npm test -- <file>`, `pnpm test <file>`, `vitest`,
+  `jest`, `pytest`). Nothing is retried when more than five files failed, when the failed files cannot be read from
+  the output, or when there is no such command; a derived retry counts only when its output names the file.
+- Flaky files are kept in `last-verify.json` (`flaky`), appear in the worker's report (`verify.flaky`), are logged
+  to `docs/stories/metrics/flaky.jsonl` and listed by `story-metrics.ts report` with how often and when last.
+
 **Upgrade.** A `chore` or `task` without `risk` used to run without a review and is now reviewed by the code
 reviewer (light lane): set `risk: low` on the ones that should stay fast. `risk: high` still asks for a research
 source, so the lane for "reviewed, no research" is `medium` or no `risk` at all.

@@ -52,7 +52,7 @@ export interface WorkerFacts {
   changedFiles: string[];
   /** Uncommitted paths in the checkout. */
   uncommitted: string[];
-  verify: { status: VerifyStatus; at: string | null; commit: string | null; failed: string[] };
+  verify: { status: VerifyStatus; at: string | null; commit: string | null; failed: string[]; flaky?: string[] };
   /** Review files of the story that exist in the checkout. */
   reviews: string[];
   /** The tracker the story must be linked to and is not; null when there is nothing to complain about. */
@@ -122,7 +122,7 @@ function verifyFacts(branch: string | null, head: string | null, uncommitted: st
     since !== null &&
     lines(since).every(isMetricsPath) &&
     uncommitted.every(isMetricsPath);
-  return { status: !current ? "stale" : v.ok ? "green" : "red", at: v.at ?? null, commit: v.commit ?? null, failed };
+  return { status: !current ? "stale" : v.ok ? "green" : "red", at: v.at ?? null, commit: v.commit ?? null, failed, ...(v.flaky?.length ? { flaky: v.flaky } : {}) };
 }
 
 /**

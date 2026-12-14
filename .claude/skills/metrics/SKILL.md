@@ -108,6 +108,10 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --since 2026-11-01 -
 
 `collect` finalises sessions by hand (`--session <id>`, or every idle one); the session hooks normally do it.
 
+**Flaky tests.** The report without `--story` or `--feature` lists the test files that failed in a `verify.ts` run
+and were green on their own, with how often and when last. `verify.ts` appends them to
+`docs/stories/metrics/flaky.jsonl` – committed and kept local like the metrics files.
+
 ## Where the data comes from
 
 | | Claude Code | OpenCode |

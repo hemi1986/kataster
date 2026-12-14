@@ -53,7 +53,7 @@ read those for what the story builds (module layout, commands and read models, t
 preview provider, pull-request tool; read it instead of assuming `main`, `npm` or GitHub.
 
 **Metrics.** Mark each step with `node .claude/skills/metrics/scripts/story-metrics.ts mark ST-NNN <phase> start|end`,
-each marker as its own command (the `metrics` skill explains it; the hooks add who you are). Phases: `kontext`
+each marker as its own command (`metrics` skill; the hooks add who you are). Phases: `kontext`
 (1.3–1.4), `testplan` (2), `characterization` (2a), `implementierung` (3), `verify` (4), `review-<agent>` per reviewer
 (5), `fixes` (6), `merge` (7, from the pull request to the user's merge; a marathon orchestrator marks `integration`
 instead). A skipped step gets no marker. Commit `docs/stories/metrics/` with the step's commit, unless it is local
@@ -86,12 +86,10 @@ Show one table and go on to step 3 without waiting:
 | Scenario (exact test title) | Seam | Test type | Test file |
 |---|---|---|---|
 
-- One row per Gherkin scenario – at most 4 by the 1-command rule.
+- One row per Gherkin scenario.
 - Seams come from the seam catalog in the engineering conventions. A seam not in the catalog is a decision for the
   user – the one case where you stop here and ask.
 - Name anything the story leaves open. Don't guess – see *When the story is wrong*.
-
-Seams from the catalog are the "confirmed seams" the tdd skill requires.
 
 **Chore or task.** No scenario table. Name the files or packages you will touch and the unit/integration tests that
 cover them; the story's checklist is the acceptance. If it already has scenarios, keep them as a sanity check but do
@@ -108,13 +106,12 @@ node .claude/skills/implement/scripts/characterize.ts --story ST-NNN
 node .claude/skills/implement/scripts/characterize.ts --changed <file>
 ```
 
-The check names the affected source files, the tests it found and the files with **no test found**. It checks test
-presence, not coverage: whether a test covers the behaviour about to change is your judgement. For every affected
-path whose behaviour is about to change and has no test:
+The check names the affected source files and the files with **no test found**. It checks test presence, not
+coverage: whether a test covers the behaviour about to change is your judgement. For every affected path whose
+behaviour is about to change and has no test:
 
-1. Write a **characterization test** that pins the current behaviour (Feathers): assert what the code does today,
-   not what the story wants it to do.
-2. Run it on the unchanged code and see it green. A red characterization test is not the story's red step.
+1. Write a **characterization test**: assert what the code does today, not what the story wants.
+2. See it green on the unchanged code.
 3. Commit it separately: `ST-NNN: characterize <area>`.
 4. Only then start the story's red → green loop (step 3).
 
@@ -156,6 +153,9 @@ printed command; it follows shared-library dependents, `verify.ts` still runs ev
 Mark `verify start`, run `node .claude/skills/implement/scripts/verify.ts` (with `--e2e` when browser tests exist)
 until it is green, mark `verify end`. It must be green: lint incl. module boundaries, type check, tests, events and
 stories valid, scenario ↔ test and domain ID traceability. Language warnings: fix or justify.
+
+A red test step is fixed in the code, never by running it again: `verify.ts` already ran each failed test file
+once more on its own. `flaky: <file>` on a green run needs no second run – name the file in your summary.
 
 The full `--e2e` run happens **once, before the push**. During red → green run only the spec you are working on;
 after the refactor (step 6) run `verify.ts` without `--e2e` plus the specs the refactor touched – CI runs every

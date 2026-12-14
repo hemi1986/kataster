@@ -797,6 +797,8 @@ export interface VerifyState {
   steps: { name: string; ok: boolean; skipped?: boolean }[];
   /** Set by `verify.ts --reuse`: this result is the green run on the same code, not a run of its own. */
   reusedFrom?: { branch: string | null; commit: string; at: string };
+  /** Test files that failed in the suite and were green on their own (`lib/flaky.ts`). The run counts as green. */
+  flaky?: string[];
 }
 
 /**

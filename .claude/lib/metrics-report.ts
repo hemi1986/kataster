@@ -12,6 +12,7 @@
  */
 import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
+import { flakySummary, readFlaky } from "./flaky.ts";
 import type { Entry, PriceTable, ReviewRecord, Tokens } from "./metrics.ts";
 import { addTokens, costOf, featureSlug, isStoryTarget, loadPrices, metricsFiles, PHASES, priceFor, readMetricsFile, totalTokens, UNASSIGNED, UNASSIGNED_POT_SINCE, zeroTokens } from "./metrics.ts";
 
@@ -127,6 +128,8 @@ export interface ReportData {
   sizes: { size: string; stories: number; meanCost: number | null; medianCost: number | null; meanTokens: number; meanAgentMs: number }[];
   /** Models that have no price in `metrics.prices` – their cost is unknown. */
   unpriced: string[];
+  /** Test files `verify.ts` found flaky (failed in the suite, green on their own), the most frequent first. */
+  flaky: { file: string; times: number; last: string }[];
   warnings: string[];
 }
 
@@ -267,7 +270,8 @@ export function buildReport(opts: ReportOptions): ReportData {
     featureOut = features.filter((f) => f.feature === opts.feature);
     storyOut = storyRows.filter((r) => r.info?.feature === opts.feature);
   }
-  return { since: opts.since ?? null, stories: storyOut, features: featureOut, orphan, pots, sizes, unpriced: [...unpriced].sort(), warnings };
+  const flaky = flakySummary(readFlaky(d.ROOT), since);
+  return { since: opts.since ?? null, stories: storyOut, features: featureOut, orphan, pots, sizes, unpriced: [...unpriced].sort(), flaky, warnings };
 }
 
 // --------------------------------------------------------------------------
@@ -407,6 +411,16 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
       );
     }
     if (!r.stories.length && !r.features.length && !r.orphan.entries) out.push("No metrics yet – `docs/stories/metrics/` is empty.", "");
+  }
+  if (!opts.story && !opts.feature && r.flaky.length) {
+    out.push(
+      "## Flaky tests",
+      "",
+      "Failed in a `verify.ts` run and were green on their own. Each one costs every run a retry – and hides a real failure the day it is one.",
+      "",
+      table(["Test file", "Times", "Last"], r.flaky.map((x) => [x.file, String(x.times), x.last.slice(0, 10)]), new Set([1])),
+      "",
+    );
   }
   if (r.warnings.length) out.push("## Warnings", "", ...r.warnings.map((w) => `- ${w}`), "");
   return out.join("\n");

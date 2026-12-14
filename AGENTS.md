@@ -147,6 +147,12 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   that story (files from before 2026-12-06 keep the old rule, the report says so). The worker's first action is
   `mark ST-NNN kontext start`; `marathon-state.ts` marks `orchestration` for the calling session from `claim` to `result`,
   `escalate` or `release` (`callerMarker`), so a story's number holds its orchestrator work and nothing else.
+- **Flaky tests:** `verify.ts` never runs the suite twice. A red test step is retried per failed test file, once,
+  each on its own (`lib/flaky.ts`): all green → the step is green, `flaky` in `last-verify.json`, a line per file in
+  `docs/stories/metrics/flaky.jsonl` (a metrics path – it never makes a tree dirty) and a section in the metrics
+  report. The retry is conservative – more than `MAX_RETRY_FILES` failed files, a file that cannot be read from the
+  output or no command for one file (`commands.testFile`, else derived by `retryCommand`) leaves the step red, and
+  a derived retry counts only when its output names the file (`retryGreen`). Only the `test` step is retried.
 - **Tooling install:** `toolingManager` / `toolingInstall` (`src/install.mjs`) pick npm, pnpm or bun from the profile
   (anything else is npm). The npm lock file ships to npm projects only; an upgrade removes an unmodified one elsewhere.
   `hooks/session-start.ts` has a copy of the commands – change both.

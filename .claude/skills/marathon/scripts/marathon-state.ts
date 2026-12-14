@@ -708,6 +708,9 @@ try {
     const total = `**Run:** ${Math.round(used.tokens)} tokens · ${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`} (the stories' phases, without spec share and without the sessions' unassigned pots)`;
     metrics = [storiesTable(used.report.stories), "", total, ...used.report.warnings.map((w) => `- ⚠ ${w}`)].join("\n");
   }
+  // The flaky test files of the run: each cost a retry, and the user is the one who can stabilise them.
+  const flaky = used?.report.flaky ?? [];
+  if (flaky.length) metrics += `\n\n**Flaky tests in this run** (failed in the suite, green on their own): ${flaky.map((x) => `\`${x.file}\`${x.times > 1 ? ` ×${x.times}` : ""}`).join(", ")}`;
   const text = m.renderSummary(state, titles, metrics, types);
   const target = args.values.get("--out");
   if (target) {
