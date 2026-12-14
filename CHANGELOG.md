@@ -19,6 +19,16 @@ cross-device copy and atomic placement.
 - `review --skip` is gone – the mark is the reviewer's, not the orchestrator's. A state with `skip` is still read.
 - `/implement` uses the same rule in step 6.
 
+**A story is escalated when the same finding survives its fix pass – not when a re-review finds a new one.** In the
+real run a re-review found a new merge blocker of the same kind (`realpath` instead of `resolve`); the story was
+escalated at once, although the fix was small and clear.
+
+- In a re-review a reviewer writes `still open` into the row of a finding the fix pass was to fix and did not.
+  `marathon-state.ts review` counts the mark; one marked row escalates the story.
+- A finding without the mark is new and gets one more pass. A story has two fix passes at most; a round that still
+  needs one after them escalates it. `claim --continue` refuses a pass the reviews do not give.
+- This replaces "`not accepted` twice": a second `not accepted` for a new gap gets the second pass.
+
 ## 0.13.1 – 2026-12-13
 
 A patch release: a marathon no longer runs the full `verify.ts` again after a merge that changed no code. Nothing to

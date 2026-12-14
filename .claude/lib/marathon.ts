@@ -27,8 +27,8 @@ import type { WorkerFacts } from "./worker.ts";
 // Vocabulary
 // --------------------------------------------------------------------------
 export const DEFAULT_LIMITS: e.MarathonLimits = { maxStories: 6, maxFailures: 3, gateFoundation: true, budgetTokens: null, budgetUsd: null };
-/** A second `not accepted` ends the story: it is escalated instead of fixed a third time. */
-export const MAX_NOT_ACCEPTED = 2;
+/** Fix passes a story gets: the one for the first round's findings and one more for what a re-review finds new. */
+export const MAX_FIX_PASSES = 2;
 /** A second pass that ends without a result ends the story as well. */
 export const MAX_FAILED_PASSES = 2;
 /** Foundation tasks – what the foundation gate waits for. */
@@ -357,8 +357,13 @@ export function applyContinue(state: e.MarathonState, id: string, now: string): 
   claimOf(state, id);
   const next = clone(state);
   const claim = next.claims[id];
-  // A pass for `fix now` minors alone is the claim's only one – the next round with nothing else merges.
-  if (claim.phase === "review" && reviewNext(claim).fix === "minor") claim.minorPass = true;
+  if (claim.phase === "review") {
+    const after = reviewNext(claim);
+    if (after.action === "escalate") throw new MarathonError(`${id} gets no further fix pass – ${escalateWhy(after)}: escalate ${id}`);
+    // A pass for `fix now` minors alone is the claim's only one – the next round with nothing else merges.
+    if (after.fix === "minor") claim.minorPass = true;
+    claim.fixPasses = (claim.fixPasses ?? 0) + 1;
+  }
   claim.attempts += 1;
   claim.phase = "worker";
   claim.passStart = now;
@@ -499,8 +504,7 @@ export function openFindingErrors(id: string, claim: e.MarathonClaim, details?: 
   if (next.action === "fixes") {
     errs.push(`the last review round left findings for a worker – their fix pass first: claim ${id} --continue`);
   }
-  // A merge blocker that survived its fix pass is mergeBlockerErrors' to name.
-  if (next.action === "escalate" && next.reason === "not-accepted") errs.push(`'not accepted' ${next.notAccepted} times – the story is escalated, not merged: escalate ${id}`);
+  if (next.action === "escalate") errs.push(`${escalateWhy(next)} – the story is escalated, not merged: escalate ${id}`);
   (details?.openQuestions ?? []).forEach((q, i) => {
     if (!OPEN_QUESTION_KINDS.includes(q.kind)) {
       errs.push(
@@ -522,11 +526,14 @@ export function mergeBlockerErrors(id: string, claim: e.MarathonClaim, details?:
   const errs: string[] = [];
   const latest = new Map<string, e.MarathonReview>();
   for (const r of claim.reviews ?? []) latest.set(r.agent, r);
+  const next = reviewNext(claim);
   for (const [agent, r] of latest) {
     if ((r.mergeBlocker ?? 0) > 0) {
       errs.push(
-        `${agent}'s last review has ${r.mergeBlocker} merge blocker(s) – they are never merged: a fix pass ` +
-          `(claim ${id} --continue), then ${agent} again; still there → escalate`,
+        `${agent}'s last review has ${r.mergeBlocker} merge blocker(s) – they are never merged: ` +
+          (next.action === "escalate"
+            ? `${escalateWhy(next)} – escalate ${id}`
+            : `a fix pass (claim ${id} --continue), then ${agent} again; marked \`still open\` there → escalate`),
       );
     }
   }
@@ -534,7 +541,7 @@ export function mergeBlockerErrors(id: string, claim: e.MarathonClaim, details?:
     for (const hit of taggedHits({ decisions: details.decisions, openQuestions: details.openQuestions })) {
       errs.push(
         `${describeHit(hit)} – a merge blocker is never merged as a decision or an open question: a fix pass with it ` +
-          `(claim ${id} --continue), then the reviewer again; still open after that → escalate`,
+          `(claim ${id} --continue), then the reviewer again; marked \`still open\` there → escalate`,
       );
     }
   }
@@ -633,6 +640,8 @@ export interface ReviewInput {
   fixNow?: number;
   /** The minors without the mark, for the summary. */
   noted?: string[];
+  /** Findings a re-review marks `still open` (`lib/review-findings.ts`). */
+  stillOpen?: number;
   /** Findings that look like merge blockers but carry no tag – shown for a look, never blocking. */
   possible?: e.PossibleMergeBlocker[];
 }
@@ -647,8 +656,9 @@ const needsFixes = (r: e.MarathonReview): boolean =>
  * What follows the reviews of the current round (the reviews since the last worker pass started). The triage: a
  * worker gets blockers, majors, merge blockers and the minors a reviewer marked `fix now`. Every other minor and
  * every question is noted for the user and starts no pass.
- *   escalate – the story was `not accepted` twice, or a reviewer reports a merge blocker again after the fix pass
- *              for its last one; a further round is the user's decision (`reason` says which)
+ *   escalate – a reviewer marks a finding `still open` after the fix pass that was to fix it (the same finding
+ *              survived), or the story has had its two fix passes and a reviewer still wants one; a further round
+ *              is the user's decision (`reason` says which). A finding that is new in a re-review gets one more pass
  *   fixes    – one worker pass. `fix: "findings"` – a reviewer does not accept, there are blockers or majors, or a
  *              merge blocker (the round's `fix now` minors ride along): `again` names the reviewers who run again
  *              before the merge – the acceptance tester when it did not accept, every reviewer who reported a merge
@@ -665,8 +675,11 @@ export interface ReviewNext {
   /** Reviewers who review again after the fix pass, before the merge. */
   again: string[];
   /** Why the story escalates; null otherwise. */
-  reason: "not-accepted" | "merge-blocker" | null;
-  notAccepted: number;
+  reason: "still-open" | "fix-passes" | null;
+  /** Findings the round's re-reviews mark `still open`. */
+  stillOpen: number;
+  /** Fix passes the claim has had. */
+  fixPasses: number;
   /** Findings of the round, summed over its reviewers. */
   round: { blocker: number; major: number; minor: number; question: number; mergeBlocker: number; fixNow: number };
 }
@@ -681,21 +694,28 @@ export function reviewNext(claim: e.MarathonClaim): ReviewNext {
     sum.mergeBlocker += r.mergeBlocker ?? 0;
     sum.fixNow += fixNow(r);
   }
-  const notAccepted = all.filter((r) => r.verdict === "not-accepted").length;
-  const base = { again: [] as string[], fix: null, notAccepted, round: sum };
-  // One fix pass per merge blocker: a reviewer who reported one and, after the fix pass, reports one again → the user
-  // decides. A reviewer's first merge blocker in a later round still gets its fix pass.
+  const fixPasses = claim.fixPasses ?? 0;
+  // `still open` counts in a re-review only: the reviewer had findings for a worker before this round, and still has.
   const before = (agent: string) => all.filter((r) => r.agent === agent && r.at < since).at(-1);
-  if (round.some((r) => blocks(r) && before(r.agent) && blocks(before(r.agent)!))) return { ...base, action: "escalate", then: null, reason: "merge-blocker" };
-  if (notAccepted >= MAX_NOT_ACCEPTED) return { ...base, action: "escalate", then: null, reason: "not-accepted" };
+  const survivors = round.filter((r) => (r.stillOpen ?? 0) > 0 && needsFixes(r) && before(r.agent) && needsFixes(before(r.agent)!));
+  const stillOpen = survivors.reduce((n, r) => n + (r.stillOpen ?? 0), 0);
+  const base = { again: [] as string[], fix: null, stillOpen, fixPasses, round: sum };
+  if (stillOpen) return { ...base, action: "escalate", then: null, reason: "still-open" };
+  if (round.some(needsFixes) && fixPasses >= MAX_FIX_PASSES) return { ...base, action: "escalate", then: null, reason: "fix-passes" };
   if (round.some(needsFixes)) {
     const again = [...new Set(round.filter((r) => r.verdict === "not-accepted" || blocks(r)).map((r) => r.agent))];
     const then = !again.length ? "merge" : again.length === 1 && again[0] === "acceptance-tester" ? "acceptance" : "review";
     return { ...base, action: "fixes", then, fix: "findings", again, reason: null };
   }
-  if (!claim.minorPass && sum.fixNow > 0) return { ...base, action: "fixes", then: "merge", fix: "minor", reason: null };
+  if (!claim.minorPass && sum.fixNow > 0 && fixPasses < MAX_FIX_PASSES) return { ...base, action: "fixes", then: "merge", fix: "minor", reason: null };
   return { ...base, action: "merge", then: null, reason: null };
 }
+
+/** Why `reviewNext` escalates, in words. */
+export const escalateWhy = (next: ReviewNext): string =>
+  next.reason === "still-open"
+    ? `${next.stillOpen} finding(s) are still open after the fix pass that was to fix them`
+    : `the story has had its ${MAX_FIX_PASSES} fix passes and the reviews still leave findings for a worker`;
 
 /** Records a review on the claim and moves the claim to where the round now stands. */
 export function applyReview(state: e.MarathonState, id: string, review: ReviewInput, now: string): { state: e.MarathonState; next: ReviewNext } {

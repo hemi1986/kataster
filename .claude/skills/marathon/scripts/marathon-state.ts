@@ -16,7 +16,8 @@
  *       The triage: a worker gets blockers, majors, merge blockers and the minors whose severity cell in the review
  *       file says `fix now` (lib/review-findings.ts). Every other minor is noted for the user – the summary lists
  *       it – and a question is a note or an open question; neither starts a pass. A pass for `fix now` minors alone
- *       is not reviewed again: its THEN is the merge.
+ *       is not reviewed again: its THEN is the merge. A story gets two fix passes: a re-review that marks a finding
+ *       `still open` escalates it (the same finding survived its pass), one that finds something new gets one more.
  *       The merge blockers are the findings the review file tags `merge-blocker: <kind>` (lib/merge-blockers.ts);
  *       a finding that looks like one without the tag is a WARN line and goes into the summary, never blocking.
  *   merge-check ST-NNN [--details <file>|-]
@@ -57,7 +58,7 @@ import type { ReviewVerdict } from "../../../lib/metrics.ts";
 import { appendMarker, appendReview, callerMarker, collectPass, REVIEW_VERDICTS, stateDir } from "../../../lib/metrics.ts";
 import { ADOPT_STATE_FILE, emptyLease, leaseOf, readLease, readReport, reportFile, orchestratorError, runningRun, supersedeWorker, takeOrchestrator, type Lease } from "../../../lib/lease.ts";
 import { countTagged, untaggedFindings } from "../../../lib/merge-blockers.ts";
-import { countFixNow, notedMinors } from "../../../lib/review-findings.ts";
+import { countFixNow, countStillOpen, notedMinors } from "../../../lib/review-findings.ts";
 import { storyBranch, workerFacts } from "../../../lib/worker.ts";
 
 const SCRIPT = "node .claude/skills/marathon/scripts/marathon-state.ts";
@@ -69,11 +70,11 @@ const REVIEW_FILE: Record<string, string> = { "code-reviewer": "code-review", "a
  * What a reviewer's file marks: the findings tagged `merge-blocker: <kind>` – the only ones that block – the
  * untagged findings that look like one, the minors marked `fix now` and the minors without the mark.
  */
-function reviewFileMarks(id: string, agent: string): { tagged: number; possible: e.PossibleMergeBlocker[]; fixNow: number; noted: string[] } {
+function reviewFileMarks(id: string, agent: string): { tagged: number; possible: e.PossibleMergeBlocker[]; fixNow: number; noted: string[]; stillOpen: number } {
   const path = join(d.ROOT, "docs", "reviews", `${id}-${REVIEW_FILE[agent] ?? agent}.md`);
-  if (!existsSync(path)) return { tagged: 0, possible: [], fixNow: 0, noted: [] };
+  if (!existsSync(path)) return { tagged: 0, possible: [], fixNow: 0, noted: [], stillOpen: 0 };
   const text = readFileSync(path, "utf8");
-  return { tagged: countTagged(text), possible: untaggedFindings(text), fixNow: countFixNow(text), noted: notedMinors(text) };
+  return { tagged: countTagged(text), possible: untaggedFindings(text), fixNow: countFixNow(text), noted: notedMinors(text), stillOpen: countStillOpen(text) };
 }
 const USAGE = `Usage:
   ${SCRIPT} start-run [--base <branch>] [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>]
@@ -380,6 +381,7 @@ try {
       agent, verdict, ...counts, mergeBlocker: file.tagged,
       ...(file.fixNow ? { fixNow: file.fixNow } : {}),
       ...(noted.length ? { noted } : {}),
+      ...(file.stillOpen ? { stillOpen: file.stillOpen } : {}),
       ...(file.possible.length ? { possible: file.possible } : {}),
     };
     const at = iso();
@@ -399,7 +401,8 @@ try {
     }
     const mb = review.mergeBlocker ? `, ${review.mergeBlocker} merge blocker` : "";
     const fn = file.fixNow ? ` (${file.fixNow} fix now)` : "";
-    say("REVIEW", `${id} ${agent}: ${verdict.replaceAll("-", " ")} – ${review.blocker} blocker, ${review.major} major, ${review.minor} minor${fn}, ${review.question} question${mb}`);
+    const so = file.stillOpen ? `, ${file.stillOpen} marked still open` : "";
+    say("REVIEW", `${id} ${agent}: ${verdict.replaceAll("-", " ")} – ${review.blocker} blocker, ${review.major} major, ${review.minor} minor${fn}, ${review.question} question${mb}${so}`);
     for (const p of file.possible) {
       say("WARN", `untagged finding that looks like a merge blocker (${p.kind}): ${p.text.slice(0, 140)} – only a \`merge-blocker: <kind>\` tag blocks; it goes into the summary for the user`);
     }
@@ -407,22 +410,17 @@ try {
     const noteLeft = r.minor - r.fixNow;
     const left = `${noteLeft > 0 ? `${noteLeft} minor noted for the user – the summary lists them, nobody fixes them` : ""}${noteLeft > 0 && r.question ? "; " : ""}${r.question ? `${r.question} question: an open question when it is a product or domain decision, else a note` : ""}`;
     if (next.action === "escalate") {
-      say(
-        "NEXT",
-        next.reason === "merge-blocker"
-          ? `escalate – a merge blocker is still there after the fix pass for it: ${SCRIPT} escalate ${id} --reason "merge blocker not fixed: …"`
-          : `escalate – 'not accepted' ${next.notAccepted} times: ${SCRIPT} escalate ${id} --reason "…"`,
-      );
+      say("NEXT", `escalate – ${m.escalateWhy(next)}: ${SCRIPT} escalate ${id} --reason "<what is still open>"`);
     } else if (next.action === "fixes") {
       const what = [r.blocker ? `${r.blocker} blocker` : "", r.major ? `${r.major} major` : "", r.mergeBlocker ? `${r.mergeBlocker} merge blocker` : "", r.fixNow ? `${r.fixNow} minor marked fix now` : ""].filter(Boolean).join(", ");
-      say("NEXT", `fixes – one worker pass with ${what || "what the reviewer who did not accept names"} of this round, nothing else: ${SCRIPT} claim ${id} --continue`);
+      say("NEXT", `fixes – fix pass ${next.fixPasses + 1} of ${m.MAX_FIX_PASSES} with ${what || "what the reviewer who did not accept names"} of this round, nothing else: ${SCRIPT} claim ${id} --continue`);
       say(
         "THEN",
         next.fix === "minor"
           ? "the merge – no second review: a pass for `fix now` minors is not reviewed again"
           : next.then === "merge"
             ? "the merge – the acceptance stands, no second review"
-            : `${next.again.join(" and ")} again – ${r.mergeBlocker ? "a merge blocker is merged only after the reviewer who found it saw the fix" : "its verdict was 'not accepted'"}`,
+            : `${next.again.join(" and ")} again, as a re-review – ${r.mergeBlocker ? "a merge blocker is merged only after the reviewer who found it saw the fix" : "its verdict was 'not accepted'"}`,
       );
       if (left) say("NOTED", left);
     } else {

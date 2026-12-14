@@ -213,6 +213,8 @@ export interface MarathonReview {
   fixNow?: number;
   /** The minors without the mark, one line each: noted for the user in the run's summary, never fixed. */
   noted?: string[];
+  /** In a re-review: findings the file marks `still open` – the fix pass was to fix them and did not. */
+  stillOpen?: number;
   /** States written before 0.14: minors and questions counted out of the fix pass. Read, never written. */
   skip?: number;
   at: string;
@@ -278,6 +280,8 @@ export interface MarathonClaim {
    * later round with nothing but minors goes to the merge.
    */
   minorPass?: boolean;
+  /** Worker passes that were fix passes – started for review findings. A story gets at most two. */
+  fixPasses?: number;
 }
 
 /**
@@ -363,7 +367,7 @@ export function marathonStateErrors(raw: unknown): string[] {
   const count = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 0;
   const amount = (v: unknown): boolean => v === null || (typeof v === "number" && Number.isFinite(v) && v > 0);
   const reviews = (v: unknown): boolean =>
-    v === undefined || (Array.isArray(v) && v.every((r) => obj(r) && str(r.agent) && str(r.verdict) && str(r.at) && ["blocker", "major", "minor", "question"].every((k) => count(r[k])) && (r.mergeBlocker === undefined || count(r.mergeBlocker)) && (r.skip === undefined || count(r.skip)) && (r.fixNow === undefined || count(r.fixNow)) && (r.noted === undefined || (Array.isArray(r.noted) && r.noted.every(str))) && (r.possible === undefined || (Array.isArray(r.possible) && r.possible.every((p) => obj(p) && str(p.kind) && str(p.text))))));
+    v === undefined || (Array.isArray(v) && v.every((r) => obj(r) && str(r.agent) && str(r.verdict) && str(r.at) && ["blocker", "major", "minor", "question"].every((k) => count(r[k])) && (r.mergeBlocker === undefined || count(r.mergeBlocker)) && (r.skip === undefined || count(r.skip)) && (r.fixNow === undefined || count(r.fixNow)) && (r.stillOpen === undefined || count(r.stillOpen)) && (r.noted === undefined || (Array.isArray(r.noted) && r.noted.every(str))) && (r.possible === undefined || (Array.isArray(r.possible) && r.possible.every((p) => obj(p) && str(p.kind) && str(p.text))))));
   if (!obj(raw)) return ["the state is not a JSON object"];
   if (raw.version !== 1) errs.push(`version must be 1, is ${JSON.stringify(raw.version)}`);
   if (!str(raw.run)) errs.push("run (the run ID) is missing");
@@ -383,6 +387,7 @@ export function marathonStateErrors(raw: unknown): string[] {
       else if (c.phase !== undefined && !(MARATHON_PHASES as readonly unknown[]).includes(c.phase)) errs.push(`claim ${id}: phase must be ${MARATHON_PHASES.join(", ")}`);
       else if (!reviews(c.reviews)) errs.push(`claim ${id}: every review needs agent, verdict, at and the four counts`);
       else if (c.minorPass !== undefined && typeof c.minorPass !== "boolean") errs.push(`claim ${id}: minorPass must be true or false`);
+      else if (c.fixPasses !== undefined && !count(c.fixPasses)) errs.push(`claim ${id}: fixPasses must be a whole number ≥ 0`);
     }
   }
   if (!obj(raw.results)) errs.push("results must be an object (story ID → result)");

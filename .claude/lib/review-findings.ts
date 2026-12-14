@@ -1,9 +1,12 @@
 /**
- * What a review file says about its minors – read by `marathon-state.ts review`, so the triage is the reviewer's
- * mark in the file and not an orchestrator's judgement.
+ * The marks a reviewer leaves in its review file besides the merge-blocker tag – read by `marathon-state.ts review`,
+ * so the triage and the escalation follow the reviewer's mark in the file and not an orchestrator's judgement.
  *
- * A minor gets no fix pass: it is noted for the user. The one exception is a minor whose severity cell the reviewer
- * marks `fix now` (`minor · fix now`); those go to a worker with the blockers and majors.
+ * `fix now` – a minor gets no fix pass: it is noted for the user. The one exception is a minor whose severity cell
+ * says `fix now` (`minor · fix now`); those go to a worker with the blockers and majors.
+ *
+ * `still open` – in a re-review, the row of a finding the fix pass was to fix and did not. That is what escalates a
+ * story; a finding that is new in the re-review gets one more pass.
  *
  * Pure and dependency-free, like `lib/merge-blockers.ts`.
  */
@@ -38,4 +41,24 @@ export function notedMinors(reviewText: string, max = 12): string[] {
     .filter((r) => !FIX_NOW.test(r.severity))
     .slice(0, max)
     .map((r) => clip(r.cells.filter((c) => c !== r.severity && !/^\d+$/.test(c)).join(" · "), 220));
+}
+
+const STILL_OPEN = /\bstill[- ]open\b/i;
+const QUESTION_CELL = /^[*_`]*question\b/i;
+
+/**
+ * How many findings of a re-review the reviewer marks `still open`: table rows that carry the mark, without the
+ * rows nobody was to fix – a minor without `fix now`, a question.
+ */
+export function countStillOpen(reviewText: string): number {
+  let n = 0;
+  for (const line of reviewText.split("\n")) {
+    const row = line.trim();
+    if (!row.startsWith("|") || !STILL_OPEN.test(row)) continue;
+    const cells = row.split("|").map((c) => c.trim()).filter(Boolean);
+    const minor = cells.find((c) => MINOR_CELL.test(c));
+    if ((minor && !FIX_NOW.test(minor)) || cells.some((c) => QUESTION_CELL.test(c))) continue;
+    n += 1;
+  }
+  return n;
 }

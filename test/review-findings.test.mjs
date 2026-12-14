@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countFixNow, notedMinors } from "../.claude/lib/review-findings.ts";
+import { countFixNow, countStillOpen, notedMinors } from "../.claude/lib/review-findings.ts";
 
 const REVIEW = `# Code review – ST-012: Place an order
 Base: main · Commits: 4 · Date: 2026-12-14
@@ -33,4 +33,24 @@ test("noted minors: the minors without the mark, one line each, without number a
   assert.deepEqual(notedMinors(REVIEW, 1).length, 1);
   const long = `| 1 | minor | ${"x".repeat(400)} |`;
   assert.equal(notedMinors(long)[0].length, 220);
+});
+
+test("still open: rows a re-review marks – without the minors and questions nobody was to fix", () => {
+  const rereview = `| # | Severity | Area | File:line | Finding |
+|---|---|---|---|---|
+| 1 | blocker · still open | merge-blocker: server-error | src/order.ts:12 | a null body answers 500 |
+| 2 | major | Tests | src/order.test.ts:40 | new: the second Then is not asserted |
+| 3 | minor · fix now · still open | Texts | src/order.ts:30 | the error names the wrong field |
+| 4 | minor | Naming | src/order.ts:8 | still open: the helper is called tmp |
+| 5 | question | Scope | – | still open: may an order be empty? |
+
+## Scenarios
+| Scenario | Test (file) | Given/When/Then really checked? | Result |
+|---|---|---|---|
+| Order is placed | order.test.ts | Then not asserted | fail – still-open |
+
+Two findings are still open.
+`;
+  assert.equal(countStillOpen(rereview), 3);
+  assert.equal(countStillOpen(REVIEW), 0);
 });

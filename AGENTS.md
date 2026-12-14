@@ -105,11 +105,16 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   answer to client input and an inconsistency that breaks a domain rule are never a default, a skipped finding or an
   open question. **Only the explicit tag `merge-blocker: <kind>` blocks** – written by the reviewers, counted from
   the review file by `marathon-state.ts review`; `worker.ts report`, `merge-check` (before `git merge`) and
-  `result … merged` refuse a tagged one. One fix pass with the reviewer again, then escalation. The text net in
+  `result … merged` refuse a tagged one. A fix pass, then the reviewer again (*Escalation after reviews*). The text net in
   `lib/merge-blockers.ts` never blocks: untagged look-alikes are warnings and the summary's *Possible merge
   blockers – please check*.
 - **Reviewers report, never plan:** `code-reviewer` and `acceptance-tester` create no stories. Findings are fixed in
   the story or handed back as open questions.
+- **Escalation after reviews:** only when the same finding survives its fix pass – a re-review marks its row
+  `still open` (`countStillOpen` in `lib/review-findings.ts`; it counts only for a reviewer who had findings for a
+  worker before) – or when the story has had its two fix passes (`MAX_FIX_PASSES`, `claim.fixPasses`) and a round
+  still needs one. A finding that is new in a re-review gets the second pass, a merge blocker of the same kind too.
+  `applyContinue` refuses a pass `reviewNext` would not give.
 - **Triage:** the same rule in `implement/SKILL.md` (step 6) and `marathon/SKILL.md` (step 4). A worker gets
   blockers, majors, merge blockers and the minors a reviewer marks `fix now` in the severity cell of its review file
   (`lib/review-findings.ts`, counted by `marathon-state.ts review` like the merge-blocker tags). Every other minor is

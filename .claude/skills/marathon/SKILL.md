@@ -112,15 +112,16 @@ Per reviewer:
    merge – mark a minor `fix now` only when it has to be fixed in this story, and end your reply with the number of
    findings per severity – blocker, major, minor, question – and the number of merge blockers.* The acceptance tester
    counts a scenario without a real test, a failing test or a violated rule as blocker, a definition-of-done gap or a
-   "fix now" edge case as major, a remark as minor.
+   "fix now" edge case as major, a remark as minor. A reviewer that `THEN` names again gets the same task plus:
+   *Re-review – a fix pass ran on your findings.*
 3. `… mark ST-NNN review-<agent> end` once its review file is there, then record the review:
 
    ```bash
    node .claude/skills/marathon/scripts/marathon-state.ts review ST-NNN <agent> --verdict <verdict> --blocker <n> --major <n> --minor <n> --question <n>
    ```
 
-   The script reads the reviewer's marks from the review file: the rows tagged `merge-blocker: <kind>` and the
-   minors whose severity says `fix now`. A `WARN` line names a finding that reads like a merge blocker without the
+   The script reads the reviewer's marks from the review file: the rows tagged `merge-blocker: <kind>`, the
+   minors whose severity says `fix now` and, in a re-review, the rows marked `still open`. A `WARN` line names a finding that reads like a merge blocker without the
    tag – it does not block; the summary lists it under *Possible merge blockers – please check*.
 
    Verdicts: `accepted`, `accepted-with-remarks`, `not-accepted` (acceptance tester); `ready-to-merge`,
@@ -150,9 +151,11 @@ follow the `NEXT` of the **last** `review` call:
   **A merge blocker is never a question, a decision or a note.** A finding tagged `merge-blocker: <kind>`
   (security and data protection, a 5xx answer to client input, an inconsistency that breaks a domain rule) goes
   into the worker's task whatever severity the reviewer gave it, with the conservative fix named. The reviewer who
-  found it runs again after the fix pass; reports one again → `escalate`.
-- **`escalate`** → the story was `not accepted` twice, or a merge blocker survived its fix pass: `escalate` with what
-  remains as the reason, back to the integration branch, step 1.
+  found it runs again after the fix pass.
+- **`escalate`** → the re-review marks a finding `still open` – the same finding survived its fix pass – or the story
+  has had its two fix passes and a reviewer still has findings for a worker. A finding that is new in a re-review is
+  no reason: it gets the second pass. `escalate` with what remains as the reason, back to the integration branch,
+  step 1.
 
 **You never create a story** – not from a finding, a question or anything else the reviews leave. A gap in the
 feature's story split – behaviour no story of the feature covers – is an `openQuestions` entry with the suggestion

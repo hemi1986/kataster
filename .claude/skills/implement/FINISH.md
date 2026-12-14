@@ -7,10 +7,10 @@ Commit `ST-NNN: done`, push, open the pull request.
 **Domain lane:** the **acceptance tester's verdict is the acceptance**: the story is `done` in the pull request, so
 the user only merges.
 1. After the refactor, check the verdict in `docs/reviews/ST-NNN-acceptance.md`. `accepted` or `accepted with
-   remarks` → continue. `not accepted` → fix the gaps in the story and run the `acceptance-tester` again, until it
-   accepts. Only when something goes badly wrong – the verdict stays `not accepted` after a second round, a scenario
-   can't be met as written, the preview shows a defect the tester couldn't see – ask the user, the way *When the story
-   is wrong* in `SKILL.md` describes.
+   remarks` → continue. `not accepted` → fix the gaps in the story and run the `acceptance-tester` again with
+   *Re-review – a fix pass ran on your findings*, until it accepts. Ask the user, the way *When the story is wrong*
+   in `SKILL.md` describes, when the re-review marks a gap `still open`, when a second fix pass did not end in an
+   acceptance, when a scenario can't be met as written or the preview shows a defect the tester couldn't see.
 2. `node .claude/skills/implement/scripts/story-status.ts ST-NNN done` – refuses unless every scenario has its test
    (domain) or every checklist item is ticked (chore/task/tech task/spike) and all dependencies are done. Commit
    `ST-NNN: done`, push.
