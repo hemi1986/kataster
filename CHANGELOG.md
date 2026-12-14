@@ -113,7 +113,10 @@ token sum hid that most of a 40-million-token story is cache reads.
 
 **Upgrade.** A `chore` or `task` without `risk` used to run without a review and is now reviewed by the code
 reviewer (light lane): set `risk: low` on the ones that should stay fast. `risk: high` still asks for a research
-source, so the lane for "reviewed, no research" is `medium` or no `risk` at all.
+source, so the lane for "reviewed, no research" is `medium` or no `risk` at all. `/implement --fast` is gone – the
+lane comes from the story. `kataster upgrade` replaces the `AGENTS.md` block (the "fast lane" remark left it) and
+brings `docs/workflow.md` as a new template to compare. For a test runner Kataster cannot derive a one-file command
+for, set `commands.testFile` (`"<command> {file}"`) – without it a red test step is not retried.
 
 ## 0.13.1 – 2026-12-13
 

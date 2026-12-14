@@ -42,7 +42,7 @@ is what to read when you are unsure where something belongs.
 | Marathon run (not committed) | `.claude/state/marathon.json` | `marathon-state.ts` only – locked, atomic, validated; a hook blocks hand edits |
 | Questions of an adopt marathon | `docs/domain/adoption/questions-<run>.md` and `.json` | `adopt-questions.ts` only; the user types after `Answer:` in the `.md`; a hook blocks hand edits of the `.json` |
 | Adopt marathon run (not committed) | `.claude/state/adopt-marathon.json` | `adopt-state.ts` and the scripts next to it; a hook blocks hand edits |
-| Reviews | `docs/reviews/` | spec linter and `acceptance-tester`/`code-reviewer` (domain lane only; findings, no stories); committed unless `artifacts.commitReviews` is `false` |
+| Reviews | `docs/reviews/` | spec linter and `acceptance-tester`/`code-reviewer` (light and full lane; findings, no stories); committed unless `artifacts.commitReviews` is `false` |
 | Engineering conventions, seam catalog | `docs/engineering/conventions.md` | written after the foundation, user approves |
 | Application code and tests | `repo.codeRoots` in `.claude/project.json` | `/implement` |
 
@@ -69,8 +69,8 @@ is what to read when you are unsure where something belongs.
 | `ux-design` | how we decide the interface: the UX frontier, what a story says about a screen, review order |
 | `prototype` | throwaway HTML prototype for a UI or logic question; the verdict goes into the story and the guidelines |
 | `/groom-backlog` | periodic challenge of the open backlog |
-| `/implement [ST-NNN] [--fast]` | one story on its branch: domain = test-first, diff-scaled review, acceptance; chore/task or `--fast` = fast lane without Gherkin matching or formal reviews; `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` = worker mode for an orchestrator |
-| `/marathon [resume]` | unattended run: the main session orchestrates – plan and claim, `story-worker`, reviews, merge into `marathon/<date>`, verify – one pull request at the end; `--max-stories`, `--max-failures`, `--no-gate-foundation`, `--budget-tokens`, `--budget-usd` |
+| `/implement [ST-NNN]` | one story on its branch: domain = test-first, chore/task = checklist without Gherkin matching; reviewed in the lane its `type` and `risk` give it; `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` = worker mode for an orchestrator |
+| `/marathon [resume]` | unattended run: the main session orchestrates – plan and claim, `story-worker`, reviews, merge into `marathon/<date>`, verify – one pull request at the end; `--max-stories`, `--max-failures`, `--no-gate-foundation`, `--budget-tokens`, `--budget-usd`, `--max-batch` |
 | `marathon-plan.ts`, `marathon-state.ts` | the next story of a run and why it stops; the run's state: `start-run`, `claim`, `review`, `result`, `escalate`, `release`, `resume`, `finish`, `status`, `summary` |
 | `tdd` | red → green loop, good tests, seams |
 | `codebase-design` | vocabulary for deep modules |
@@ -115,14 +115,19 @@ is what to read when you are unsure where something belongs.
   it never edits the target map `docs/domain/context-map.md`. `/bootstrap`, `/shape`, `/feature`,
   `/event-storming`, `domain-architect` and `/improve-codebase-architecture` write the target. The gap register
   (`docs/domain/gap-register.md`) links both sides; its generated block comes from `events.yaml`.
-- **Fast lane.** `type: chore` and `type: task` cover UI tweaks, refactorings, dependencies and setup. `/implement`
-  takes the fast lane automatically (or with `--fast`): branch → implement → lint/typecheck/tests → pull request, no
-  Gherkin matching and no formal review pass. `type: tech-task` keeps its checklist and acceptance; `type: spike` is
-  a timeboxed question.
+- **Chores and tasks.** `type: chore` and `type: task` cover UI tweaks, refactorings, dependencies and setup:
+  branch → implement → lint/typecheck/tests → pull request, no Gherkin matching. `type: tech-task` keeps its
+  checklist and acceptance; `type: spike` is a timeboxed question.
+- **The lane is in the spec.** A story's `risk` (`low`, `medium`, `high`; missing = `medium`) is set when it is
+  written. With the type it decides the review lane: `chore`/`task` with `risk: low` is the fast lane (no review);
+  `chore`/`task` otherwise and a `domain` story with `risk: low` are the light lane (code reviewer;
+  `check-scenarios.ts` in place of the acceptance tester); everything else, and every `tech-task` and `spike`, is
+  the full lane (both). Nobody picks a lane while building; it only goes up when the change turns out riskier than
+  the spec said.
 - **Characterization before test-first.** In a domain story, an affected path with no test for the behaviour that
   is about to change gets a characterization test first: pin the current behaviour, run it green, commit it
   separately (`ST-NNN: characterize <area>`), then start the story tests. If the current behaviour contradicts the
-  story, the story goes back to `review` – the test is not adapted to the story. The fast lane skips this except
+  story, the story goes back to `review` – the test is not adapted to the story. A chore or task skips this except
   for an explicit refactoring.
 - **Ask, don't read.** `node .claude/skills/domain-model/scripts/q.ts` (or `kataster q`) answers from `events.yaml`, the
   context maps, the gap register, the data model, ADRs, glossary, stories and conventions: `q <ID>`, `q context BC-x`,
@@ -134,9 +139,10 @@ is what to read when you are unsure where something belongs.
   `ST-NNN: <scenario title>`; commands, events, read models and policies carry their ID from `events.yaml`.
   `verify.ts` checks both. Chore/task stories are covered by their checklist and unit tests.
 - **Reviews report, they do not plan.** `code-reviewer` and `acceptance-tester` find problems; they never create,
-  split or revise stories. A finding is fixed in the story or becomes an open question to the developer. Review
-  effort follows the diff (light lane for texts/layout, normal lane otherwise).
-- **Status changes** go through `node .claude/skills/implement/scripts/story-status.ts`. A `done` story is never
+  split or revise stories. A fix pass is for blockers, majors, merge blockers and the minors a reviewer marks
+  `fix now`; every other minor is noted, a question is an open question or a note.
+- **Status changes** go through `node .claude/skills/implement/scripts/story-status.ts`; `--feature <slug> ready`
+  approves every story of a feature in one call. A `done` story is never
   reopened – changes become a new story.
 - **Never weaken or delete a test to get green.** One branch and one pull request per story; the user merges. A
   marathon run keeps one branch per story and hands over one pull request for the run.
@@ -196,8 +202,10 @@ step. Research is evidence for the grilling, never a decision; an expired file i
 
 Engineering, story by story: `/implement [ST-NNN]` (empty = next ready story whose dependencies are done). Domain
 lane: prepare → test plan → **characterization net for untested existing behaviour** → red/green per scenario →
-`verify.ts` → review lane scaled to the diff → refactor → acceptance tester's verdict → `done` + pull request.
-Fast lane (`chore`/`task`, or `--fast`): prepare → implement → lint/typecheck/tests → `verify.ts` → pull request.
+`verify.ts` → the reviews of the story's lane → refactor → `done` + pull request (full lane: on the acceptance
+tester's verdict). `chore`/`task`: prepare → implement → lint/typecheck/tests → `verify.ts` → the reviews of its
+lane, none with `risk: low` → pull request. A red test step is not run again as a whole: `verify.ts` retries each
+failed test file once on its own and reports `flaky: <file>` when that is green.
 **The user only merges.** `--prototype` settles an open UI question first; if it changes the story, the story goes
 back to `review`, through the linter and the user again. Start the next story in a fresh session.
 
@@ -215,11 +223,13 @@ branch `marathon/<date>` from the default branch and starts the run through `mar
 writer of `.claude/state/marathon.json` – with its limits: stories per run (6), failures in a row (3), the
 foundation gate (on) and an optional token or cost budget read from the story metrics. Per story: `marathon-plan.ts`
 names it, `claim` takes it, a `story-worker` builds it. `blocked` and `returned-to-review` are escalated with their
-reason and the run goes on. `ready-for-review` starts the reviewers in the lanes of `/implement`, with
-`review-<agent>` markers; each review is recorded with its verdict and findings per severity
-(`marathon-state.ts review`, which also writes the story metrics). Findings go back to the worker – the same agent
-session where the harness can continue it, otherwise a fresh worker on the same branch; a second `not accepted`
-escalates. An accepted story is merged into the integration branch, `verify.ts` runs there, the story is set
+reason and the run goes on. `ready-for-review` starts the reviewers of the story's lane (`marathon-state.ts lane`),
+with `review-<agent>` markers; each review is recorded with its verdict and findings per severity
+(`marathon-state.ts review`, which also writes the story metrics). What the triage sends back goes to the worker –
+the same agent session where the harness can continue it, otherwise a fresh worker on the same branch. A story has
+at most two fix passes; a finding that survives its pass (`still open`) escalates. A story in the fast or light
+lane is built together with the low-risk stories that depend on it in a chain – a batch of at most four, with one
+worker, one review, one verify and one merge. An accepted story is merged into the integration branch, `verify.ts` runs there, the story is set
 `done`, the report's new terms go into `CONTEXT.md` and its ADR proposals become `proposed` ADRs with numbers the
 orchestrator alone gives out, `BACKLOG.md` is rendered and the metrics are collected. The run stops when nothing is
 left to plan, a limit or the budget is reached, the foundation tasks are merged, or `verify.ts` is red on the
@@ -232,7 +242,7 @@ orchestrator only; workers change the local mirror (`--no-tracker`).
 In a brownfield domain story, `characterize.ts` names the affected paths with no test. Characterization tests pin
 the current behaviour and are committed separately (`ST-NNN: characterize <area>`) **before** the story's red →
 green loop. If the current behaviour contradicts the story, that is a finding: the story goes back to `review` and
-the code is not silently adjusted. The fast lane skips this except for an explicit refactoring.
+the code is not silently adjusted. A chore or task skips this except for an explicit refactoring.
 
 With a tracker: pull before `/review-stories`, `/groom-backlog` and `/implement`; push after changing or approving
 stories and after `done`. The tracker leads on conflict; `docs/stories/` is the mirror and `BACKLOG.md` stays

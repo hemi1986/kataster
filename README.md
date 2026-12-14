@@ -135,8 +135,8 @@ Existing `CONTEXT.md` and `docs/` are never touched.
 | `/review-stories [ST-…]` | Spec linter gate → `ready-for-human-review`; the user approves `ready` |
 | `/backlog [status\|pull\|push]` | Keep `docs/stories/` in sync with GitHub Issues or Jira |
 | `/groom-backlog [scope]` | Periodic challenge: is this backlog still worth building? |
-| `/implement [ST-NNN] [--fast]` | One story on its branch: domain = test-first, diff-scaled review, acceptance; `chore`/`task` or `--fast` = fast lane without Gherkin matching or formal reviews; `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` is the worker mode an orchestrator starts |
-| `/marathon [resume]` | **Experimental.** Unattended run: the main session orchestrates story after story – claim, `story-worker`, reviews, merge into `marathon/<date>`, verify – and ends with one pull request; `--max-stories`, `--max-failures`, `--no-gate-foundation`, `--budget-tokens`, `--budget-usd` |
+| `/implement [ST-NNN]` | One story on its branch: domain = test-first, `chore`/`task` = checklist without Gherkin matching; reviewed in the lane its `type` and `risk` give it (fast, light, full); `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` is the worker mode an orchestrator starts |
+| `/marathon [resume]` | **Experimental.** Unattended run: the main session orchestrates story after story – claim, `story-worker`, reviews, merge into `marathon/<date>`, verify – and ends with one pull request; `--max-stories`, `--max-failures`, `--no-gate-foundation`, `--budget-tokens`, `--budget-usd`, `--max-batch` |
 | `/improve-codebase-architecture` | Scan for deepening opportunities, present them, grill one |
 | `/retro` | Retrospective on a session, proposing rule changes |
 
@@ -161,8 +161,9 @@ node .claude/skills/user-stories/scripts/lint-story.ts docs/stories/ST-012-*.md
 ```
 
 Frontmatter and required fields, aggregate/command/event references, Gherkin `Given/When/Then`, the scenario limit
-and unique titles. Green → `ready-for-human-review`; only you approve `ready`. The same rules run in the PostToolUse
-hook and in `verify.ts`.
+and unique titles. Green → `ready-for-human-review`; only you approve `ready` – a whole feature in one call:
+`story-status.ts --feature <slug> ready --check` lists what would move (type, risk, lane), the same call without
+`--check` moves it and renders the backlog once. The same rules run in the PostToolUse hook and in `verify.ts`.
 
 ### Asking the model: `q`
 
@@ -187,16 +188,30 @@ kataster q feature-pack --find "refund an order"   # what /feature and /shape re
 `--json` prints data for scripts; an unknown ID or section is exit 2 and names the three nearest. Inside a session the
 skills call `node .claude/skills/domain-model/scripts/q.ts` directly; a whole file is read only to edit it.
 
-Non-domain work takes the **fast lane**: `type: chore` (UI tweak, refactor, dependency) or `type: task` (setup).
-`/implement` detects it (or takes `--fast`) and does branch → implement → lint/typecheck/unit tests → PR, without
-Gherkin matching or formal review agents. `type: tech-task` keeps its checklist and acceptance; `type: spike` is a
-timeboxed question.
+Non-domain work is `type: chore` (UI tweak, refactor, dependency) or `type: task` (setup): `/implement` does
+branch → implement → lint/typecheck/unit tests → PR, without Gherkin matching. `type: tech-task` keeps its
+checklist and acceptance; `type: spike` is a timeboxed question.
+
+**The review lane is part of the spec.** A story's `risk` (`low`, `medium`, `high`) is set when it is written and
+approved with it; together with the type it decides who reviews – nobody picks a lane later, and a marathon reads
+it the same way (`lib/lane.ts`):
+
+| | `risk: low` | `risk: medium` (or none) | `risk: high` or a gate label |
+|---|---|---|---|
+| `chore`, `task` | **fast** – no review | **light** – code reviewer | light |
+| `domain` | **light** – code reviewer; `check-scenarios.ts` in place of the acceptance tester | **full** – code reviewer and acceptance tester | full |
+| `tech-task`, `spike` | full | full | full |
+
+A lane only goes up: a worker whose change turns out to touch authorization, input handling, a migration or
+security headers reports it (`riskFound`), and the story is reviewed in the full lane. A merge is refused without
+the reviews of its lane. `risk: high` also asks for a research source (below), so "reviewed, no research" is
+`medium`.
 
 In a brownfield domain story, `/implement` first runs `characterize.ts`: it names the affected source files and
 the tests it can find. An affected path with no test for the behaviour that is about to change gets a
 **characterization test** that pins the current behaviour, committed separately before the story's red → green
 loop. If the current behaviour contradicts the story, that is a finding and the story goes back to `review`; the
-code is never silently adjusted. The fast lane skips this except for an explicit refactoring.
+code is never silently adjusted. A chore or task skips this except for an explicit refactoring.
 
 ### Research as evidence
 
@@ -515,10 +530,17 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
   node .claude/skills/adopt/scripts/boundary-check.ts --update-baseline
   ```
 - **`verify.ts`** is the one gate: project checks, artifact validity, scenario ↔ test traceability, domain IDs in
-  the code, glossary language. Referenced research files are checked for expiry as an advisory step.
+  the code, glossary language. Referenced research files are checked for expiry as an advisory step. A red test
+  step never means "run it again": each failed test file runs once more on its own – all green, and the run is
+  green and says `flaky: <file>` (logged to `docs/stories/metrics/flaky.jsonl`, listed in the metrics report); red
+  again, and it is red. The command for one file is `commands.testFile` (`"npx vitest run {file}"`), else derived
+  from the test command where the tool takes a file; without one, or with more than five failed files, nothing is
+  retried.
 - **Review agents** never write code or stories: `code-reviewer` and `acceptance-tester` report findings, the
-  acceptance verdict decides whether a domain story is `done`, and a finding is fixed in the story or handed back
-  as an open question. `ux-designer` is an on-demand utility (`ui: true`), never a gate.
+  acceptance verdict decides whether a full-lane story is `done`. **Triage:** a fix pass is for blockers, majors,
+  tagged merge blockers and the minors a reviewer marks `fix now`; every other minor is noted for you and the code
+  stays as it is, and a question is an open question or a note – a story that fixes every remark grows past its
+  scope. `ux-designer` is an on-demand utility (`ui: true`), never a gate.
 - **Worker mode** (`/implement --worker ST-NNN --base <branch>`, agent `story-worker`): an orchestrator hands one
   story to a worker, which builds it on the story branch (named by `repo.storyBranch`) up to a green `verify.ts` and
   returns a JSON report instead of asking – `ready-for-review`, `blocked` or `returned-to-review`, with the branch,
@@ -530,7 +552,7 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
 ## Marathon runs (experimental)
 
 > **Experimental.**
-> - **Serial only:** one worker at a time (`--n` 1).
+> - **Serial only:** one worker at a time (`--n` 1) – it may build a batch of up to four low-risk stories.
 > - **The merge-blocker rules have not been through a real run yet** – only the test suite has exercised them.
 > - **An unattended run needs narrowly scoped permissions** –
 >   see [Permissions for an unattended run](#permissions-for-an-unattended-run) before you leave one alone.
@@ -560,13 +582,20 @@ choice stays with the session you start. `CLAUDE_CODE_EFFORT_LEVEL`, if set, ove
   the limits (stories per run, failures in a row), the foundation gate and an optional token or cost budget.
 - **Per story.** Plan and claim → `story-worker` with `/implement --worker ST-NNN --base marathon/<date>` → the
   report decides: `blocked` and `returned-to-review` are escalated with their reason and the run goes on;
-  `ready-for-review` starts the reviewers in the lanes of `/implement`. Every finding goes back to the worker in
-  one fix pass – minors too, and reviewer questions the orchestrator decided with their conservative default – the
-  same agent session where the harness can continue one, otherwise a fresh worker on the same branch. A pass for
-  minors and decided questions alone is not reviewed again. A second `not accepted` escalates the story. A run
-  creates no follow-up stories: only real product or domain questions are left for you. Then: merge into the integration branch, `verify.ts --reuse` there (the worker's green run stands when the merge changed no code), `done`, new
+  `ready-for-review` starts the reviewers of the story's lane (`marathon-state.ts lane` names them; none in the
+  fast lane). Blockers, majors, merge blockers and minors marked `fix now` go back to the worker in a fix pass –
+  the same agent session where the harness can continue one, otherwise a fresh worker on the same branch; every
+  other minor is noted in the summary. A pass for `fix now` minors alone is not reviewed again. A story has at most
+  two fix passes: a finding that is new in a re-review gets the second, and only a finding the re-review marks
+  `still open` – the same one survived its fix – or a third round escalates. A run creates no follow-up stories:
+  only real product or domain questions are left for you. The worker's decisions reach the summary from its report
+  – the orchestrator copies nothing. Then: merge into the integration branch, `verify.ts --reuse` there (the worker's green run stands when the merge changed no code), `done`, new
   glossary terms and `proposed` ADRs from the report (the orchestrator alone gives out ADR numbers), `BACKLOG.md`,
   metrics.
+- **Batches.** A claimed story in the fast or light lane takes the `ready` fast- and light-lane stories that depend
+  on it in a chain along – at most four (`--max-batch`, `1` turns it off). One worker builds them on one branch,
+  each story with its own test titles and commits; one review, one verify and one merge for all, and the summary
+  lists every story. A full-lane story is always built alone.
 - **It stops** when nothing is left to plan, a limit or the budget is reached, the foundation tasks
   (`type: tech-task`) are merged and a different story is next, or `verify.ts` is red on the integration branch –
   then immediately, and nothing is repaired.
@@ -658,9 +687,12 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --feature order-phot
 - **Stored** (append-only, committed unless `artifacts.commitMetrics` is `false`): `docs/stories/metrics/ST-NNN.json` and `feature-<slug>.json` – one entry per
   phase pass, stream and model with raw tokens (input, output incl. reasoning, cache read, cache write), `harness`,
   `model`, agent time and user wait time. Tokens outside every phase are `unassigned`: a worker's stay on its story, the rest is the session's own pot (`unassigned.json`).
-- **Derived** by the report: cost from `metrics.prices` in `.claude/project.json` (USD per million tokens per model;
-  no built-in prices – an unpriced model shows `–` and a warning), and the feature's spec cost split across its
-  stories by scenarios or checklist items.
+- **Derived** by the report: cost – for the Claude models from a built-in list of API list prices (the report says
+  which models and from which day; a subscription is not billed per token), for everything else and for your own
+  rates from `metrics.prices` in `.claude/project.json` (USD per million tokens per model; a model with neither
+  shows `–` and a warning) – and the feature's spec cost split across its stories by scenarios or checklist items.
+  Tokens show in two columns: `Uncached` (input, cache writes, output) and `Cached` (cache reads). The report also
+  lists the test files `verify.ts` found flaky.
 - **Sources:** the Claude Code transcripts (including `subagents/`) and the OpenCode database (read-only, child
   sessions included). Markers and wait events live in `.claude/state/metrics/` and are not committed.
 

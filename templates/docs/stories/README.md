@@ -13,8 +13,11 @@ Workflow: `draft → review → ready-for-human-review → ready → in-progress
 - **1-command rule:** one `type: domain` story = one command + its events on one aggregate, at most 4 scenarios.
 - An aggregate with `status: unresolved` blocks the story at `ready-for-human-review`; settle the boundary and
   its hotspot in grilling first. A missing status means `target`; `as-is` is allowed.
-- **Fast lane:** `type: chore` or `type: task` for UI tweaks, refactorings, dependencies and setup – no Gherkin
-  matching, no formal reviews. `type: tech-task` keeps its checklist; `type: spike` is a timeboxed question.
+- **Chores and tasks:** `type: chore` or `type: task` for UI tweaks, refactorings, dependencies and setup – no
+  Gherkin matching. `type: tech-task` keeps its checklist; `type: spike` is a timeboxed question.
+- **`risk` decides the review lane** (`low`, `medium`, `high`; missing = `medium`): a chore or task with `risk: low`
+  is built without review, a domain story with `risk: low` gets the code reviewer alone. `high` also needs a
+  research source.
 - `ui: true` marks a story with a frontend part; it triggers the on-demand UX utility, never a gate.
 - A story that turns out wrong goes back to `review` with an `[OPEN]` and a row in `OPEN_QUESTIONS.md`.
 - `done` is final: a change to finished behaviour is a new story.

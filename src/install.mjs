@@ -817,7 +817,7 @@ Skills live in \`.claude/skills/\`, the OpenCode wiring in \`.opencode/\`.
   and ADRs in \`languages.artifacts\` (the templates are English – translate as you fill them). Frontmatter, the markers in \`docs/workflow.md\`, Gherkin keywords and IDs stay as in
   the template.
 - **1-command rule:** one story = one command + its events on one aggregate, at most 4 Gherkin scenarios
-  (\`type: domain\`); UI tweaks, refactors, dependencies and setup are \`type: chore\` or \`task\` (fast lane).
+  (\`type: domain\`); UI tweaks, refactors, dependencies and setup are \`type: chore\` or \`task\`.
 - **Spec gate:** \`node .claude/skills/user-stories/scripts/lint-story.ts <file>\` must be green; then the story is
   \`ready-for-human-review\`, and only the user approves \`ready\`.
 - **Traceability:** every domain scenario has a test titled \`ST-NNN: <scenario title>\`; domain IDs come from
