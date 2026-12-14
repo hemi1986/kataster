@@ -96,6 +96,21 @@ a session that asks, 29 confirmations.
   approves. `/review-stories` asks once.
 - Only these two steps take `--feature`: `in-progress` and `done` stay one story at a time.
 
+**Cost is no longer "unknown" for Claude models.** Without `metrics.prices` every cost showed `–`, and a single
+token sum hid that most of a 40-million-token story is cache reads.
+
+- The report prices the Claude models from a built-in list (`lib/model-prices.ts`): Fable, Mythos, Opus, Sonnet
+  and Haiku with their prices for input, output, cache reads and 5-minute and 1-hour cache writes, as published on
+  2026-12-14. `metrics.prices` in `.claude/project.json` still wins, per model. The report names the models it
+  priced from the list – it is the API list price, not what a subscription bills.
+- `--budget-usd` of a marathon works out of the box for these models.
+- Not modelled: fast mode, the Batch API, US-only inference, and the higher rate of Claude Haiku 5.5 for prompts
+  over 100,000 tokens (the report warns when it priced that model). A model of another provider, and a version
+  that is not in the list, still needs its price in `metrics.prices`.
+- The stories, features, session and size tables show `Uncached` (input, cache writes, output) and `Cached` (cache
+  reads) tokens in two columns instead of one sum; the run summary's total does the same. `report --json` gains
+  `listPriced`, and `meanUncached` / `meanCached` per size.
+
 **Upgrade.** A `chore` or `task` without `risk` used to run without a review and is now reviewed by the code
 reviewer (light lane): set `risk: low` on the ones that should stay fast. `risk: high` still asks for a research
 source, so the lane for "reviewed, no research" is `medium` or no `risk` at all.

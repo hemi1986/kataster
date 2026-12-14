@@ -160,6 +160,13 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   report. The retry is conservative – more than `MAX_RETRY_FILES` failed files, a file that cannot be read from the
   output or no command for one file (`commands.testFile`, else derived by `retryCommand`) leaves the step red, and
   a derived retry counts only when its output names the file (`retryGreen`). Only the `test` step is retried.
+- **Prices:** `resolvePrice` (`lib/metrics.ts`) is the one place that prices a model: the project's
+  `metrics.prices` first, then the built-in list `lib/model-prices.ts` – API list prices of the Claude models with
+  `PRICES_AS_OF`, for the first-party provider only. A model outside the list has no price: a family name is never
+  guessed, and an ID loses only its snapshot date (`canonicalModel`). The report names the models it priced from
+  the list (`listPriced`) and warns where the list is the lower of two tiers (`TIERED`). A new model is a new row
+  and a new date; the prices come from the provider's pricing page, never from memory. Reports show `Uncached` and
+  `Cached` tokens apart (`uncachedTokens`, `cachedTokens`) – a single sum hides that most tokens are cache reads.
 - **Tooling install:** `toolingManager` / `toolingInstall` (`src/install.mjs`) pick npm, pnpm or bun from the profile
   (anything else is npm). The npm lock file ships to npm projects only; an upgrade removes an unmodified one elsewhere.
   `hooks/session-start.ts` has a copy of the commands – change both.

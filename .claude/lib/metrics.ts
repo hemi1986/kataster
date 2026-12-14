@@ -26,6 +26,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { ROOT } from "./config.ts";
+import { defaultPrice } from "./model-prices.ts";
 
 // --------------------------------------------------------------------------
 // Vocabulary
@@ -119,6 +120,10 @@ export function addTokens(a: Tokens, b: Tokens): Tokens {
 }
 /** Everything that went through the model: input + output + cache read + cache write. */
 export const totalTokens = (t: Tokens): number => t.input + t.output + t.cacheRead + t.cacheWrite;
+/** Tokens read from the prompt cache – the bulk of an agent's total, at a fraction of the price. */
+export const cachedTokens = (t: Tokens): number => t.cacheRead;
+/** Tokens the model processed or produced anew: input, cache writes and output. */
+export const uncachedTokens = (t: Tokens): number => t.input + t.output + t.cacheWrite;
 
 /** One deduplicated model response. `ts` is when it completed (ms since epoch). */
 export interface UsageMessage {
@@ -1033,11 +1038,20 @@ export function loadPrices(root = ROOT): { prices: PriceTable; errors: string[] 
   return { prices, errors };
 }
 
-/** The price of a model: `<provider>/<model>` first, then `<model>`. */
-export function priceFor(prices: PriceTable, model: string | null, provider: string | null): Price | null {
-  if (!model) return null;
-  return (provider ? prices[`${provider}/${model}`] : undefined) ?? prices[model] ?? null;
+/**
+ * The price of a model and where it comes from: the project's `<provider>/<model>` first, then its `<model>`, then
+ * the built-in list price (`lib/model-prices.ts`) – `builtin` says that one was used.
+ */
+export function resolvePrice(prices: PriceTable, model: string | null, provider: string | null): { price: Price | null; builtin: boolean } {
+  if (!model) return { price: null, builtin: false };
+  const own = (provider ? prices[`${provider}/${model}`] : undefined) ?? prices[model];
+  if (own) return { price: own, builtin: false };
+  const listed = defaultPrice(model, provider);
+  return { price: listed, builtin: listed !== null };
 }
+
+/** The price of a model: the project's, else the built-in list price; null when there is neither. */
+export const priceFor = (prices: PriceTable, model: string | null, provider: string | null): Price | null => resolvePrice(prices, model, provider).price;
 
 /**
  * Cost of normalised tokens in USD; null when the model has no price, or a token class it used has none.

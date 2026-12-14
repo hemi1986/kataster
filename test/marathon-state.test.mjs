@@ -1086,7 +1086,9 @@ test("the budget is read from the story metrics – also from a story branch tha
   assert.match(summary, /- \*\*ST-001 – Demo ST-001\*\* – blocked: a decision is missing\n {2}- branch `st-001-demo` \(local, not merged\)/);
   assert.match(summary, /## Metrics\n\n\| Story +\| Size/);
   assert.match(summary, /\| ST-001 +\| S /);
-  assert.match(summary, /\*\*Run:\*\* 12000 tokens · cost unknown/);
+  assert.match(summary, /\| Total \| Uncached \| Cached \|/);
+  assert.match(summary, /\*\*Run:\*\* 6000 uncached \+ 6000 cached tokens · cost unknown/);
+  assert.match(summary, /Tokens: \*\*Uncached\*\* = input, cache writes and output; \*\*Cached\*\* = read from the prompt cache\./);
   const out = ok(ms(dir, ["summary", "--out", ".claude/state/marathon-pr.md"]));
   assert.match(out.out, /WRITTEN {6}\.claude\/state\/marathon-pr\.md/);
   assert.equal(readFileSync(join(dir, ".claude/state/marathon-pr.md"), "utf8").trim(), summary.trim());

@@ -21,7 +21,7 @@ import { type Lane, LANE_REVIEWERS } from "./lane.ts";
 import { type KeptReport, type Lease, LEASE_FILE, readLease, readReport, reportFile, REPORTS_DIR } from "./lease.ts";
 import { describeHit, suspectHits, taggedHits } from "./merge-blockers.ts";
 import type { Entry, MetricsFile, ReviewRecord, ReviewVerdict } from "./metrics.ts";
-import { REVIEW_VERDICTS, totalTokens } from "./metrics.ts";
+import { cachedTokens, REVIEW_VERDICTS, totalTokens, uncachedTokens } from "./metrics.ts";
 import type { WorkerFacts } from "./worker.ts";
 
 // --------------------------------------------------------------------------
@@ -1223,16 +1223,20 @@ export function unmergedMetrics(state: e.MarathonState): { entries: Entry[]; rev
  * Tokens and cost of the run's stories since the run started – their phases (the orchestrator's own `orchestration`
  * included) and, in files of the old rule, their unassigned entries; no spec share, and not the sessions' pots.
  */
-export async function runUsage(state: e.MarathonState): Promise<RunUsage & { report: import("./metrics-report.ts").ReportData }> {
+export async function runUsage(state: e.MarathonState): Promise<RunUsage & { uncached: number; cached: number; report: import("./metrics-report.ts").ReportData }> {
   const { buildReport } = await import("./metrics-report.ts");
   const report = buildReport({ stories: startedStories(state), since: state.startedAt, extra: unmergedMetrics(state) });
   let tokens = 0;
+  let uncached = 0;
+  let cached = 0;
   let costUsd: number | null = 0;
   for (const s of report.stories) {
     tokens += totalTokens(s.own.tokens) + totalTokens(s.unassigned.tokens);
+    uncached += uncachedTokens(s.own.tokens) + uncachedTokens(s.unassigned.tokens);
+    cached += cachedTokens(s.own.tokens) + cachedTokens(s.unassigned.tokens);
     costUsd = costUsd === null || s.own.costUsd === null || s.unassigned.costUsd === null ? null : costUsd + s.own.costUsd + s.unassigned.costUsd;
   }
-  return { tokens, costUsd, unpriced: report.unpriced, report };
+  return { tokens, uncached, cached, costUsd, unpriced: report.unpriced, report };
 }
 
 /** Everything `stopReason` needs, read from the checkout. The usage is read only when a budget is set. */

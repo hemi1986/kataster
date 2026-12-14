@@ -739,9 +739,9 @@ try {
   const types = new Map(backlog.map(([id, s]) => [id, String(s.meta.type ?? "")]));
   let metrics = "No metrics were collected for the stories of this run.";
   if (used?.report.stories.length) {
-    const { storiesTable } = await import("../../../lib/metrics-report.ts");
-    const total = `**Run:** ${Math.round(used.tokens)} tokens · ${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`} (the stories' phases, without spec share and without the sessions' unassigned pots)`;
-    metrics = [storiesTable(used.report.stories), "", total, ...used.report.warnings.map((w) => `- ⚠ ${w}`)].join("\n");
+    const { storiesTable, tokenLegend } = await import("../../../lib/metrics-report.ts");
+    const total = `**Run:** ${Math.round(used.uncached)} uncached + ${Math.round(used.cached)} cached tokens · ${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`} (the stories' phases, without spec share and without the sessions' unassigned pots)`;
+    metrics = [storiesTable(used.report.stories), "", total, "", tokenLegend(used.report), ...used.report.warnings.map((w) => `- ⚠ ${w}`)].join("\n");
   }
   // The flaky test files of the run: each cost a retry, and the user is the one who can stabilise them.
   const flaky = used?.report.flaky ?? [];
