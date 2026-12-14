@@ -86,6 +86,16 @@ details file of every merge and every escalation.
   bookkeeping after the merge.
 - `escalate` after a `blocked` or `returned-to-review` report needs no details file.
 
+**A feature is approved in one call.** 29 stories of one feature meant 29 status calls, 29 backlog renders and, in
+a session that asks, 29 confirmations.
+
+- `story-status.ts --feature <slug> ready` moves every story of the feature that is in `ready-for-human-review`
+  to `ready` and renders the backlog once. Each story passes the same checks as alone; a refused one stays and is
+  named, the others move. `--feature <slug> ready-for-human-review` does the same for the linter gate.
+- `--check` changes nothing and lists the stories that would move with type, risk and lane – the table the user
+  approves. `/review-stories` asks once.
+- Only these two steps take `--feature`: `in-progress` and `done` stay one story at a time.
+
 **Upgrade.** A `chore` or `task` without `risk` used to run without a review and is now reviewed by the code
 reviewer (light lane): set `risk: low` on the ones that should stay fast. `risk: high` still asks for a research
 source, so the lane for "reviewed, no research" is `medium` or no `risk` at all.

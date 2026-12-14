@@ -50,14 +50,21 @@ agent does not approve on their behalf.
    node .claude/skills/implement/scripts/story-status.ts ST-NNN ready-for-human-review
    ```
 
-   The script validates the file and refuses on any lint error.
-7. **The user approves** – present one short table (ID, title, type, risk and the lane it gives – `## Lane` of
-   `story-context.ts ST-NNN` – command/aggregate, scenario count, warnings) and ask for approval; the approval is
-   also the approval of the lane. On approval:
+   The script validates the file and refuses on any lint error. The stories of one feature go in one call:
+   `story-status.ts --feature <slug> ready-for-human-review` moves every story of it that is in `review` and names
+   the ones it refused.
+7. **The user approves** – present one short table (ID, title, type, risk and the lane it gives, command/aggregate,
+   scenario count, warnings) and ask for approval **once**; the approval is also the approval of the lanes. For a
+   feature, `story-status.ts --feature <slug> ready --check` prints the stories that wait with their lanes and
+   changes nothing. On approval:
 
    ```bash
-   node .claude/skills/implement/scripts/story-status.ts ST-NNN ready
+   node .claude/skills/implement/scripts/story-status.ts ST-NNN ready                 # one story
+   node .claude/skills/implement/scripts/story-status.ts --feature <slug> ready       # every approved story of the feature
    ```
+
+   The feature call moves the stories in `ready-for-human-review`, renders the backlog once and leaves every other
+   story alone. The user approved only some → set those one by one.
 
    With a tracker, push again so body, labels and status agree. If the user declines, the story goes back to
    `review` or `draft` with their reason.

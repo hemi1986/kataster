@@ -439,3 +439,84 @@ test("the linter asks for a risk while a story is written, and warns when a gate
   write(dir, "docs/stories/ST-001-place-order.md", story(scenarios(2)).replace("status: review", "status: done"));
   assert.doesNotMatch(lint(dir, ["ST-001"]).out, /no 'risk'/);
 });
+
+// --------------------------------------------------------------------------
+// A whole feature in one call
+// --------------------------------------------------------------------------
+const chore = (id, statusOf, { feature = "catalog", risk = "low", labels = "" } = {}) =>
+  `---\nid: ${id}\ntitle: Catalog entry ${id}\ntype: chore\npriority: should\nstatus: ${statusOf}\nrisk: ${risk}\n${feature ? `feature: ${feature}\n` : ""}${labels}---\n\n## Task\nAdd the entry.\n\n## Acceptance Criteria\n\n- [ ] The entry is in the catalog\n`;
+const bulk = (dir, ...args) => node(dir, "implement/scripts/story-status.ts", args);
+const statusOf = (dir, id) => /^status: (.+)$/m.exec(readFileSync(join(dir, `docs/stories/${id}-entry.md`), "utf8"))[1];
+
+function featureRepo() {
+  const dir = repo();
+  write(dir, "docs/domain/events.yaml", events);
+  write(dir, "docs/stories/ST-001-entry.md", chore("ST-001", "ready-for-human-review"));
+  write(dir, "docs/stories/ST-002-entry.md", chore("ST-002", "ready-for-human-review", { risk: "medium" }));
+  write(dir, "docs/stories/ST-003-entry.md", chore("ST-003", "review"));
+  write(dir, "docs/stories/ST-004-entry.md", chore("ST-004", "ready-for-human-review", { feature: "billing" }));
+  write(dir, "docs/stories/ST-005-entry.md", chore("ST-005", "ready-for-human-review", { feature: "" }));
+  return dir;
+}
+
+test("story-status --feature: one call approves every story of the feature that waits for it, and only those", () => {
+  const dir = featureRepo();
+
+  // --check is the table the user approves: nothing changes.
+  const preview = bulk(dir, "--feature", "catalog", "ready", "--check");
+  assert.equal(preview.code, 0, preview.out);
+  assert.match(preview.out, /feature:catalog – 2 of 3 stories would go from 'ready-for-human-review' to 'ready':/);
+  assert.match(preview.out, /ST-001 – Catalog entry ST-001 \[chore, risk low, fast lane\]/);
+  assert.match(preview.out, /ST-002 – Catalog entry ST-002 \[chore, risk medium, light lane\]/);
+  assert.match(preview.out, /Not touched: 1 review\./);
+  assert.equal(statusOf(dir, "ST-001"), "ready-for-human-review");
+
+  const r = bulk(dir, "--feature", "catalog", "ready");
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /feature:catalog – 2 of 2 stories: ready-for-human-review → ready/);
+  assert.deepEqual(["ST-001", "ST-002", "ST-003", "ST-004", "ST-005"].map((id) => statusOf(dir, id)), [
+    "ready", "ready", "review", "ready-for-human-review", "ready-for-human-review",
+  ]);
+  // The backlog was rendered, once, with both stories ready.
+  const backlog = readFileSync(join(dir, "docs/stories/BACKLOG.md"), "utf8");
+  assert.match(backlog, /ST-001/);
+  assert.match(backlog, /ST-002/);
+
+  // Again: nothing left to move is not an error. The label form of the slug works too.
+  const again = bulk(dir, "--feature", "feature:catalog", "ready");
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, /no story is 'ready-for-human-review' \(2 ready, 1 review\): nothing to move/);
+});
+
+test("story-status --feature: each story passes its own gate – a refused one stays, the others move", () => {
+  const dir = featureRepo();
+  // A gated story without a source: the research gate refuses it, as for a single story.
+  write(dir, "docs/stories/ST-002-entry.md", chore("ST-002", "ready-for-human-review", { risk: "high" }));
+  const preview = bulk(dir, "--feature", "catalog", "ready", "--check");
+  assert.match(preview.out, /ST-002 – .*\n {4}✗ /);
+  const r = bulk(dir, "--feature", "catalog", "ready");
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /feature:catalog – 1 of 2 stories: ready-for-human-review → ready/);
+  assert.match(r.out, /✗ ST-002 stays 'ready-for-human-review':/);
+  assert.equal(statusOf(dir, "ST-001"), "ready");
+  assert.equal(statusOf(dir, "ST-002"), "ready-for-human-review");
+
+  // The linter gate in bulk: review → ready-for-human-review.
+  const lintGate = bulk(dir, "--feature", "catalog", "ready-for-human-review");
+  assert.equal(lintGate.code, 0, lintGate.out);
+  assert.equal(statusOf(dir, "ST-003"), "ready-for-human-review");
+});
+
+test("story-status --feature: only the two steps before engineering, and a slug that exists", () => {
+  const dir = featureRepo();
+  for (const to of ["done", "in-progress", "review"]) {
+    const r = bulk(dir, "--feature", "catalog", to);
+    assert.equal(r.code, 1, to);
+    assert.match(r.out, /--feature moves a feature one step on: ready-for-human-review or ready/);
+  }
+  assert.match(bulk(dir, "--feature", "nope", "ready").out, /No story has 'feature: nope'/);
+  assert.match(bulk(dir, "--feature").out, /--feature needs the feature's slug/);
+  assert.match(bulk(dir, "ST-001", "ready", "--check").out, /--check belongs to --feature/);
+  assert.match(bulk(dir, "ST-001", "ready", "--force").out, /Unknown option: --force/);
+  assert.equal(statusOf(dir, "ST-001"), "ready-for-human-review");
+});
