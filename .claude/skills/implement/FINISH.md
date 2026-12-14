@@ -1,11 +1,12 @@
 # Done, acceptance and merge (steps 7 and 8 – the user checkpoint)
 
-**Fast lane:** tick the last checklist item, then
+**Chore or task:** tick the last checklist item, then
 `node .claude/skills/implement/scripts/story-status.ts ST-NNN done` (it refuses while a checklist item is open).
 Commit `ST-NNN: done`, push, open the pull request.
 
-**Domain lane:** the **acceptance tester's verdict is the acceptance**: the story is `done` in the pull request, so
-the user only merges.
+**Domain story:** the story is `done` in the pull request, so the user only merges. In the light lane the acceptance
+is `check-scenarios.ts ST-NNN` (step 5) – go on with 2. In the full lane the **acceptance tester's verdict is the
+acceptance**:
 1. After the refactor, check the verdict in `docs/reviews/ST-NNN-acceptance.md`. `accepted` or `accepted with
    remarks` → continue. `not accepted` → fix the gaps in the story and run the `acceptance-tester` again with
    *Re-review – a fix pass ran on your findings*, until it accepts. Ask the user, the way *When the story is wrong*
@@ -19,10 +20,10 @@ the user only merges.
      `jira_get_transitions` + `jira_transition_issue` on the printed key, then push the story body once
      (`/backlog push`).
 
-**Both lanes – the pull request:**
-3. Title `ST-NNN: <story title>`, body = the scenarios as a checklist (domain) or the task checklist (fast lane),
+**Every story – the pull request:**
+3. Title `ST-NNN: <story title>`, body = the scenarios as a checklist (domain) or the task checklist (chore, task),
    links to the story and the review files (if any; when reviews stay local – `metrics` skill, *Local artifacts* –
-   the verdict and the findings as text instead of a link), the acceptance verdict (domain), the preview URL, the minors
+   the verdict and the findings as text instead of a link), the acceptance verdict (full lane), the preview URL, the minors
    and questions that were noted instead of fixed (one line each), the open product or domain questions, and
    anything the user must approve (a conventions change). (No `gh` CLI, or it isn't
    authenticated: push and give the user the compare URL `git push` prints.)

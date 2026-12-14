@@ -111,7 +111,7 @@ test("story-context names the branch of the story, in the pattern repo.storyBran
     assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
     return r.stdout;
   };
-  assert.match(context(), /## Branch\n\n`st-001-place-order`\n\n## Story file/);
+  assert.match(context(), /## Branch\n\n`st-001-place-order`\n\n## Lane\n\n`light – code-reviewer \(type chore, no risk set – counts as medium\)`\n\n## Story file/);
 
   const profile = JSON.parse(readFileSync(join(dir, ".claude", "project.json"), "utf8"));
   profile.repo.storyBranch = "feature/{story}";

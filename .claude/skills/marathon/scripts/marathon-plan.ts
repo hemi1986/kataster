@@ -16,6 +16,7 @@
 import { parseArgs } from "../../../lib/args.ts";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
+import { storyLane } from "../../../lib/lane.ts";
 import * as m from "../../../lib/marathon.ts";
 
 const USAGE = `Usage: node .claude/skills/marathon/scripts/marathon-plan.ts [--n <workers>] [--json]
@@ -56,7 +57,7 @@ const stop =
       ? m.stopReason(state, await m.stopFacts(state, plan))
       : null;
 if (stop) plan.wave = [];
-const brief = (s: d.Story) => ({ id: d.storyId(s), title: s.meta.title, type: s.meta.type, size: s.meta.size, path: d.rel(s.path) });
+const brief = (s: d.Story) => ({ id: d.storyId(s), title: s.meta.title, type: s.meta.type, size: s.meta.size, lane: storyLane(s.meta).lane, path: d.rel(s.path) });
 
 if (args.flags.has("--json")) {
   console.log(
@@ -91,7 +92,7 @@ for (const id of plan.claimed) {
 }
 for (const { story, attempts } of plan.wave) {
   const retry = attempts ? `, ${attempts} earlier attempt(s)` : "";
-  console.log(`NEXT         ${d.storyId(story)} – ${story.meta.title} [${story.meta.type}, ${story.meta.size}${retry}] (${d.rel(story.path)})`);
+  console.log(`NEXT         ${d.storyId(story)} – ${story.meta.title} [${story.meta.type}, ${story.meta.size}, ${storyLane(story.meta).lane} lane${retry}] (${d.rel(story.path)})`);
 }
 if (stop) console.log(`STOP         ${stop} – end the run`);
 else if (plan.reason) console.log(`NEXT         none – ${plan.reason}`);

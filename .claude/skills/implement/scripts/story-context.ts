@@ -2,7 +2,7 @@
  * Builds the context pack for one story as Markdown: everything the implementation needs from discovery,
  * collected deterministically instead of by searching.
  *
- *   - the name of the story branch
+ *   - the name of the story branch and the story's lane (lib/lane.ts)
  *   - the story itself and the exact test titles its scenarios need
  *   - dependencies and their status
  *   - from events.yaml: linked events, the commands producing them (with rules), their aggregates (with invariants),
@@ -19,6 +19,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
+import { describeLane, storyLane } from "../../../lib/lane.ts";
 import * as pack from "../../../lib/pack.ts";
 import { yamlBlock } from "../../../lib/query.ts";
 import * as research from "../../../lib/research.ts";
@@ -44,6 +45,9 @@ const out: string[] = [`# Context pack – ${id}: ${story.meta.title}`, ""];
 
 // Branch
 out.push("## Branch", "", `\`${storyBranch(story.path)}\``, "");
+
+// Lane: read from the story's type and risk – nobody picks it.
+out.push("## Lane", "", `\`${describeLane(storyLane(story.meta))}\``, "");
 
 // Story
 out.push("## Story file", "", `\`${d.rel(story.path)}\``, "", "````markdown", storyText.trimEnd(), "````", "");

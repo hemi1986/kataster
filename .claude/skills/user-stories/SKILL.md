@@ -70,7 +70,8 @@ Template: `templates/story-template.md`. Schema: `schema/story.schema.json`.
 | `sources` (`https://…`, `docs/research/<topic>.md`) | no | evidence behind a cross-cutting decision; required for `risk: high` and the configured gate labels before `ready-for-human-review` |
 | `context` (`BC-…`) | for `type: domain` | the bounded context |
 | `ui` (`true`) | no | story has a frontend part; triggers the on-demand UX utility |
-| `size`, `risk`, `depends_on` | no | optional planning hints; no sizing gate |
+| `risk` (`low/medium/high`) | set when the story is written | decides the review lane – *Risk decides the lane* |
+| `size`, `depends_on` | no | optional planning hints; no sizing gate |
 | `labels` | no | lowercase, e.g. `mvp`, `feature:<slug>` |
 | `feature` | from `/feature` | the kebab-case slug of the feature that derived the story; the metrics report shares the feature's spec cost across its stories. Keep the `feature:<slug>` label beside it for trackers – the linter refuses a mismatch and more than one feature label, and warns about a label without the field |
 | `external` | with a tracker | backlog sync – never by hand |
@@ -84,14 +85,14 @@ observe; technical groundwork that several stories need is its own `task`/`tech-
 A checklist of files to create, layers to convert or configs to set is an implementation plan, not acceptance
 criteria – it is neither the user's language nor a testable outcome, and it hides the real size of the story.
 
-## Types: domain, fast lane, tech task, spike
+## Types: domain, chore, task, tech task, spike
 
-| `type` | Use for | Path in `/implement` |
+| `type` | Use for | Built in `/implement` |
 |---|---|---|
-| `domain` (default) | behaviour in the domain model: one command, one aggregate, Gherkin scenarios | full: TDD per scenario, traceability, diff-scaled review |
-| `chore` | UI tweak, refactoring, dependency bump, small cleanup | fast lane: no Gherkin matching, no formal reviews |
-| `task` | setup or a small non-domain change that is not a chore | fast lane (same as `chore`) |
-| `tech-task` | deliberate technical groundwork several stories need, with a checklist | full: checklist evidence + acceptance tester |
+| `domain` (default) | behaviour in the domain model: one command, one aggregate, Gherkin scenarios | TDD per scenario, scenario ↔ test traceability |
+| `chore` | UI tweak, refactoring, dependency bump, small cleanup | no Gherkin matching; the checklist is the acceptance |
+| `task` | setup or a small non-domain change that is not a chore | same as `chore` |
+| `tech-task` | deliberate technical groundwork several stories need, with a checklist | checklist evidence, checked by the acceptance tester |
 | `spike` | a timeboxed question, checklist of what to answer | no TDD; evidence in the checklist |
 
 `chore` and `task` have a `## Task` section and acceptance as a short checklist (`- [ ] …`) or, if they really have
@@ -100,6 +101,22 @@ observable behaviour, at most 4 scenarios. They do not need `aggregate`, `comman
 `story` is the legacy name of `domain` and still validates. The linter reports it as a warning and relaxes the strict rules
 (missing `aggregate`/`command`, more than 4 scenarios) so an upgrade does not turn an existing backlog red – new work
 uses `domain`.
+
+## Risk decides the lane
+
+`risk` is set when the story is written. Together with the type it is the story's review lane – nobody picks one
+later, and a marathon reads it the same way (`node .claude/skills/implement/scripts/story-context.ts ST-NNN` prints
+it under `## Lane`):
+
+| `risk` | Write it when | `chore`, `task` | `domain` | `tech-task`, `spike` |
+|---|---|---|---|---|
+| `low` | the change is local and its acceptance criteria say all there is to check: a catalog entry, a text, a read model over existing data, a rule on one aggregate with no new input from outside | **fast** – no review | **light** – code reviewer; scenario ↔ test traceability instead of the acceptance tester | full |
+| `medium` (also when missing) | everything else | **light** – code reviewer | **full** – code reviewer and acceptance tester | full |
+| `high` | authorization, personal data, payment, a migration of existing data, an external system, concurrency | light, and the research gate | full, and the research gate (*Research as evidence*) | full, and the research gate |
+
+Never `low`: a story that adds or changes who may do something, takes input from outside, migrates data or touches
+security headers. A gate label (`security`, `auth`, …) outranks `risk: low`; the linter warns about the pair, and
+about a story still being written without a `risk`.
 
 ## The `ui` flag
 

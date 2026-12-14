@@ -1,5 +1,5 @@
 ---
-description: Engineering workflow – implements one story from docs/stories/ on its own branch, verifies, reviews scaled to the diff, refactors and hands the pull request to the user; `type: chore`/`task` (or `--fast`) takes the fast lane without Gherkin matching or formal reviews; `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` builds one given story for an orchestrator up to a green verify and returns a report instead of asking.
+description: Engineering workflow – implements one story from docs/stories/ on its own branch, verifies, reviews in the lane the story's `type` and `risk` give it, refactors and hands the pull request to the user; `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` builds one given story for an orchestrator up to a green verify and returns a report instead of asking.
 ---
 
 Load the `implement` skill with the `skill` tool and follow it exactly. Do not restate it.

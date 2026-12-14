@@ -48,7 +48,13 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   `/feature --research`); findings live in `docs/research/<topic>.md` with an expiry and are cited from a story's
   `sources:`. A gated story (`risk: high` or a configured label) needs a resolvable source before
   `ready-for-human-review`; only a confirmed finding becomes a testable criterion.
-- **Fast lane:** `type: chore` / `type: task`; `/implement` skips Gherkin matching and formal reviews.
+- **Lanes:** `storyLane` (`lib/lane.ts`) is the one place that reads the review lane from a story's `type` and `risk`
+  – `fast` (chore/task with `risk: low`: no review), `light` (chore/task otherwise, domain with `risk: low`: the
+  code reviewer, `check-scenarios` in place of the acceptance tester), `full` (everything else: both). A missing risk
+  counts as medium, a research-gate label outranks `low`. No skill text and no orchestrator picks a lane: the context
+  pack prints it (`## Lane`), `claim` stores it, `marathon-state.ts lane` names the reviewers, and `laneErrors`
+  (`merge-check`, `result … merged`) refuses a merge without them. A lane only goes up: `riskFound` in a worker's
+  report raises it to `full` (`applyRaiseLane`). `chore`/`task` are built without Gherkin matching in every lane.
 - **Honest aggregates:** `status: target` (default when missing), `as-is` with evidence, or `unresolved` with an
   open hotspot. A story on an `unresolved` aggregate cannot leave `review`. `/adopt` writes `as-is`/`unresolved`,
   never an invented target.

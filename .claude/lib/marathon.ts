@@ -17,7 +17,8 @@ import { dirname, join } from "node:path";
 import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
 import { changedPaths, gitRaw, isMetricsPath } from "./git.ts";
-import { type KeptReport, type Lease, LEASE_FILE, readLease, reportFile, REPORTS_DIR } from "./lease.ts";
+import { type Lane, LANE_REVIEWERS } from "./lane.ts";
+import { type KeptReport, type Lease, LEASE_FILE, readLease, readReport, reportFile, REPORTS_DIR } from "./lease.ts";
 import { describeHit, suspectHits, taggedHits } from "./merge-blockers.ts";
 import type { Entry, MetricsFile, ReviewRecord, ReviewVerdict } from "./metrics.ts";
 import { REVIEW_VERDICTS, totalTokens } from "./metrics.ts";
@@ -39,10 +40,12 @@ export const FOUNDATION_TYPE = "tech-task";
  */
 export const isBookkeepingPath = (path: string): boolean => path.startsWith("docs/") || path === "CONTEXT.md" || path === "AGENTS.md";
 /**
- * Story types whose merge needs an accepting `acceptance-tester` review – the lanes of `/implement`: domain stories
- * and tech tasks take the full lane, a spike's checklist evidence is checked too. Only `chore` and `task` are fast.
+ * Claims from before lanes carry no `lane`: their type decides, as it did – domain stories, tech tasks and spikes
+ * need the acceptance tester, `chore` and `task` are fast.
  */
 export const ACCEPTANCE_TYPES = new Set(["domain", "story", "tech-task", "spike"]);
+/** The lane a claim is judged by (`lib/lane.ts`). */
+export const claimLane = (claim: e.MarathonClaim): Lane => claim.lane ?? (ACCEPTANCE_TYPES.has(claim.type ?? "domain") ? "full" : "fast");
 const ACCEPTING = new Set(["accepted", "accepted-with-remarks"]);
 
 /** The command failed for a reason the caller can fix (exit 1). */
@@ -336,7 +339,7 @@ export function assertClaimable(state: e.MarathonState, id: string): void {
 }
 
 /** Takes a story for its first pass of this claim. */
-export function applyClaim(state: e.MarathonState, story: { id: string; branch: string; type: string }, now: string): e.MarathonState {
+export function applyClaim(state: e.MarathonState, story: { id: string; branch: string; type: string; lane?: Lane }, now: string): e.MarathonState {
   assertClaimable(state, story.id);
   const next = clone(state);
   next.claims[story.id] = {
@@ -344,6 +347,7 @@ export function applyClaim(state: e.MarathonState, story: { id: string; branch: 
     start: now,
     attempts: (state.results[story.id]?.attempts ?? 0) + 1,
     type: story.type,
+    ...(story.lane ? { lane: story.lane } : {}),
     phase: "worker",
     passStart: now,
     reviews: [],
@@ -367,6 +371,22 @@ export function applyContinue(state: e.MarathonState, id: string, now: string): 
   claim.attempts += 1;
   claim.phase = "worker";
   claim.passStart = now;
+  return next;
+}
+
+/**
+ * Raises a claim to the full lane – the worker found a risk the story's `risk` does not name. One way only: a lane is
+ * never lowered, so the call is safe to repeat.
+ */
+export function applyRaiseLane(state: e.MarathonState, id: string, reason: string): e.MarathonState {
+  running(state);
+  const claim = claimOf(state, id);
+  if (claimLane(claim) === "full") return state;
+  const next = clone(state);
+  next.claims[id].lane = "full";
+  next.claims[id].laneRaised = reason;
+  // Reviews of the lower lane stand; the missing reviewer still has to run before the merge.
+  if (next.claims[id].phase === "merge") next.claims[id].phase = "review";
   return next;
 }
 
@@ -435,9 +455,10 @@ export function parseDetails(raw: unknown): { details: Details; errors: string[]
   return { details, errors };
 }
 
-const extras = (claim: e.MarathonClaim, details: Details): Pick<e.MarathonResult, "resumed" | "type" | "reviews" | "openQuestions" | "decisions" | "notes"> => ({
+const extras = (claim: e.MarathonClaim, details: Details): Pick<e.MarathonResult, "resumed" | "type" | "lane" | "reviews" | "openQuestions" | "decisions" | "notes"> => ({
   ...(claim.resumed ? { resumed: claim.resumed } : {}),
   ...(claim.type ? { type: claim.type } : {}),
+  ...(claim.lane ? { lane: claim.lane } : {}),
   ...(claim.reviews?.length ? { reviews: claim.reviews } : {}),
   ...(details.openQuestions.length ? { openQuestions: details.openQuestions } : {}),
   ...(details.decisions?.length ? { decisions: details.decisions } : {}),
@@ -461,6 +482,43 @@ export interface MergeFacts {
   changedSinceVerify: string[];
   /** The checked-in repository map no longer matches the repository; null when the project has no map. */
   repoMapStale?: boolean | null;
+  /** What the lane gate reads besides the claim. */
+  lane?: LaneFacts;
+}
+
+export interface LaneFacts {
+  /** `riskFound` of the worker's last report: what the change touches that the story's `risk` does not cover. */
+  riskFound?: string | null;
+  /** Scenarios of the story without a test titled `ST-NNN: <scenario title>` – what check-scenarios.ts lists. */
+  missingScenarios?: string[];
+}
+
+/**
+ * The reviews a claim's lane asks for before the merge (`lib/lane.ts`): none in the fast lane, the code reviewer in
+ * the light lane – where scenario traceability stands in for the acceptance tester – and both in the full lane. A
+ * risk the worker found is reviewed in the full lane.
+ */
+export function laneErrors(id: string, claim: e.MarathonClaim, f: LaneFacts = {}): string[] {
+  const errs: string[] = [];
+  const lane = claimLane(claim);
+  const reviews = claim.reviews ?? [];
+  if (f.riskFound && lane !== "full") {
+    errs.push(`the worker found a risk the story's lane (${lane}) does not cover – ${f.riskFound}: raise it with \`lane ${id}\`, then run the reviewers it names (step 4)`);
+  }
+  // Only a claim that knows its lane is asked for the code reviewer: a claim from before lanes keeps its old gate.
+  if (claim.lane && lane !== "fast" && !reviews.some((r) => r.agent === "code-reviewer")) {
+    errs.push(`the ${lane} lane needs the code-reviewer – no review of it is recorded: run it (step 4) and record it with \`marathon-state.ts review\``);
+  }
+  if (lane === "full" && !reviews.some((r) => r.agent === "acceptance-tester" && ACCEPTING.has(r.verdict))) {
+    errs.push(
+      `a story in the full lane (${claim.type ?? "domain"}) is merged only after the acceptance-tester accepted it – no accepting review is recorded: ` +
+        "run the reviews (step 4) and record them with `marathon-state.ts review`",
+    );
+  }
+  if (lane === "light" && f.missingScenarios?.length) {
+    errs.push(`scenarios without their test (check-scenarios.ts ${id}): ${f.missingScenarios.map((x) => `"${x}"`).join(", ")} – in the light lane this check is the acceptance`);
+  }
+  return errs;
 }
 
 /** Why the story is not merged as far as git and the last verify run can tell; empty means `merged` may be recorded. */
@@ -477,12 +535,7 @@ export function mergeErrors(state: e.MarathonState, id: string, claim: e.Maratho
     errs.push(`code changed after the green verify (${f.changedSinceVerify.slice(0, 5).join(", ")}${f.changedSinceVerify.length > 5 ? ", …" : ""}) – run verify.ts again`);
   }
   if (f.storyStatus !== "done") errs.push(`the story is '${f.storyStatus ?? "?"}', not 'done' – after the merge: story-status.ts ${id} done`);
-  if (ACCEPTANCE_TYPES.has(claim.type ?? "domain") && !(claim.reviews ?? []).some((r) => r.agent === "acceptance-tester" && ACCEPTING.has(r.verdict))) {
-    errs.push(
-      `a ${claim.type ?? "domain"} story is merged only after the acceptance-tester accepted it – no accepting review is recorded. ` +
-        "The fast lane is for chore and task; run the reviews (step 4) and record them with `marathon-state.ts review`",
-    );
-  }
+  errs.push(...laneErrors(id, claim, f.lane));
   errs.push(...openFindingErrors(id, claim, details));
   errs.push(...mergeBlockerErrors(id, claim, details));
   if (f.repoMapStale) errs.push("the repository map is stale after the merge – run `node .claude/skills/adopt/scripts/repo-map.ts` and commit it with the bookkeeping");
@@ -865,8 +918,8 @@ export function renderSummary(state: e.MarathonState, titles: Map<string, string
   out.push("## Merged", "");
   if (!merged.length) out.push("None.", "");
   else {
-    out.push("| Story | Title | Type | Passes | Reviews |", "|---|---|---|---:|---|");
-    for (const [id, r] of merged) out.push(`| ${id} | ${cell(title(id))} | ${r.type ?? "–"} | ${passes(r.attempts, r.resumed)} | ${cell(reviewLine(r.reviews))} |`);
+    out.push("| Story | Title | Type | Lane | Passes | Reviews |", "|---|---|---|---|---:|---|");
+    for (const [id, r] of merged) out.push(`| ${id} | ${cell(title(id))} | ${r.type ?? "–"} | ${r.lane ?? "–"} | ${passes(r.attempts, r.resumed)} | ${cell(reviewLine(r.reviews))} |`);
     out.push("");
     for (const [id, r] of merged) for (const note of r.notes ?? []) out.push(`- ${id}: ${note}`);
     if (merged.some(([, r]) => r.notes?.length)) out.push("");
@@ -956,7 +1009,29 @@ export function claimFacts(f: Pick<WorkerFacts, "branchExists" | "commits" | "ba
   return { branchExists: f.branchExists, merged };
 }
 
-export function mergeFacts(state: e.MarathonState, claim: e.MarathonClaim, storyStatus: string | null): MergeFacts {
+/** What the lane gate needs from the checkout: the worker's kept report and, in the light lane, the scenario coverage. */
+export function laneFacts(id: string, claim: e.MarathonClaim, run: string): LaneFacts {
+  const kept = readReport(id);
+  const riskFound = kept?.run === run && typeof kept.report?.riskFound === "string" ? kept.report.riskFound : null;
+  let missingScenarios: string[] = [];
+  if (claimLane(claim) === "light") {
+    try {
+      const story = e.storiesById().get(id);
+      if (story && d.isDomain(story.meta)) missingScenarios = e.scenarioCoverage(story).missing;
+    } catch {
+      // an unreadable backlog is verify.ts's to report
+    }
+  }
+  return { riskFound, missingScenarios };
+}
+
+/** The reviewers still to run for the claim's lane: those of the lane without a recorded review. */
+export function reviewersToRun(claim: e.MarathonClaim): string[] {
+  const seen = new Set((claim.reviews ?? []).map((r) => r.agent));
+  return LANE_REVIEWERS[claimLane(claim)].filter((agent) => !seen.has(agent));
+}
+
+export function mergeFacts(state: e.MarathonState, claim: e.MarathonClaim, storyStatus: string | null, id?: string): MergeFacts {
   const exists = branchExists(claim.branch);
   const v = e.readVerifyState();
   const target = `refs/heads/${state.integrationBranch}`;
@@ -971,6 +1046,7 @@ export function mergeFacts(state: e.MarathonState, claim: e.MarathonClaim, story
     verifyCoversMerge: covers,
     changedSinceVerify: covers ? lines(git("diff", "--name-only", v!.commit!, target)).filter((p) => !isBookkeepingPath(p)) : [],
     repoMapStale: repoMapStale(),
+    ...(id ? { lane: laneFacts(id, claim, state.run) } : {}),
   };
 }
 

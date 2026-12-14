@@ -39,7 +39,7 @@ unchanged code, commit it separately, and only then start the story's red test. 
 different behaviour than the story assumes is a finding – the story goes back to review, not the test to the
 expected value.
 
-This belongs to the domain lane; the fast lane skips it except for an explicit refactoring.
+This belongs to a domain story; a chore or task skips it except for an explicit refactoring.
 
 ## Rules of the loop
 

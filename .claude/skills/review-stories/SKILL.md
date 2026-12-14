@@ -28,7 +28,8 @@ agent does not approve on their behalf.
    aggregate, events that are not exactly what the command produces, a missing `Given/When/Then`, more than 4
    scenarios, duplicate titles, a broken reference. Do not weaken a check to get green – if the model is missing the
    event or aggregate, fix `docs/domain/events.yaml` (event-storming/domain-model skill) first.
-3. **Warnings that matter**: a `ui: true` story with no empty/rejection case, a legacy `type: story`, a scenario that
+3. **Warnings that matter**: a story without a `risk` (set it by *Risk decides the lane* in the `user-stories`
+   skill), a `ui: true` story with no empty/rejection case, a legacy `type: story`, a scenario that
    reads like a UX guideline restated. Fix what is clearly right; leave the rest as a note in the review summary.
    This is not a second discovery – adopt nothing that changes a decision from the grilling without asking.
 4. **Research gate**: run
@@ -50,8 +51,9 @@ agent does not approve on their behalf.
    ```
 
    The script validates the file and refuses on any lint error.
-7. **The user approves** – present one short table (ID, title, type, command/aggregate, scenario count, warnings) and
-   ask for approval. On approval:
+7. **The user approves** – present one short table (ID, title, type, risk and the lane it gives – `## Lane` of
+   `story-context.ts ST-NNN` – command/aggregate, scenario count, warnings) and ask for approval; the approval is
+   also the approval of the lane. On approval:
 
    ```bash
    node .claude/skills/implement/scripts/story-status.ts ST-NNN ready

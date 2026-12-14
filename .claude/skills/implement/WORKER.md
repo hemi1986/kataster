@@ -13,7 +13,7 @@ build it on the story branch up to a green verify and end with a **report**; you
 | Subagents | none | starts the reviewers on the worker's branch |
 
 You start no subagent, task or child session – reviewers and `ux-designer` are the orchestrator's, also where the
-harness would let you. `--fast` works as in the manual mode; `--prototype` is a user's verdict: report `blocked`.
+harness would let you. `--prototype` is a user's verdict: report `blocked`.
 
 ## 1. Start the pass
 
@@ -31,11 +31,11 @@ orchestrator's.
 - `PASS continuation` → the branch exists (findings came back, a decision was made, or a pass was cut off). **The
   branch is the memory**, not this session: step 1.3 again, read `git log <base>..HEAD`, the files under `REVIEWS` and
   the task. Then:
-  - **Findings** → step 6 with its markers: fix the findings the task names, each in its own commit. A finding of
-    the review files that the task leaves out is noted for the user – leave the code as it is.
+  - **Findings** → step 6 with its markers: fix the findings the task names, each in its own commit. What the
+    review files hold beyond them is noted for the user – leave that code as it is.
   - A **decided default** (*decided: reject with the existing `invalid` path*) is a finding with its fix named:
-    build it, list it `fixed`. It is never `blocked` and never one of your `decisions`. You decide no question on
-    your own – a raw question with no default is `open`.
+    build it, list it `fixed` – never `blocked`, never one of your `decisions`. A raw question with no default is
+    `open`.
   - Every finding of the task goes into `findings` as `fixed`, `skipped` (say why) or `open`; one without a
     recommended option or decided default, or too large for this story, is `open` with an `openQuestions` entry –
     the pass ends `blocked`.
@@ -46,7 +46,7 @@ orchestrator's.
 
 ## 2. Build
 
-Steps 1.3 to 4 as in `SKILL.md`, lane by lane, same phase markers (`fixes` on a continuation). Step 4 is your only
+Steps 1.3 to 4 as in `SKILL.md`, by the story's type, same phase markers (`fixes` on a continuation). Step 4 is your only
 gate: the quick gate at turn end runs for a main session, not for a subagent. Wherever a step says *stop*, *ask* or
 *tell the user*, the pass ends with a report:
 
@@ -81,6 +81,10 @@ does not own is the pass `blocked`, naming the blocker. Reviewers tag them `merg
 and `worker.ts report` refuses a decision or skipped finding that carries one. One that merely reads like it is a `⚠`
 warning (`lib/merge-blockers.ts`): look again – fix it if it is one, else leave it for the run's summary.
 
+**A risk the story does not name goes into `riskFound`.** The lane under `## Lane` is `fast` or `light`, and the
+change touches authorization, input handling, a migration or security headers: finish the story and name what it
+touches in `riskFound` – the orchestrator reviews it in the full lane.
+
 The repository map (`repo-map.ts`, the advisory step of `verify.ts`) and its `AGENTS.md` block are the orchestrator's.
 **Proposals instead of edits:** a word the story uses and `CONTEXT.md` lacks goes into `newTerms`, a decision that
 deserves an ADR into `adrProposals`; when the code depends on one nobody approved, it is also an `openQuestions` entry
@@ -101,7 +105,8 @@ Claude Code in `dontAsk` mode, the mode an unattended run uses:
   "newTerms":      [{ "term": "<word>", "meaning": "<what it means here>" }],
   "adrProposals":  [{ "title": "<decision>", "why": "<what depends on it, the options>" }],
   "decisions":     [{ "question": "<the technical detail that was open>", "decision": "<the default you built>", "why": "<the convention or code it follows, why it is safe>" }],
-  "openQuestions": [{ "question": "<what has to be decided, with the options>", "kind": "domain|technical" }]
+  "openQuestions": [{ "question": "<what has to be decided, with the options>", "kind": "domain|technical" }],
+  "riskFound":     "<what the change touches that a fast or light lane does not cover – leave out when nothing>"
 }
 ```
 

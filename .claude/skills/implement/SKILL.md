@@ -1,19 +1,19 @@
 ---
 name: implement
-description: Engineering workflow – implements one story from docs/stories/ on its own branch, verifies, reviews scaled to the diff, refactors and hands the pull request to the user; `type: chore`/`task` (or `--fast`) takes the fast lane without Gherkin matching or formal reviews; `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` builds one given story for an orchestrator up to a green verify and returns a report instead of asking.
+description: Engineering workflow – implements one story from docs/stories/ on its own branch, verifies, reviews in the lane the story's `type` and `risk` give it, refactors and hands the pull request to the user; `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` builds one given story for an orchestrator up to a green verify and returns a report instead of asking.
 disable-model-invocation: true
-argument-hint: "[ST-NNN – empty = next ready story] [--fast] [--prototype[=ui|logic]] | --worker ST-NNN --base <branch>"
+argument-hint: "[ST-NNN – empty = next ready story] [--prototype[=ui|logic]] | --worker ST-NNN --base <branch>"
 ---
 
 # Implement a Story
 
 Story: the arguments from the invocation (empty → `node .claude/skills/implement/scripts/next-story.ts`; a story
-already `in-progress` is finished first). `--fast` and `--prototype[=ui|logic]` are flags, not the story ID: strip
-them before resolving the story.
+already `in-progress` is finished first). `--prototype[=ui|logic]` is a flag, not the story ID: strip it before
+resolving the story.
 
-The main session writes the code; subagents only review, and only in the full domain lane. The user's one checkpoint
+The main session writes the code; subagents only review, as the story's lane says. The user's one checkpoint
 is the **merge** (step 7). Everything before it runs without asking – a `ready` story is built up to the pull request,
-and the acceptance tester accepts the story, not the user – unless the story is wrong (*When the story is wrong*), a
+and its lane accepts the story, not the user – unless the story is wrong (*When the story is wrong*), a
 seam is missing from the catalog (step 2), or the user asked for a prototype (step 1b – the verdict is theirs).
 
 **Cases.** This file is the normal path; read the file of your case when you get there (in
@@ -23,21 +23,29 @@ seam is missing from the catalog (step 2), or the user asked for a prototype (st
 |---|---|
 | `--worker ST-NNN --base <branch>`: this session is an orchestrator's **worker**; it replaces steps 1.1, 1.2, 1b, 5, 7, 8 and every question to the user. Without `--worker`, `WORKER.md` does not apply | `WORKER.md`, right after this file |
 | `--prototype`, or the user asks for one (step 1b) | `PROTOTYPE.md`, before step 2 |
-| Step 5 in the domain lane (an orchestrator once per run) | `REVIEW.md`, at step 5 |
+| Step 5 in the light or full lane (an orchestrator once per run) | `REVIEW.md`, at step 5 |
 | Steps 7 and 8, manual mode | `FINISH.md`, after step 6 |
 | `type: spike` | `SPIKE.md`, before starting |
 | A foundation story – the first stories, which set up the tooling | `FOUNDATION.md`, before step 2 |
 
-## Two lanes
+## Type and lane
 
-| Lane | Stories | What changes |
+The story's **type** decides how it is built, its **lane** how it is reviewed. Both are read from the story.
+
+| Type | Built |
+|---|---|
+| `domain` (legacy `story`), and what is neither chore nor task | TDD per Gherkin scenario, scenario ↔ test traceability |
+| `chore`, `task` | implement → lint, type check, unit tests; the checklist is the acceptance, no Gherkin matching |
+
+| Lane | Stories | Review (step 5) |
 |---|---|---|
-| **Domain** (default) | `type: domain` (legacy `story`) | TDD per Gherkin scenario, scenario ↔ test traceability, diff-scaled review, acceptance tester's verdict |
-| **Fast** | `type: chore`, `type: task`, or `--fast` on such a story | branch → implement → lint/typecheck/unit tests → verify → PR; no Gherkin matching, no formal review pass, the user merges |
+| **fast** | `chore`, `task` with `risk: low` | none – the gate is step 4 and the user's merge |
+| **light** | `chore`, `task` with any other risk; `domain` with `risk: low` | `code-reviewer` alone; `check-scenarios.ts` stands in for the acceptance tester |
+| **full** | everything else | `code-reviewer` and `acceptance-tester` |
 
-`--fast` on a `type: domain` story is ignored: the story has a command and scenarios, so it takes the domain lane.
-If a "chore" turns out to touch a command, a migration or authorization, stop and say so – risk decides the lane,
-not the label.
+The lane is the line under `## Lane` in the context pack. A story in the fast or light lane whose change turns out
+to touch authorization, input handling, a migration or security headers has the wrong risk: say so and take the
+full lane.
 
 Engineering conventions: `docs/engineering/conventions.md` – `node .claude/skills/domain-model/scripts/q.ts conventions` lists its sections;
 read those for what the story builds (module layout, commands and read models, the **seam catalog**). Project profile: `.claude/project.json` – default branch, code roots, commands,
@@ -65,14 +73,13 @@ instead). A skipped step gets no marker. Commit `docs/stories/metrics/` with the
 4. `git switch -c <branch>` – the name under `## Branch` in the context pack (the story's file name, in the pattern
    `repo.storyBranch` of the profile) – then `node .claude/skills/implement/scripts/story-status.ts ST-NNN in-progress`,
    mark `kontext end` and commit `ST-NNN: start`.
-5. **Pick the lane** and say it in one line: fast lane for `chore`/`task`, domain lane otherwise. The fast lane is
-   a shortcut for non-domain work, never a way to skip a risk review.
+5. **Read the lane** under `## Lane` in the context pack and say it in one line.
 
 ## 2. Test plan
 
 Mark `testplan start` before and `testplan end` after the plan.
 
-**Domain lane.** Call the `skill` tool for `tdd` (and `codebase-design` when a new module or interface is involved).
+**Domain story.** Call the `skill` tool for `tdd` (and `codebase-design` when a new module or interface is involved).
 Show one table and go on to step 3 without waiting:
 
 | Scenario (exact test title) | Seam | Test type | Test file |
@@ -85,11 +92,11 @@ Show one table and go on to step 3 without waiting:
 
 Seams from the catalog are the "confirmed seams" the tdd skill requires.
 
-**Fast lane.** No scenario table. Name the files or packages you will touch and the unit/integration tests that
+**Chore or task.** No scenario table. Name the files or packages you will touch and the unit/integration tests that
 cover them; the story's checklist is the acceptance. If it already has scenarios, keep them as a sanity check but do
 not create `ST-NNN:` test titles.
 
-## 2a. Characterization net (domain lane, existing behaviour)
+## 2a. Characterization net (domain story, existing behaviour)
 
 Before the first red test, find out whether the affected paths already have a net (mark `characterization start`
 before the check, `characterization end` after the last characterization commit):
@@ -116,14 +123,14 @@ add a row to `docs/stories/OPEN_QUESTIONS.md`, and send it back with
 
 No test runner in the repository: stop and report it – setting one up is its own `task` story.
 
-**Fast lane:** skip this step, except for a refactoring (the task says behaviour stays unchanged, or the story has the
+**Chore or task:** skip this step, except for a refactoring (the task says behaviour stays unchanged, or the story has the
 label `refactor`): write the characterization net first; a refactor without one is a rewrite.
 
-## 3. Red → green (domain) / implement (fast)
+## 3. Red → green (domain story) / implement (chore, task)
 
 Mark `implementierung start` before the first test or change, `implementierung end` after the last green commit.
 
-**Domain lane:**
+**Domain story:**
 - Per row: write the test (title exactly `ST-NNN: <scenario title>`), see it fail for the right reason, write the
   minimal code to pass, see it green. Commit: `ST-NNN: <scenario title>`.
 - Domain IDs in the code: commands, events, read models and policies carry their ID from `events.yaml`
@@ -132,14 +139,14 @@ Mark `implementierung start` before the first test or change, `implementierung e
 - Never weaken or delete an existing test to get green. If a test from an earlier story blocks you, its story and
   this one contradict each other → *When the story is wrong*.
 
-**Fast lane:**
+**Chore or task:**
 - Implement the task, keep the change as small as the checklist says, add or update unit tests where it can break
   behaviour. No test-title matching, no scenario traceability.
 - Tick each checklist item in the story file as it becomes true (`- [x] …`).
 - If the work turns into domain behaviour (a new/changed command, event or invariant), stop: the story is the wrong
   type. Send it back to `review` as a `domain` story instead of deciding it in code.
 
-**Both lanes** – hooks format and lint after every write and run the quick gate (type check + related tests) before
+**Both** – hooks format and lint after every write and run the quick gate (type check + related tests) before
 you finish a turn. In a monorepo, run the affected set of the packages you touched before the full gate:
 `node .claude/skills/implement/scripts/affected.ts --changed <files>` (or `--base <defaultBranch>`), then execute the
 printed command; it follows shared-library dependents, `verify.ts` still runs everything at the end.
@@ -153,13 +160,11 @@ The full `--e2e` run happens **once, before the push**. During red → green run
 after the refactor (step 6) run `verify.ts` without `--e2e` plus the specs the refactor touched – CI runs every
 browser test on the pull request anyway (check `e2e`).
 
-## 5. Review (domain lane only)
+## 5. Review (light and full lane)
 
-**Fast lane: skip this step.** No `code-reviewer`, no `acceptance-tester`, no review file. The gate is step 4 plus
-the user's merge. If the diff touches authorization, input handling, a migration or security headers, say so and offer
-the normal review anyway – the lane follows the risk, not the label.
+**Fast lane: skip this step.** No reviewer, no review file. The gate is step 4 plus the user's merge.
 
-**Domain lane:** read `REVIEW.md` (light and normal lane, scaled to the diff; how reviews are recorded).
+**Light and full lane:** read `REVIEW.md` (who reviews in which lane; how reviews are recorded).
 
 ## 6. Refactor
 Mark `fixes start` before the first fix and `fixes end` after the last green run of this step.
@@ -184,7 +189,7 @@ Mark `fixes start` before the first fix and `fixes end` after the last green run
 
 ## 7. Done, acceptance and merge – 8. Wrap-up
 
-Read `FINISH.md`: acceptance, `story-status.ts … done`, the pull request, the user's merge, the wrap-up – both lanes.
+Read `FINISH.md`: acceptance, `story-status.ts … done`, the pull request, the user's merge, the wrap-up – every story.
 
 ## When the story is wrong
 Never guess. When a scenario contradicts another story, a rule or an ADR, can't be tested as written, or leaves a

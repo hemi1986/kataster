@@ -448,7 +448,7 @@ test("renderSummary: merged stories, escalations with their reasons, open questi
   assert.match(text, /^# Marathon 2026-11-26$/m);
   assert.match(text, /`marathon\/2026-11-26` → `main` .* \*\*1 merged\*\*, 1 escalated, 1 failed/);
   assert.match(text, /\*\*Why the run ended:\*\* no story is ready/);
-  assert.match(text, /\| ST-001 \| Set up CI \| tech-task \| 1 \| acceptance-tester: accepted with remarks \(0B 0M 1m 0Q\) \|/);
+  assert.match(text, /\| ST-001 \| Set up CI \| tech-task \| – \| 1 \| acceptance-tester: accepted with remarks \(0B 0M 1m 0Q\) \|/);
   assert.match(text, /- ST-001: ADR 0007 proposed: queue/);
   assert.match(text, /- \*\*ST-002 – Send the reminder\*\* – blocked: no seam for the mailer\n {2}- branch `st-002-demo` \(local, not merged\) · 1 pass\(es\)/);
   assert.match(text, /## Failed passes\n\n- \*\*ST-003\*\* – the worker returned no report/);
@@ -540,8 +540,8 @@ function write(dir, path, content) {
   writeFileSync(join(dir, path), content, "utf8");
 }
 
-const storyText = (id, status, { type = "chore", extra = "" } = {}) =>
-  `---\nid: ${id}\ntitle: Demo ${id}\ntype: ${type}\nstatus: ${status}\npriority: should\nsize: S\n${extra}---\n\n## Task\nTidy up.\n\n## Acceptance Criteria\n\n- [x] Tidied\n`;
+const storyText = (id, status, { type = "chore", extra = "", risk = "low" } = {}) =>
+  `---\nid: ${id}\ntitle: Demo ${id}\ntype: ${type}\nstatus: ${status}\npriority: should\nsize: S\n${risk ? `risk: ${risk}\n` : ""}${extra}---\n\n## Task\nTidy up.\n\n## Acceptance Criteria\n\n- [x] Tidied\n`;
 const storyPath = (id) => `docs/stories/${id}-demo.md`;
 
 /** An installed project on `main` with ST-001 … ST-003 `ready` and committed. */
@@ -682,7 +682,7 @@ test("claim: the planned story only, on the integration branch, one at a time", 
 
   const r = ok(ms(dir, ["claim", "st-001"]));
   assert.match(r.out, /CLAIMED {6}ST-001 on st-001-demo – pass 1/);
-  assert.deepEqual(readState(dir).claims["ST-001"], { branch: "st-001-demo", start: T0, attempts: 1, type: "chore", phase: "worker", passStart: T0, reviews: [] });
+  assert.deepEqual(readState(dir).claims["ST-001"], { branch: "st-001-demo", start: T0, attempts: 1, type: "chore", lane: "fast", phase: "worker", passStart: T0, reviews: [] });
 
   const serial = ms(dir, ["claim", "ST-002"]);
   assert.equal(serial.code, 1);
@@ -781,6 +781,71 @@ test("review counts the tagged merge blockers of the review file and warns about
   const refusedTagged = ms(dir, ["merge-check", "ST-001", "--details", "-"], { input: tagged });
   assert.equal(refusedTagged.code, 1);
   assert.match(refusedTagged.out, /openQuestions\[0\] \(server-error\)/);
+});
+
+test("lanes: the claim keeps the story's lane, the merge gate asks for its reviewers, a risk the worker found raises it", () => {
+  const domain = (status) =>
+    `---\nid: ST-002\ntitle: Demo ST-002\ntype: domain\nstatus: ${status}\npriority: should\nsize: S\nrisk: low\n---\n\n## Acceptance Criteria\n\nScenario: Order is placed\n  Given a cart\n  When I order\n  Then it is placed\n`;
+  const dir = mkdtempSync(join(tmpdir(), "kataster-marathon-lane-"));
+  write(dir, "package.json", JSON.stringify({ name: "shop" }));
+  write(dir, storyPath("ST-001"), storyText("ST-001", "ready", { risk: "" }));
+  write(dir, storyPath("ST-002"), domain("ready"));
+  ok({ code: spawnSync(process.execPath, [cli, "init", dir, "--yes", "--no-install"], { cwd: dir, encoding: "utf8" }).status, out: "init" });
+  mkdirSync(join(dir, ".claude", "node_modules"), { recursive: true });
+  cpSync(yamlSource, join(dir, ".claude", "node_modules", "yaml"), { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "base");
+  ok(ms(dir, ["start-run"]));
+  assert.match(planner(dir).out, /NEXT {9}ST-001 – Demo ST-001 \[chore, S, light lane\]/);
+
+  // A chore without a risk is not fast: the code reviewer looks at it.
+  let r = ok(ms(dir, ["claim", "ST-001"]));
+  assert.match(r.out, /LANE {9}light – code-reviewer \(type chore, no risk set – counts as medium\)/);
+  assert.equal(readState(dir).claims["ST-001"].lane, "light");
+  git(dir, "switch", "-q", "-c", "st-001-demo");
+  write(dir, storyPath("ST-001"), storyText("ST-001", "in-progress", { risk: "" }));
+  git(dir, "commit", "-q", "-am", "ST-001: tidy up");
+  r = ok(ms(dir, ["lane", "ST-001"]));
+  assert.match(r.out, /LANE {9}ST-001 light\n/);
+  assert.match(r.out, /REVIEWERS {4}code-reviewer – start it; no acceptance-tester: merge-check checks the scenario ↔ test traceability/);
+  let refused = ms(dir, ["merge-check", "ST-001"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /the light lane needs the code-reviewer – no review of it is recorded/);
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge"], { now: T1 }));
+  assert.match(ok(ms(dir, ["merge-check", "ST-001"])).out, /MERGE-CHECK/);
+  assert.match(ok(ms(dir, ["lane", "ST-001"])).out, /REVIEWERS {4}none left to start – follow the NEXT of the last review/);
+
+  // The worker's report names a risk the story does not: the lane is raised, and the gate asks for the acceptance tester.
+  write(dir, ".claude/state/marathon-reports/ST-001.json", JSON.stringify({ run: "2026-11-26", story: "ST-001", pass: 1, caller: null, at: T1, head: "abc", result: "ready-for-review", report: { riskFound: "the change touches the session check" } }));
+  refused = ms(dir, ["merge-check", "ST-001"]);
+  assert.match(refused.out, /the worker found a risk the story's lane \(light\) does not cover – the change touches the session check: raise it with `lane ST-001`/);
+  r = ok(ms(dir, ["lane", "ST-001"]));
+  assert.match(r.out, /LANE {9}ST-001 full – raised: the change touches the session check/);
+  assert.match(r.out, /RAISED {7}from light – the change touches the session check/);
+  assert.match(r.out, /REVIEWERS {4}acceptance-tester – start it/);
+  assert.equal(readState(dir).claims["ST-001"].phase, "review", "the merge waits for the missing reviewer");
+  assert.match(ms(dir, ["merge-check", "ST-001"]).out, /a story in the full lane \(chore\) is merged only after the acceptance-tester accepted it/);
+  assert.match(ok(ms(dir, ["status"])).out, /CLAIMED {6}ST-001 on st-001-demo – pass 1, review, full lane, 1 review\(s\)/);
+  // A lane is never lowered, and raising it twice changes nothing.
+  assert.doesNotMatch(ok(ms(dir, ["lane", "ST-001", "--raise", "again"])).out, /RAISED/);
+  ok(ms(dir, ["release", "ST-001"]));
+
+  // A low-risk domain story: the code reviewer alone – its scenario without a test stops the merge instead of an acceptance tester.
+  git(dir, "switch", "-q", BRANCH);
+  write(dir, storyPath("ST-001"), storyText("ST-001", "done", { risk: "" }));
+  git(dir, "commit", "-q", "-am", "ST-001 out of the way");
+  r = ok(ms(dir, ["claim", "ST-002"]));
+  assert.match(r.out, /LANE {9}light – code-reviewer \(type domain, risk low\)/);
+  git(dir, "switch", "-q", "-c", "st-002-demo");
+  write(dir, storyPath("ST-002"), domain("in-progress"));
+  git(dir, "commit", "-q", "-am", "ST-002: start");
+  ok(ms(dir, ["review", "ST-002", "code-reviewer", "--verdict", "ready-to-merge"], { now: T1 }));
+  refused = ms(dir, ["merge-check", "ST-002"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /scenarios without their test \(check-scenarios\.ts ST-002\): "Order is placed" – in the light lane this check is the acceptance/);
+  write(dir, "src/order.test.ts", 'test("ST-002: Order is placed", () => {});\n');
+  assert.match(ok(ms(dir, ["merge-check", "ST-002"])).out, /MERGE-CHECK/);
 });
 
 test("re-review on the command line: a new merge blocker gets the second pass, one marked `still open` escalates", () => {
@@ -1070,10 +1135,12 @@ test("the foundation gate ends the run between the foundation tasks and the firs
   verified(dir);
   write(dir, storyPath("ST-001"), storyText("ST-001", "done", { type: "tech-task" }));
   git(dir, "commit", "-q", "-am", "ST-001: done");
-  // A tech task takes the full lane: no merge without the acceptance tester.
+  // A tech task takes the full lane whatever its risk: no merge without both reviewers.
   const unreviewed = ms(dir, ["result", "ST-001", "merged"]);
   assert.equal(unreviewed.code, 1);
-  assert.match(unreviewed.out, /a tech-task story is merged only after the acceptance-tester accepted it/);
+  assert.match(unreviewed.out, /the full lane needs the code-reviewer/);
+  assert.match(unreviewed.out, /a story in the full lane \(tech-task\) is merged only after the acceptance-tester accepted it/);
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge"]));
   ok(ms(dir, ["review", "ST-001", "acceptance-tester", "--verdict", "accepted"]));
   ok(ms(dir, ["result", "ST-001", "merged"]));
   const gate = ms(dir, ["claim", "ST-002"]);

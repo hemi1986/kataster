@@ -235,16 +235,21 @@ export interface WorkerDetails {
   decisions: { question: string; decision: string; why: string }[];
   /** Review findings of a continuation pass and what became of them. */
   findings: { finding: string; action: "fixed" | "skipped" | "open" }[];
+  /**
+   * What the change touches that the story's `risk` does not cover – authorization, input handling, a migration,
+   * security headers. Empty when nothing. The orchestrator reviews such a story in the full lane (`lib/lane.ts`).
+   */
+  riskFound: string;
 }
 
-const DETAIL_KEYS = ["reason", "newTerms", "adrProposals", "openQuestions", "decisions", "findings"];
+const DETAIL_KEYS = ["reason", "newTerms", "adrProposals", "openQuestions", "decisions", "findings", "riskFound"];
 const QUESTION_KINDS = ["domain", "technical"];
 const FINDING_ACTIONS = ["fixed", "skipped", "open"];
 
 /** Parses the worker's part of the report. Unknown keys and incomplete items are errors, not silently dropped. */
 export function parseDetails(raw: unknown): { details: WorkerDetails; errors: string[] } {
   const errors: string[] = [];
-  const details: WorkerDetails = { reason: "", newTerms: [], adrProposals: [], openQuestions: [], decisions: [], findings: [] };
+  const details: WorkerDetails = { reason: "", newTerms: [], adrProposals: [], openQuestions: [], decisions: [], findings: [], riskFound: "" };
   if (raw === undefined || raw === null) return { details, errors };
   if (typeof raw !== "object" || Array.isArray(raw)) return { details, errors: ["the details must be a JSON object"] };
   const obj = raw as Record<string, unknown>;
@@ -252,6 +257,10 @@ export function parseDetails(raw: unknown): { details: WorkerDetails; errors: st
   if (obj.reason !== undefined) {
     if (typeof obj.reason === "string") details.reason = obj.reason.trim();
     else errors.push("reason must be a string");
+  }
+  if (obj.riskFound !== undefined && obj.riskFound !== null) {
+    if (typeof obj.riskFound === "string") details.riskFound = obj.riskFound.trim();
+    else errors.push("riskFound must be a string: what the change touches that the story's risk does not cover");
   }
   const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
   const items = (key: keyof WorkerDetails, required: string[], check?: (item: Record<string, unknown>, where: string) => void): void => {
@@ -366,5 +375,6 @@ export function buildReport(f: WorkerFacts, result: WorkerResult, details: Worke
     adrProposals: details.adrProposals,
     openQuestions: details.openQuestions,
     decisions: details.decisions,
+    ...(details.riskFound ? { riskFound: details.riskFound } : {}),
   };
 }

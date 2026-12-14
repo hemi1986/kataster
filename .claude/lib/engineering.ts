@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, dirname, extname, join } from "node:path";
 import { glossaryPaths } from "./config.ts";
 import * as d from "./discovery.ts";
+import { isLane, type Lane, LANES } from "./lane.ts";
 import * as research from "./research.ts";
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : []);
@@ -271,6 +272,14 @@ export interface MarathonClaim {
   resumed?: number;
   /** The story's `type` – the foundation gate needs it after the story left the backlog's `ready`. */
   type?: string;
+  /**
+   * The story's lane (`lib/lane.ts`), read from its `type` and `risk` when it was claimed; `marathon-state.ts lane`
+   * raises it to `full` when the worker found a risk the story does not name – never lowers it. Missing in claims
+   * from before lanes: those are judged by their type.
+   */
+  lane?: Lane;
+  /** Why the lane was raised to `full`. */
+  laneRaised?: string;
   phase?: MarathonPhase;
   /** ISO time the current worker pass started; reviews recorded after it form the current round. */
   passStart?: string;
@@ -301,6 +310,7 @@ export interface MarathonResult {
   /** Passes that only went on with one that was cut off (see `MarathonClaim.resumed`). */
   resumed?: number;
   type?: string;
+  lane?: Lane;
   reason?: string;
   /** `failed` only: passes of the story that ended without a result, including this one. */
   failures?: number;
@@ -385,6 +395,7 @@ export function marathonStateErrors(raw: unknown): string[] {
     for (const [id, c] of Object.entries(raw.claims)) {
       if (!obj(c) || !str(c.branch) || !str(c.start) || !count(c.attempts)) errs.push(`claim ${id} needs branch, start and attempts`);
       else if (c.phase !== undefined && !(MARATHON_PHASES as readonly unknown[]).includes(c.phase)) errs.push(`claim ${id}: phase must be ${MARATHON_PHASES.join(", ")}`);
+      else if (c.lane !== undefined && !isLane(c.lane)) errs.push(`claim ${id}: lane must be ${LANES.join(", ")}`);
       else if (!reviews(c.reviews)) errs.push(`claim ${id}: every review needs agent, verdict, at and the four counts`);
       else if (c.minorPass !== undefined && typeof c.minorPass !== "boolean") errs.push(`claim ${id}: minorPass must be true or false`);
       else if (c.fixPasses !== undefined && !count(c.fixPasses)) errs.push(`claim ${id}: fixPasses must be a whole number ≥ 0`);

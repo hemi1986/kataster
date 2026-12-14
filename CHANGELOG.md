@@ -29,6 +29,27 @@ escalated at once, although the fix was small and clear.
   needs one after them escalates it. `claim --continue` refuses a pass the reviews do not give.
 - This replaces "`not accepted` twice": a second `not accepted` for a new gap gets the second pass.
 
+**The lane belongs to the spec.** Which reviewers a story got was picked from its diff – in a marathon by the
+orchestrator, which reviewed a catalog task like a command.
+
+- A story's lane is read from its `type` and `risk` (`lib/lane.ts`): **fast** – `chore`/`task` with `risk: low`, no
+  review; **light** – `chore`/`task` with any other risk and `domain` with `risk: low`: the code reviewer alone, the
+  scenario ↔ test traceability of `check-scenarios.ts` in place of the acceptance tester; **full** – everything
+  else, both reviewers. A missing `risk` counts as `medium`; a research-gate label (`security`, `auth`, …) outranks
+  `low`. `tech-task` and `spike` stay in the full lane.
+- The context pack prints the lane (`## Lane`), `marathon-plan.ts` and `claim` show it, `marathon-state.ts lane
+  ST-NNN` names the reviewers to start, and `merge-check` / `result … merged` refuse a merge without the lane's
+  reviews – in the light lane also a scenario without its test. The full lane now needs the code reviewer as well.
+- A lane only goes up: a worker that finds its change touching authorization, input handling, a migration or
+  security headers reports `riskFound`, and `lane` raises the story to the full lane.
+- The spec linter warns about a story that is still being written without a `risk`, and about `risk: low` next to a
+  gate label. `/review-stories` shows risk and lane when the user approves.
+- The diff-picked light lane (acceptance tester only) and `/implement --fast` are gone.
+
+**Upgrade.** A `chore` or `task` without `risk` used to run without a review and is now reviewed by the code
+reviewer (light lane): set `risk: low` on the ones that should stay fast. `risk: high` still asks for a research
+source, so the lane for "reviewed, no research" is `medium` or no `risk` at all.
+
 ## 0.13.1 – 2026-12-13
 
 A patch release: a marathon no longer runs the full `verify.ts` again after a merge that changed no code. Nothing to

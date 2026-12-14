@@ -419,3 +419,23 @@ test("a custom sentence pattern from the profile is accepted, an invalid one is 
   assert.notEqual(broken.code, 0);
   assert.match(broken.out, /stories\.sentencePattern is not a valid regular expression/);
 });
+
+test("the linter asks for a risk while a story is written, and warns when a gate label contradicts risk: low", () => {
+  const dir = setup(story(scenarios(2)));
+  let result = lint(dir, ["ST-001"]);
+  assert.equal(result.code, 0, result.out);
+  assert.match(result.out, /WARNING .*no 'risk' – it decides the review lane: low, medium or high\. Without it the story counts as medium \(full lane\)/);
+
+  write(dir, "docs/stories/ST-001-place-order.md", story(scenarios(2), "risk: low\n"));
+  result = lint(dir, ["ST-001"]);
+  assert.doesNotMatch(result.out, /risk/);
+
+  write(dir, "docs/stories/ST-001-place-order.md", story(scenarios(2), "risk: low\nlabels: [security]\nsources: [https://example.test/spec]\n"));
+  result = lint(dir, ["ST-001"]);
+  assert.equal(result.code, 0, result.out);
+  assert.match(result.out, /WARNING .*'risk: low' with label 'security' – a gated story is never low: it takes the full lane/);
+
+  // A story that is approved or built keeps quiet: its lane is settled.
+  write(dir, "docs/stories/ST-001-place-order.md", story(scenarios(2)).replace("status: review", "status: done"));
+  assert.doesNotMatch(lint(dir, ["ST-001"]).out, /no 'risk'/);
+});

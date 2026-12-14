@@ -41,7 +41,8 @@ const USAGE = `Usage:
                        "adrProposals":  [{ "title": "…", "why": "…" }],
                        "openQuestions": [{ "question": "…", "kind": "domain|technical" }],
                        "decisions":     [{ "question": "…", "decision": "…", "why": "…" }],
-                       "findings":      [{ "finding": "…", "action": "fixed|skipped|open" }] }
+                       "findings":      [{ "finding": "…", "action": "fixed|skipped|open" }],
+                       "riskFound":     "what the change touches that the story's lane does not cover" }
                      Write it to a file (e.g. .kataster/details/ST-NNN-report.json) – a heredoc is refused
                      by Claude Code's dontAsk mode.
   --json             (start) machine-readable`;

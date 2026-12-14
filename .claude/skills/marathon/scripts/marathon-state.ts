@@ -11,6 +11,11 @@
  *   claim ST-NNN [--continue]
  *       Takes the planned story for a worker. `--continue` starts a further pass on a story that is claimed already.
  *       Exit 3 = the run has to stop (limit, budget, red verify, foundation gate, nothing planned).
+ *       The claim keeps the story's lane (lib/lane.ts) – from its `type` and `risk`, as the story is on the
+ *       integration branch.
+ *   lane ST-NNN [--raise <reason>]
+ *       Prints the claim's lane and the reviewers still to run. When the worker's report names a risk the story does
+ *       not (`riskFound`), or with `--raise`, the lane becomes `full` first – it is never lowered.
  *   review ST-NNN <agent> --verdict <verdict> [--blocker n] [--major n] [--minor n] [--question n]
  *       Records a review on the claim and in the story metrics, and prints what follows: fixes, merge or escalate.
  *       The triage: a worker gets blockers, majors, merge blockers and the minors whose severity cell in the review
@@ -22,7 +27,8 @@
  *       a finding that looks like one without the tag is a WARN line and goes into the summary, never blocking.
  *   merge-check ST-NNN [--details <file>|-]
  *       read-only: refuses (exit 1) while a reviewer's last review has a merge blocker or the details carry one as a
- *       decision or an open question, while the last round's findings wait for their fix pass, or while the details
+ *       decision or an open question, while a review of the claim's lane is missing (in the light lane: a scenario
+ *       without its test), while the last round's findings wait for their fix pass, or while the details
  *       leave a technical question open – run before `git merge`, so none of it reaches the integration branch.
  *   result ST-NNN merged|failed [--reason <text>] [--details <file>|-]
  *       Ends the claim. `merged` is checked against git and the last verify.ts run.
@@ -57,6 +63,7 @@ import * as m from "../../../lib/marathon.ts";
 import type { ReviewVerdict } from "../../../lib/metrics.ts";
 import { appendMarker, appendReview, callerMarker, collectPass, REVIEW_VERDICTS, stateDir } from "../../../lib/metrics.ts";
 import { ADOPT_STATE_FILE, emptyLease, leaseOf, readLease, readReport, reportFile, orchestratorError, runningRun, supersedeWorker, takeOrchestrator, type Lease } from "../../../lib/lease.ts";
+import { describeLane, storyLane } from "../../../lib/lane.ts";
 import { countTagged, untaggedFindings } from "../../../lib/merge-blockers.ts";
 import { countFixNow, countStillOpen, notedMinors } from "../../../lib/review-findings.ts";
 import { storyBranch, workerFacts } from "../../../lib/worker.ts";
@@ -79,6 +86,7 @@ function reviewFileMarks(id: string, agent: string): { tagged: number; possible:
 const USAGE = `Usage:
   ${SCRIPT} start-run [--base <branch>] [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>]
   ${SCRIPT} claim ST-NNN [--continue]
+  ${SCRIPT} lane ST-NNN [--raise <reason>]
   ${SCRIPT} review ST-NNN <agent> --verdict <verdict> [--blocker <n>] [--major <n>] [--minor <n>] [--question <n>]
   ${SCRIPT} merge-check ST-NNN [--details <file>|-]
   ${SCRIPT} result ST-NNN merged|failed [--reason <text>] [--details <file>|-]
@@ -108,7 +116,7 @@ if (command === "--help" || command === "-h") {
   console.log(USAGE);
   process.exit(0);
 }
-const COMMANDS = ["start-run", "claim", "review", "merge-check", "result", "escalate", "release", "resume", "finish", "status", "summary"];
+const COMMANDS = ["start-run", "claim", "lane", "review", "merge-check", "result", "escalate", "release", "resume", "finish", "status", "summary"];
 if (!command || !COMMANDS.includes(command)) {
   console.error(`${command ? `Unknown command: ${command}` : "No command given."}\n\n${USAGE}`);
   process.exit(2);
@@ -125,7 +133,7 @@ const refuse = (message: string): never => {
 
 // Positional words (an outcome, a reviewer) are taken out before the strict parser sees the rest.
 const words: string[] = [];
-const VALUE_OPTIONS = ["--base", "--max-stories", "--max-failures", "--budget-tokens", "--budget-usd", "--verdict", "--blocker", "--major", "--minor", "--question", "--reason", "--details", "--running", "--pr", "--out", "--caller"];
+const VALUE_OPTIONS = ["--base", "--max-stories", "--max-failures", "--budget-tokens", "--budget-usd", "--verdict", "--blocker", "--major", "--minor", "--question", "--reason", "--details", "--running", "--pr", "--out", "--caller", "--raise"];
 const argv: string[] = [];
 for (let i = 0; i < rest.length; i += 1) {
   const arg = rest[i];
@@ -357,11 +365,38 @@ try {
       if (stop) throw new m.MarathonStop(stop);
       const planned = wave.wave[0].story;
       if (d.storyId(planned) !== id) throw new m.MarathonError(`${id} is not the planned story – marathon-plan.ts says ${d.storyId(planned)}.`);
-      const next = m.applyClaim(state, { id, branch: storyBranch(planned.path), type: String(planned.meta.type ?? "") }, iso());
-      return { state: next, out: `${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts}` };
+      const lane = storyLane(planned.meta);
+      const next = m.applyClaim(state, { id, branch: storyBranch(planned.path), type: String(planned.meta.type ?? ""), lane: lane.lane }, iso());
+      return { state: next, out: `${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts}\n${"LANE".padEnd(12)} ${describeLane(lane)}` };
     });
     await orchestration(id, "start");
     say("CLAIMED", out);
+    process.exit(0);
+  }
+
+  // ---- lane -----------------------------------------------------------------
+  if (command === "lane") {
+    noWords();
+    const id = storyArg();
+    const out = await update((state) => {
+      const before = state.claims[id];
+      const reason = args.values.get("--raise") ?? (before ? m.laneFacts(id, before, state.run).riskFound : null);
+      const next = reason ? m.applyRaiseLane(state, id, reason) : state;
+      if (!next.claims[id]) throw new m.MarathonError(`${id} is not claimed.`);
+      return { state: next, out: { claim: next.claims[id], from: next === state ? null : m.claimLane(before), reason } };
+    });
+    const lane = m.claimLane(out.claim);
+    say("LANE", `${id} ${lane}${out.claim.laneRaised ? ` – raised: ${out.claim.laneRaised}` : ""}`);
+    if (out.from) say("RAISED", `from ${out.from} – ${out.reason}`);
+    const todo = m.reviewersToRun(out.claim);
+    say(
+      "REVIEWERS",
+      todo.length
+        ? `${todo.join(" and ")} – start ${todo.length > 1 ? "them in one message" : "it"}${lane === "light" ? "; no acceptance-tester: merge-check checks the scenario ↔ test traceability" : ""}`
+        : lane === "fast"
+          ? "none – the fast lane has no review: go on with the integration"
+          : "none left to start – follow the NEXT of the last review",
+    );
     process.exit(0);
   }
 
@@ -446,7 +481,7 @@ try {
       }
       const claim = state.claims[id];
       if (claim) {
-        const errs = m.mergeErrors(state, id, claim, m.mergeFacts(state, claim, workerFacts(id, state.integrationBranch).storyStatus), details);
+        const errs = m.mergeErrors(state, id, claim, m.mergeFacts(state, claim, workerFacts(id, state.integrationBranch).storyStatus, id), details);
         if (errs.length) throw new m.MarathonError(`${id} is not merged:\n${errs.map((x) => `  - ${x}`).join("\n")}`);
       }
       return { state: m.applyMerged(state, id, details, iso()), out: `${id} merged into ${state.integrationBranch}` };
@@ -569,11 +604,12 @@ try {
     noWords();
     const id = storyArg();
     const details = readDetails();
-    const claim = loaded().claims[id];
+    const checked = loaded();
+    const claim = checked.claims[id];
     if (!claim) throw new m.MarathonError(`${id} is not claimed – there is nothing to merge.`);
     const blockers = m.mergeBlockerErrors(id, claim, details);
     if (blockers.length) throw new m.MarathonError(`${id} is not merged – merge blockers:\n${blockers.map((x) => `  - ${x}`).join("\n")}`);
-    const open = m.openFindingErrors(id, claim, details);
+    const open = [...m.laneErrors(id, claim, m.laneFacts(id, claim, checked.run)), ...m.openFindingErrors(id, claim, details)];
     if (open.length) throw new m.MarathonError(`${id} is not merged:\n${open.map((x) => `  - ${x}`).join("\n")}`);
     say("MERGE-CHECK", `${id} – no merge blocker and no open finding in the reviews or the details: go on with the merge`);
     for (const x of m.mergeSuspects(claim.reviews, details)) say("POSSIBLE", `${x} – not tagged, does not block; the summary lists it under 'Possible merge blockers – please check'`);
@@ -627,7 +663,7 @@ try {
           `${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`}${l.budgetUsd !== null ? ` of $${l.budgetUsd.toFixed(2)}` : ""}`,
       );
     }
-    for (const [id, c] of Object.entries(state.claims)) say("CLAIMED", `${id} on ${c.branch} – pass ${c.attempts}, ${c.phase ?? "worker"}, ${(c.reviews ?? []).length} review(s)`);
+    for (const [id, c] of Object.entries(state.claims)) say("CLAIMED", `${id} on ${c.branch} – pass ${c.attempts}, ${c.phase ?? "worker"}, ${m.claimLane(c)} lane, ${(c.reviews ?? []).length} review(s)`);
     for (const x of state.escalations) say("ESCALATED", `${x.story} – ${x.reason}`);
     if (next.action === "claim") say("NEXT", `${next.story} – claim it`);
     if (next.action === "work") say("NEXT", `${next.story} – go on in its ${next.phase} step on ${next.branch}`);

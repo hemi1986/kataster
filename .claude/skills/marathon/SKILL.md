@@ -98,11 +98,15 @@ the user.
 
 ### 4. Reviews
 
-The checkout is on the story branch, where the worker left it. The lanes are those of `/implement`: read
-`.claude/skills/implement/REVIEW.md` once per run and pick the lane from the diff
-(`git diff --name-only <integration branch>...HEAD`). Nobody is there to be offered a review, so a fast-lane diff
-that touches authorization, input handling, a migration or security headers takes the normal lane; every other
-fast-lane story goes straight to step 5.
+The checkout is on the story branch, where the worker left it. Ask for the story's lane:
+
+```bash
+node .claude/skills/marathon/scripts/marathon-state.ts lane ST-NNN
+```
+
+`REVIEWERS` names who to start – nobody in the fast lane: step 5. The lane is read from the story's `type` and
+`risk`; `RAISED` means the worker's report named a risk the story does not, and the story is reviewed in the full
+lane. What each lane's reviewers get: `.claude/skills/implement/REVIEW.md`, once per run.
 
 Per reviewer:
 
@@ -167,8 +171,9 @@ Every sub-step is safe to repeat; after a resume skip what is already done.
 
 1. Write the details file of sub-step 6 now and check it before anything is merged:
    `node .claude/skills/marathon/scripts/marathon-state.ts merge-check ST-NNN --details .kataster/details/ST-NNN-merged.json`.
-   Refused → nothing is merged; it names what to do: a tagged merge blocker or a round's findings without their
-   fix pass → back to step 4 **`fixes`**; an open technical question → fix the details file (it is a note).
+   Refused → nothing is merged; it names what to do: a missing review of the lane → step 4; a scenario without
+   its test (light lane) → a fix pass with it; a tagged merge blocker or a round's findings without their fix pass →
+   back to step 4 **`fixes`**; an open technical question → fix the details file (it is a note).
    `POSSIBLE` lines do not refuse – they go into the summary for the user.
    Then `… story-metrics.ts mark ST-NNN integration start`, `git switch <integration branch>`,
    `git merge --no-ff <story branch> -m "Merge ST-NNN: <title>"`.
@@ -187,8 +192,8 @@ Every sub-step is safe to repeat; after a resume skip what is already done.
    (the merge may have added files or packages; it rewrites `docs/architecture/repo-map.*` and the generated block
    in `AGENTS.md` – bookkeeping, like the backlog), `mark ST-NNN integration end`,
    `node .claude/skills/metrics/scripts/story-metrics.ts collect`, then commit everything as `ST-NNN: done`.
-6. Record the merge – it is checked against git, the verify run, the reviews (a `domain`, `tech-task` or `spike`
-   story needs an accepting `acceptance-tester`; only `chore` and `task` are fast) and the repository map. The
+6. Record the merge – it is checked against git, the verify run, the reviews of the story's lane and the
+   repository map. The
    details file `.kataster/details/ST-NNN-merged.json` holds **this story's** notes, questions and decisions only –
    never those of a story that was escalated before it. A merge blocker is none of them: the gate refuses a
    decision or an open question tagged `merge-blocker: <kind>`, and an open merge blocker in a reviewer's last
