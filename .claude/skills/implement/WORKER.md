@@ -31,14 +31,14 @@ orchestrator's.
 - `PASS continuation` → the branch exists (findings came back, a decision was made, or a pass was cut off). **The
   branch is the memory**, not this session: step 1.3 again, read `git log <base>..HEAD`, the files under `REVIEWS` and
   the task. Then:
-  - **Findings** → step 6 with its markers: fix every finding the task hands you – blockers, majors, minors and
-    **decided defaults** – each in its own commit; the ones the orchestrator names as skipped you leave alone
-    (`skipped`, with its reason).
-  - A **decided default** (*decided: warn in QA, naming the field*) is a finding with its fix named: build it, list it
-    `fixed`. It is never `blocked` and never one of your `decisions`. You decide no question on your own – a raw
-    question with no default is `open`.
-  - Every finding goes into `findings` as `fixed`, `skipped` (say why) or `open`; one without a recommended option or
-    decided default, or too large for this story, is `open` with an `openQuestions` entry – the pass ends `blocked`.
+  - **Findings** → step 6 with its markers: fix the findings the task names, each in its own commit. A finding of
+    the review files that the task leaves out is noted for the user – leave the code as it is.
+  - A **decided default** (*decided: reject with the existing `invalid` path*) is a finding with its fix named:
+    build it, list it `fixed`. It is never `blocked` and never one of your `decisions`. You decide no question on
+    your own – a raw question with no default is `open`.
+  - Every finding of the task goes into `findings` as `fixed`, `skipped` (say why) or `open`; one without a
+    recommended option or decided default, or too large for this story, is `open` with an `openQuestions` entry –
+    the pass ends `blocked`.
   - **Unfinished work** (a `wip` commit, a scenario without its commit, a story still `ready`) → continue at the
     first step not done. Then step 4 again, with its own `verify` markers.
 

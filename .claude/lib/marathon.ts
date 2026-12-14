@@ -357,7 +357,7 @@ export function applyContinue(state: e.MarathonState, id: string, now: string): 
   claimOf(state, id);
   const next = clone(state);
   const claim = next.claims[id];
-  // A pass for minors and decided questions alone is the claim's only one – the next round with nothing else merges.
+  // A pass for `fix now` minors alone is the claim's only one – the next round with nothing else merges.
   if (claim.phase === "review" && reviewNext(claim).fix === "minor") claim.minorPass = true;
   claim.attempts += 1;
   claim.phase = "worker";
@@ -485,32 +485,27 @@ export function mergeErrors(state: e.MarathonState, id: string, claim: e.Maratho
   return errs;
 }
 
-/** Kinds of open question a merged story may leave for the user – a technical question is decided with a default. */
+/** Kinds of open question a merged story may leave for the user – anything else is a note or was a finding. */
 export const OPEN_QUESTION_KINDS = ["domain", "product"];
-const SKIPPED_NOTE = /^minor skipped\b/i;
-const SKIPPED_WITH_REASON = /^minor skipped\b.*\S.*\s[–-]\s+\S/i;
 
 /**
  * What the reviews and the details of a merge may not leave behind, apart from merge blockers: a round whose
- * findings still wait for their fix pass, a skipped minor without its reason, an open technical question. A finding
- * is fixed in the story or is a question only the user can answer – nothing waits for a follow-up story.
+ * findings still wait for their fix pass, and an open question that is no product or domain decision. A minor
+ * without the reviewer's `fix now` waits for nothing – it is noted for the user.
  */
 export function openFindingErrors(id: string, claim: e.MarathonClaim, details?: Details): string[] {
   const errs: string[] = [];
   const next = reviewNext(claim);
   if (next.action === "fixes") {
-    errs.push(`the last review round left findings for a worker – one fix pass with all of them first: claim ${id} --continue`);
+    errs.push(`the last review round left findings for a worker – their fix pass first: claim ${id} --continue`);
   }
   // A merge blocker that survived its fix pass is mergeBlockerErrors' to name.
   if (next.action === "escalate" && next.reason === "not-accepted") errs.push(`'not accepted' ${next.notAccepted} times – the story is escalated, not merged: escalate ${id}`);
-  (details?.notes ?? []).forEach((note, i) => {
-    if (SKIPPED_NOTE.test(note) && !SKIPPED_WITH_REASON.test(note)) errs.push(`notes[${i}] skips a minor without its reason – write it as "minor skipped: <finding> – <why the reviewer marks it not worth fixing>"`);
-  });
   (details?.openQuestions ?? []).forEach((q, i) => {
     if (!OPEN_QUESTION_KINDS.includes(q.kind)) {
       errs.push(
-        `openQuestions[${i}] is a ${q.kind} question – only a product or domain decision stays open: decide it with the ` +
-          `conservative default (a decision by the orchestrator) and hand it to a fix pass (claim ${id} --continue), or escalate the story`,
+        `openQuestions[${i}] is a ${q.kind} question – only a product or domain decision stays open for the user: ` +
+          `write it as a \`notes\` line ("question noted: <question> – <the reviewer's recommendation>"), or escalate the story when it cannot be merged without the answer`,
       );
     }
   });
@@ -561,6 +556,18 @@ export function mergeSuspects(reviews: readonly e.MarathonReview[] | undefined, 
   }).map(describeHit);
   return [...fromReviews, ...fromDetails];
 }
+
+/** The minors each reviewer's last review notes without `fix now` – for the summary, one line each. */
+export function notedFindings(reviews: readonly e.MarathonReview[] | undefined): string[] {
+  const latest = new Map<string, e.MarathonReview>();
+  for (const r of reviews ?? []) latest.set(r.agent, r);
+  return [...latest.values()].flatMap((r) => {
+    const texts = (r.noted ?? []).map((text) => `${r.agent}: ${cellText(text)}`);
+    const rest = Math.max(0, r.minor - fixNow(r) - texts.length);
+    return rest ? [...texts, `${r.agent}: ${rest} ${texts.length ? "further " : ""}minor(s) in its review file`] : texts;
+  });
+}
+const cellText = (v: string): string => v.replaceAll("\n", " ");
 
 /** The story is in the integration branch and `done` there. Ends the claim and the series of failures. */
 export function applyMerged(state: e.MarathonState, id: string, details: Details, now: string): e.MarathonState {
@@ -622,32 +629,38 @@ export interface ReviewInput {
   question: number;
   /** Findings tagged `merge-blocker: <kind>` in the review file (`lib/merge-blockers.ts`). */
   mergeBlocker: number;
+  /** Minors the review file marks `fix now` (`lib/review-findings.ts`). */
+  fixNow?: number;
+  /** The minors without the mark, for the summary. */
+  noted?: string[];
   /** Findings that look like merge blockers but carry no tag – shown for a look, never blocking. */
   possible?: e.PossibleMergeBlocker[];
 }
 
 const blocks = (r: e.MarathonReview): boolean => (r.mergeBlocker ?? 0) > 0;
-/** Minors and questions of a review that get a fix pass – all but the ones the orchestrator skipped. */
-const unfixed = (r: e.MarathonReview): number => Math.max(0, r.minor + r.question - (r.skip ?? 0));
+/** Minors the reviewer marked `fix now` – the only minors a worker gets. */
+const fixNow = (r: e.MarathonReview): number => Math.min(r.fixNow ?? 0, r.minor);
 const needsFixes = (r: e.MarathonReview): boolean =>
   r.verdict === "not-accepted" || r.verdict === "fix-blockers-first" || r.blocker + r.major > 0 || blocks(r);
 
 /**
- * What follows the reviews of the current round (the reviews since the last worker pass started):
+ * What follows the reviews of the current round (the reviews since the last worker pass started). The triage: a
+ * worker gets blockers, majors, merge blockers and the minors a reviewer marked `fix now`. Every other minor and
+ * every question is noted for the user and starts no pass.
  *   escalate – the story was `not accepted` twice, or a reviewer reports a merge blocker again after the fix pass
  *              for its last one; a further round is the user's decision (`reason` says which)
- *   fixes    – one worker pass with every finding of the round. `fix: "findings"` – a reviewer does not accept,
- *              there are blockers or majors, or a merge blocker: `again` names the reviewers who run again before the
- *              merge – the acceptance tester when it did not accept, every reviewer who reported a merge blocker;
- *              `then` is `acceptance` when that is the acceptance tester alone, `review` for more, `merge` for none.
- *              `fix: "minor"` – only minors and questions the orchestrator decided, and no such pass has run on the
- *              claim yet: `then` is `merge`, nobody reviews that pass again
- *   merge    – nothing left for a worker: no finding, only skipped ones, or the minor pass has run already
+ *   fixes    – one worker pass. `fix: "findings"` – a reviewer does not accept, there are blockers or majors, or a
+ *              merge blocker (the round's `fix now` minors ride along): `again` names the reviewers who run again
+ *              before the merge – the acceptance tester when it did not accept, every reviewer who reported a merge
+ *              blocker; `then` is `acceptance` when that is the acceptance tester alone, `review` for more, `merge`
+ *              for none. `fix: "minor"` – only `fix now` minors, and no such pass has run on the claim yet: `then`
+ *              is `merge`, nobody reviews that pass again
+ *   merge    – nothing left for a worker: no finding, only noted ones, or the pass for `fix now` minors has run
  */
 export interface ReviewNext {
   action: "escalate" | "fixes" | "merge";
   then: "acceptance" | "review" | "merge" | null;
-  /** What the fix pass is for: blockers, majors or merge blockers (and the rest with them), or minors and decided questions alone. */
+  /** What the fix pass is for: blockers, majors or merge blockers (and the `fix now` minors with them), or `fix now` minors alone. */
   fix: "findings" | "minor" | null;
   /** Reviewers who review again after the fix pass, before the merge. */
   again: string[];
@@ -655,18 +668,18 @@ export interface ReviewNext {
   reason: "not-accepted" | "merge-blocker" | null;
   notAccepted: number;
   /** Findings of the round, summed over its reviewers. */
-  round: { blocker: number; major: number; minor: number; question: number; mergeBlocker: number; skip: number };
+  round: { blocker: number; major: number; minor: number; question: number; mergeBlocker: number; fixNow: number };
 }
 
 export function reviewNext(claim: e.MarathonClaim): ReviewNext {
   const all = claim.reviews ?? [];
   const since = claim.passStart ?? claim.start;
   const round = all.filter((r) => r.at >= since);
-  const sum = { blocker: 0, major: 0, minor: 0, question: 0, mergeBlocker: 0, skip: 0 };
+  const sum = { blocker: 0, major: 0, minor: 0, question: 0, mergeBlocker: 0, fixNow: 0 };
   for (const r of round) {
     for (const k of ["blocker", "major", "minor", "question"] as const) sum[k] += r[k];
     sum.mergeBlocker += r.mergeBlocker ?? 0;
-    sum.skip += Math.min(r.skip ?? 0, r.minor + r.question);
+    sum.fixNow += fixNow(r);
   }
   const notAccepted = all.filter((r) => r.verdict === "not-accepted").length;
   const base = { again: [] as string[], fix: null, notAccepted, round: sum };
@@ -680,7 +693,7 @@ export function reviewNext(claim: e.MarathonClaim): ReviewNext {
     const then = !again.length ? "merge" : again.length === 1 && again[0] === "acceptance-tester" ? "acceptance" : "review";
     return { ...base, action: "fixes", then, fix: "findings", again, reason: null };
   }
-  if (!claim.minorPass && round.some((r) => unfixed(r) > 0)) return { ...base, action: "fixes", then: "merge", fix: "minor", reason: null };
+  if (!claim.minorPass && sum.fixNow > 0) return { ...base, action: "fixes", then: "merge", fix: "minor", reason: null };
   return { ...base, action: "merge", then: null, reason: null };
 }
 
@@ -806,7 +819,7 @@ export function nextStep(state: e.MarathonState, f: StopFacts): NextStep {
 // --------------------------------------------------------------------------
 const reviewLine = (reviews: e.MarathonReview[] | undefined): string =>
   (reviews ?? [])
-    .map((r) => `${r.agent}: ${r.verdict.replaceAll("-", " ")}${r.blocker + r.major + r.minor + r.question ? ` (${r.blocker}B ${r.major}M ${r.minor}m ${r.question}Q${r.skip ? `, ${r.skip} skipped` : ""})` : ""}`)
+    .map((r) => `${r.agent}: ${r.verdict.replaceAll("-", " ")}${r.blocker + r.major + r.minor + r.question ? ` (${r.blocker}B ${r.major}M ${r.minor}m ${r.question}Q${r.fixNow ? `, ${r.fixNow} fix now` : ""})` : ""}`)
     .join("; ") || "–";
 const cell = (v: string): string => v.replaceAll("|", "\\|").replaceAll("\n", " ");
 const passes = (attempts: number | undefined, resumed: number | undefined): string => `${attempts ?? 0}${resumed ? ` (${resumed} after a cut-off)` : ""}`;
@@ -837,6 +850,9 @@ export function renderSummary(state: e.MarathonState, titles: Map<string, string
     out.push("");
     for (const [id, r] of merged) for (const note of r.notes ?? []) out.push(`- ${id}: ${note}`);
     if (merged.some(([, r]) => r.notes?.length)) out.push("");
+    // Minors without the reviewer's `fix now`: merged as they are, for the user to read – nobody fixed them.
+    const noted = merged.flatMap(([id, r]) => notedFindings(r.reviews).map((text) => `- ${id}: ${text}`));
+    if (noted.length) out.push("### Minors noted, not fixed", "", ...noted, "");
   }
 
   out.push("## Escalations", "");

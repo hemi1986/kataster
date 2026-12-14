@@ -160,12 +160,12 @@ test("nextStep: the story in hand comes before every limit", () => {
 test("reviews: blockers send the worker back; the acceptance stands, so the merge follows the fixes", () => {
   let state = claimed(run());
   let r = applyReview(state, "ST-001", review("code-reviewer", "fix-blockers-first", { blocker: 1, minor: 2 }), T1);
-  assert.deepEqual(r.next, { action: "fixes", then: "merge", fix: "findings", again: [], reason: null, notAccepted: 0, round: { blocker: 1, major: 0, minor: 2, question: 0, mergeBlocker: 0, skip: 0 } });
+  assert.deepEqual(r.next, { action: "fixes", then: "merge", fix: "findings", again: [], reason: null, notAccepted: 0, round: { blocker: 1, major: 0, minor: 2, question: 0, mergeBlocker: 0, fixNow: 0 } });
   r = applyReview(r.state, "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1 }), T1);
   assert.equal(r.next.action, "fixes", "the round is judged as a whole – the code review still needs fixes");
   assert.equal(r.next.then, "merge");
   assert.equal(r.state.claims["ST-001"].phase, "review");
-  assert.deepEqual(r.next.round, { blocker: 1, major: 0, minor: 3, question: 0, mergeBlocker: 0, skip: 0 });
+  assert.deepEqual(r.next.round, { blocker: 1, major: 0, minor: 3, question: 0, mergeBlocker: 0, fixNow: 0 });
 
   // The fixes pass starts a new round: with nothing recorded in it, nothing is left to fix.
   state = applyContinue(r.state, "ST-001", T2);
@@ -196,9 +196,14 @@ test("reviews: a clean round goes to the merge", () => {
   assert.throws(() => applyReview(claimed(run()), "ST-001", review("acceptance-tester", "fine"), T1), /'fine' is not a verdict/);
 });
 
-test("reviews: a minors-only round gets one fix pass, then the merge without a second review", () => {
-  let r = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("code-reviewer", "ready-to-merge", { minor: 2 }), T1);
-  assert.deepEqual([r.next.action, r.next.then, r.next.fix, r.next.again], ["fixes", "merge", "minor", []]);
+test("triage: a minor starts no pass – only one the reviewer marked `fix now` does, once, without a second review", () => {
+  // Minors without the mark are noted for the user: the round goes to the merge.
+  const plain = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("code-reviewer", "ready-to-merge", { minor: 3 }), T1);
+  assert.deepEqual([plain.next.action, plain.next.fix, plain.next.round.fixNow], ["merge", null, 0]);
+  assert.equal(plain.state.claims["ST-001"].phase, "merge");
+
+  let r = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("code-reviewer", "ready-to-merge", { minor: 3, fixNow: 1 }), T1);
+  assert.deepEqual([r.next.action, r.next.then, r.next.fix, r.next.again, r.next.round.fixNow], ["fixes", "merge", "minor", [], 1]);
   r = applyReview(r.state, "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1 }), T1);
   assert.deepEqual([r.next.action, r.next.then, r.next.fix], ["fixes", "merge", "minor"]);
   assert.equal(r.state.claims["ST-001"].phase, "review");
@@ -207,50 +212,52 @@ test("reviews: a minors-only round gets one fix pass, then the merge without a s
   const fixed = applyContinue(r.state, "ST-001", T2);
   assert.equal(fixed.claims["ST-001"].minorPass, true);
   assert.equal(reviewNext(fixed.claims["ST-001"]).action, "merge");
-  // A review nobody asked for that finds minors again does not start a second pass – the merge follows.
-  const extra = applyReview(fixed, "ST-001", review("code-reviewer", "ready-to-merge", { minor: 1 }), T2);
+  // A review nobody asked for that marks a minor again does not start a second pass – the merge follows.
+  const extra = applyReview(fixed, "ST-001", review("code-reviewer", "ready-to-merge", { minor: 1, fixNow: 1 }), T2);
   assert.equal(extra.next.action, "merge");
-  // A blocker still sends the worker back, minor pass or not.
-  assert.equal(applyReview(fixed, "ST-001", review("code-reviewer", "fix-blockers-first", { blocker: 1 }), T2).next.action, "fixes");
+  // A blocker still sends the worker back, minor pass or not; the round's `fix now` minors ride along.
+  const blocker = applyReview(fixed, "ST-001", review("code-reviewer", "fix-blockers-first", { blocker: 1, minor: 2, fixNow: 2 }), T2);
+  assert.deepEqual([blocker.next.action, blocker.next.fix, blocker.next.round.fixNow], ["fixes", "findings", 2]);
+  // More marked than reported cannot be: the mark counts at most the review's minors.
+  assert.equal(applyReview(claimed(run()), "ST-001", review("code-reviewer", "ready-to-merge", { minor: 1, fixNow: 4 }), T1).next.round.fixNow, 1);
 });
 
-test("reviews: a questions-only round gets the fix pass; skipped minors and product questions do not", () => {
-  const q = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "accepted-with-remarks", { question: 2 }), T1);
-  assert.deepEqual([q.next.action, q.next.then, q.next.fix], ["fixes", "merge", "minor"]);
-
-  // One question decided, one a real product decision: the decided one still needs its pass.
-  const one = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "accepted-with-remarks", { question: 2, skip: 1 }), T1);
-  assert.deepEqual([one.next.action, one.next.round.skip], ["fixes", 1]);
-  // Everything skipped: nothing left for a worker.
-  const all = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1, question: 1, skip: 2 }), T1);
-  assert.deepEqual([all.next.action, all.next.round.skip], ["merge", 2]);
-  assert.deepEqual(marathonStateErrors(all.state), []);
+test("triage: a question starts no pass, and a state from before the triage (with `skip`) is still read", () => {
+  const q = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "accepted-with-remarks", { question: 2, minor: 1 }), T1);
+  assert.deepEqual([q.next.action, q.next.fix], ["merge", null]);
+  const old = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1, question: 1, skip: 2 }), T1);
+  assert.equal(old.next.action, "merge");
+  assert.deepEqual(marathonStateErrors(old.state), []);
+  const noted = applyReview(claimed(run()), "ST-001", review("code-reviewer", "ready-to-merge", { minor: 2, fixNow: 1, noted: ["src/a.ts:3 · a helper named `tmp`"] }), T1);
+  assert.deepEqual(marathonStateErrors(noted.state), []);
+  assert.match(marathonStateErrors({ ...noted.state, claims: { "ST-001": { ...noted.state.claims["ST-001"], reviews: [{ ...noted.state.claims["ST-001"].reviews[0], noted: [3] }] } } }).join("\n"), /every review needs/);
 });
 
-test("merge gate: a round waiting for its fix pass, a skipped minor without a reason, a technical open question", () => {
+test("merge gate: a round waiting for its fix pass, a technical open question; noted minors are in the summary", () => {
   const green = {
     current: BRANCH, dirty: [], storyStatus: "done", branchExists: true, branchMerged: true,
     verify: { branch: BRANCH, ok: true, commit: "abc", dirty: false, failed: [] }, verifyCoversMerge: true, changedSinceVerify: [],
   };
-  const pending = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1 }), T1).state;
-  assert.match(mergeErrors(pending, "ST-001", pending.claims["ST-001"], green, none).join("\n"), /one fix pass with all of them first: claim ST-001 --continue/);
+  const pending = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 2, fixNow: 1, noted: ["the empty list has no hint text"] }), T1).state;
+  assert.match(mergeErrors(pending, "ST-001", pending.claims["ST-001"], green, none).join("\n"), /their fix pass first: claim ST-001 --continue/);
   const fixed = applyContinue(pending, "ST-001", T2);
   assert.deepEqual(mergeErrors(fixed, "ST-001", fixed.claims["ST-001"], green, none), []);
 
-  const bad = { ...none, notes: ["minor skipped: cosmetic"], openQuestions: [{ question: "Which status for a null body?", kind: "technical" }] };
+  const bad = { ...none, openQuestions: [{ question: "Which status for a null body?", kind: "technical" }] };
   const errs = mergeErrors(fixed, "ST-001", fixed.claims["ST-001"], green, bad);
-  assert.equal(errs.length, 2, errs.join("\n"));
-  assert.match(errs[0], /^notes\[0\] skips a minor without its reason/);
-  assert.match(errs[1], /^openQuestions\[0\] is a technical question – only a product or domain decision stays open/);
+  assert.equal(errs.length, 1, errs.join("\n"));
+  assert.match(errs[0], /^openQuestions\[0\] is a technical question – only a product or domain decision stays open for the user: write it as a `notes` line/);
   const good = {
     ...none,
-    notes: ["minor skipped: the helper name – the reviewer marks it cosmetic"],
+    notes: ["question noted: which status for a null body? – the reviewer recommends the existing invalid path"],
     openQuestions: [{ question: "May a member hold two reservations?", kind: "product" }],
     decisions: [{ question: "Warn or fail on an unknown field?", decision: "warn in QA, naming the field", why: "the reviewer's recommendation; cheap to change", by: "orchestrator" }],
   };
   assert.deepEqual(mergeErrors(fixed, "ST-001", fixed.claims["ST-001"], green, good), []);
   const summary = renderSummary(applyMerged(fixed, "ST-001", good, T2), new Map(), "");
   assert.match(summary, /## Open questions – your decision\n\n- \*\*ST-001\*\* \(product\): May a member hold two reservations\?/);
+  assert.match(summary, /### Minors noted, not fixed\n\n- ST-001: acceptance-tester: the empty list has no hint text\n/);
+  assert.match(summary, /acceptance-tester: accepted with remarks \(0B 0M 2m 0Q, 1 fix now\)/);
   assert.match(summary, /- \*\*ST-001\*\*: Warn or fail on an unknown field\? → \*\*warn in QA, naming the field\*\* – .* \(decided by the orchestrator, on the reviewer's recommendation\)/);
   assert.match(parseDetails({ decisions: [{ question: "q", decision: "d", why: "w", by: "user" }] }).errors[0], /decisions\[0\]\.by must be worker or orchestrator/);
 });
@@ -718,7 +725,7 @@ test("review counts the tagged merge blockers of the review file and warns about
   );
   const r = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--question", "1"], { now: T1 }));
   assert.match(r.out, /REVIEW {7}ST-001 code-reviewer: ready to merge – 0 blocker, 0 major, 0 minor, 1 question, 1 merge blocker/);
-  assert.match(r.out, /NEXT {9}fixes – one worker pass with every finding \(0 blocker, 0 major, 0 minor, 1 question, 1 merge blocker this round; each question with the default you decided\)/);
+  assert.match(r.out, /NEXT {9}fixes – one worker pass with 1 merge blocker of this round, nothing else: /);
   assert.match(r.out, /THEN {9}code-reviewer again – a merge blocker is merged only after the reviewer who found it saw the fix/);
   assert.match(r.out, /WARN {9}untagged finding that looks like a merge blocker \(privacy\): 2 · minor · logging · .*names of members are logged/);
   assert.equal(readState(dir).claims["ST-001"].reviews[0].mergeBlocker, 1, "only the tagged row counts");
@@ -758,11 +765,12 @@ test("a story's way through the run: claim, reviews, a fixes pass, the merge gat
   // Round 1: the code reviewer wants a blocker fixed, the acceptance tester accepts.
   let r = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "fix-blockers-first", "--blocker", "1", "--minor", "2"], { now: T1 }));
   assert.match(r.out, /REVIEW {7}ST-001 code-reviewer: fix blockers first – 1 blocker, 0 major, 2 minor, 0 question/);
-  assert.match(r.out, /NEXT {9}fixes – one worker pass with every finding \(1 blocker, 0 major, 2 minor, 0 question this round; .*\): .*claim ST-001 --continue/);
+  assert.match(r.out, /NEXT {9}fixes – one worker pass with 1 blocker of this round, nothing else: .*claim ST-001 --continue/);
   assert.match(r.out, /THEN {9}the merge – the acceptance stands, no second review/);
+  assert.match(r.out, /NOTED {8}2 minor noted for the user – the summary lists them, nobody fixes them/);
   r = ok(ms(dir, ["review", "ST-001", "acceptance-tester", "--verdict", "accepted", "--json"], { now: T1 }));
   assert.deepEqual(JSON.parse(r.stdout).next, {
-    action: "fixes", then: "merge", fix: "findings", again: [], reason: null, notAccepted: 0, round: { blocker: 1, major: 0, minor: 2, question: 0, mergeBlocker: 0, skip: 0 },
+    action: "fixes", then: "merge", fix: "findings", again: [], reason: null, notAccepted: 0, round: { blocker: 1, major: 0, minor: 2, question: 0, mergeBlocker: 0, fixNow: 0 },
   });
   assert.equal(ms(dir, ["review", "ST-001", "acceptance-tester", "--verdict", "fine"]).code, 2);
   assert.equal(ms(dir, ["review", "ST-001", "--verdict", "accepted"]).code, 2);
@@ -810,36 +818,48 @@ test("a story's way through the run: claim, reviews, a fixes pass, the merge gat
   assert.match(ok(ms(dir, ["status"])).out, /STORIES {6}1 of 6 started: 1 merged, 0 escalated, 0 failed[\s\S]*NEXT {9}ST-002 – claim it/);
 });
 
-test("review on the command line: minors and questions get one fix pass, then the merge without a second review", () => {
+test("review on the command line: the review file's `fix now` minors get one pass, every other minor is noted", () => {
   const dir = repo();
   ok(ms(dir, ["start-run"]));
   ok(ms(dir, ["claim", "ST-001"]));
   workerPass(dir, "ST-001");
+  const file = (rows) => write(dir, "docs/reviews/ST-001-code-review.md", ["# Code review – ST-001", "", "| # | Severity | Area | File:line | Finding | Source | Suggested direction |", "|---|---|---|---|---|---|---|", ...rows, ""].join("\n"));
 
-  let r = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--minor", "2", "--question", "1", "--skip", "1"], { now: T1 }));
-  assert.match(r.out, /REVIEW {7}ST-001 code-reviewer: ready to merge – 0 blocker, 0 major, 2 minor, 1 question, 1 skipped/);
-  assert.match(r.out, /NEXT {9}fixes – one worker pass with every finding \(0 blocker, 0 major, 2 minor, 1 question, 1 skipped this round; each question with the default you decided\)/);
-  assert.match(r.out, /THEN {9}the merge – no second review: minors and decided questions are not reviewed again/);
-  assert.equal(readState(dir).claims["ST-001"].reviews[0].skip, 1);
-  assert.equal(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--minor", "1", "--skip", "2"]).code, 2, "more skipped than reported");
+  // Minors without the mark, and a question: nothing for a worker.
+  file(["| 1 | minor | Naming | src/a.ts:3 | the helper is called `tmp` | smell | rename it |", "| 2 | question | Scope | – | may a member hold two? | story | ask |"]);
+  let r = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--minor", "1", "--question", "1"], { now: T1 }));
+  assert.match(r.out, /REVIEW {7}ST-001 code-reviewer: ready to merge – 0 blocker, 0 major, 1 minor, 1 question/);
+  assert.match(r.out, /NEXT {9}merge – nothing left for a worker/);
+  assert.match(r.out, /NOTED {8}1 minor noted for the user – the summary lists them, nobody fixes them; 1 question: an open question when it is a product or domain decision, else a note/);
+  assert.deepEqual(readState(dir).claims["ST-001"].reviews[0].noted, ["Naming · src/a.ts:3 · the helper is called `tmp` · smell · rename it"]);
+  assert.match(ok(ms(dir, ["merge-check", "ST-001"])).out, /MERGE-CHECK {2}ST-001 – no merge blocker and no open finding/);
+  assert.equal(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--skip", "1"]).code, 2, "--skip is gone: the mark is the reviewer's");
+
+  // The reviewer marks one of two minors `fix now`: that one gets the pass, the other is noted.
+  file(["| 1 | minor · fix now | Texts | src/a.ts:9 | the error text names the wrong field | catalog | use `title` |", "| 2 | minor | Naming | src/a.ts:3 | the helper is called `tmp` | smell | rename it |"]);
+  r = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--minor", "2"], { now: T1 }));
+  assert.match(r.out, /REVIEW {7}ST-001 code-reviewer: ready to merge – 0 blocker, 0 major, 2 minor \(1 fix now\), 0 question/);
+  assert.match(r.out, /NEXT {9}fixes – one worker pass with 1 minor marked fix now of this round, nothing else: .*claim ST-001 --continue/);
+  assert.match(r.out, /THEN {9}the merge – no second review: a pass for `fix now` minors is not reviewed again/);
+  const recorded = readState(dir).claims["ST-001"].reviews.at(-1);
+  assert.deepEqual([recorded.fixNow, recorded.noted.length], [1, 1]);
 
   // Before the fix pass, the merge gate names it.
   const refused = ms(dir, ["merge-check", "ST-001"]);
   assert.equal(refused.code, 1);
-  assert.match(refused.out, /one fix pass with all of them first: claim ST-001 --continue/);
+  assert.match(refused.out, /their fix pass first: claim ST-001 --continue/);
   ok(ms(dir, ["claim", "ST-001", "--continue"], { now: T2 }));
   assert.equal(readState(dir).claims["ST-001"].minorPass, true);
   assert.match(ok(ms(dir, ["merge-check", "ST-001"])).out, /MERGE-CHECK {2}ST-001 – no merge blocker and no open finding/);
 
-  // A questions-only round of another story still gets its pass; with every question skipped it merges.
+  // The file is the record: a marked minor counts even when the reply's numbers left it out.
   const other = repo();
   ok(ms(other, ["start-run"]));
   ok(ms(other, ["claim", "ST-001"]));
   workerPass(other, "ST-001");
-  r = ok(ms(other, ["review", "ST-001", "acceptance-tester", "--verdict", "accepted-with-remarks", "--question", "2", "--skip", "2"], { now: T1 }));
-  assert.match(r.out, /NEXT {9}merge – nothing left for a worker \(2 skipped: a note with the reason for each minor, an open question for each product decision\)/);
-  r = ok(ms(other, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--question", "1"], { now: T1 }));
-  assert.match(r.out, /NEXT {9}fixes – one worker pass with every finding \(0 blocker, 0 major, 0 minor, 3 question, 2 skipped this round/);
+  write(other, "docs/reviews/ST-001-code-review.md", "| 1 | **minor** (fix now) | Texts | a.ts:1 | wrong text | catalog | fix |\n");
+  r = ok(ms(other, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--json"], { now: T1 }));
+  assert.deepEqual([JSON.parse(r.stdout).review.minor, JSON.parse(r.stdout).next.fix], [1, "minor"]);
 });
 
 test("code that changes after the green verify makes it stale – bookkeeping does not", () => {

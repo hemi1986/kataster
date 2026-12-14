@@ -207,9 +207,13 @@ export interface MarathonReview {
   /** Untagged findings of the review file that look like merge blockers – for the summary, never blocking. */
   possible?: PossibleMergeBlocker[];
   /**
-   * Of the minors and questions, those that get no fix pass: a minor the reviewer marks as not worth fixing, a
-   * question that is a real product or domain decision. Missing means none.
+   * Of the minors, those the reviewer marks `fix now` in the review file (`lib/review-findings.ts`) – the only minors
+   * a worker gets. Missing means none.
    */
+  fixNow?: number;
+  /** The minors without the mark, one line each: noted for the user in the run's summary, never fixed. */
+  noted?: string[];
+  /** States written before 0.14: minors and questions counted out of the fix pass. Read, never written. */
   skip?: number;
   at: string;
 }
@@ -270,8 +274,8 @@ export interface MarathonClaim {
   passStart?: string;
   reviews?: MarathonReview[];
   /**
-   * A fix pass for minors and decided questions alone has run. It is the only one: such a pass is not reviewed again,
-   * and a later round with nothing but minors and questions goes to the merge.
+   * A fix pass for `fix now` minors alone has run. It is the only one: such a pass is not reviewed again, and a
+   * later round with nothing but minors goes to the merge.
    */
   minorPass?: boolean;
 }
@@ -359,7 +363,7 @@ export function marathonStateErrors(raw: unknown): string[] {
   const count = (v: unknown): boolean => Number.isInteger(v) && (v as number) >= 0;
   const amount = (v: unknown): boolean => v === null || (typeof v === "number" && Number.isFinite(v) && v > 0);
   const reviews = (v: unknown): boolean =>
-    v === undefined || (Array.isArray(v) && v.every((r) => obj(r) && str(r.agent) && str(r.verdict) && str(r.at) && ["blocker", "major", "minor", "question"].every((k) => count(r[k])) && (r.mergeBlocker === undefined || count(r.mergeBlocker)) && (r.skip === undefined || count(r.skip)) && (r.possible === undefined || (Array.isArray(r.possible) && r.possible.every((p) => obj(p) && str(p.kind) && str(p.text))))));
+    v === undefined || (Array.isArray(v) && v.every((r) => obj(r) && str(r.agent) && str(r.verdict) && str(r.at) && ["blocker", "major", "minor", "question"].every((k) => count(r[k])) && (r.mergeBlocker === undefined || count(r.mergeBlocker)) && (r.skip === undefined || count(r.skip)) && (r.fixNow === undefined || count(r.fixNow)) && (r.noted === undefined || (Array.isArray(r.noted) && r.noted.every(str))) && (r.possible === undefined || (Array.isArray(r.possible) && r.possible.every((p) => obj(p) && str(p.kind) && str(p.text))))));
   if (!obj(raw)) return ["the state is not a JSON object"];
   if (raw.version !== 1) errs.push(`version must be 1, is ${JSON.stringify(raw.version)}`);
   if (!str(raw.run)) errs.push("run (the run ID) is missing");

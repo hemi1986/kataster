@@ -109,21 +109,19 @@ Per reviewer:
 1. `node .claude/skills/metrics/scripts/story-metrics.ts mark ST-NNN review-<agent> start`, right before you start it.
 2. Start the reviewer with the story ID, the base ref (the integration branch), the context pack command and
    "Preview: none". Add: *tag every merge blocker `merge-blocker: <kind>` in its row – only a tagged one blocks the
-   merge – and end your reply with the number of findings per severity – blocker, major, minor, question – and the
-   number of merge blockers.* The acceptance tester counts a scenario without a real test, a failing test or a violated rule as
-   blocker, a definition-of-done gap or a "fix now" edge case as major, a remark as minor.
-3. `… mark ST-NNN review-<agent> end` once its review file is there. Read the file and **triage** its minors and
-   questions (*Every finding is fixed in the story*, below), then record the review:
+   merge – mark a minor `fix now` only when it has to be fixed in this story, and end your reply with the number of
+   findings per severity – blocker, major, minor, question – and the number of merge blockers.* The acceptance tester
+   counts a scenario without a real test, a failing test or a violated rule as blocker, a definition-of-done gap or a
+   "fix now" edge case as major, a remark as minor.
+3. `… mark ST-NNN review-<agent> end` once its review file is there, then record the review:
 
    ```bash
-   node .claude/skills/marathon/scripts/marathon-state.ts review ST-NNN <agent> --verdict <verdict> --blocker <n> --major <n> --minor <n> --question <n> [--skip <n>]
+   node .claude/skills/marathon/scripts/marathon-state.ts review ST-NNN <agent> --verdict <verdict> --blocker <n> --major <n> --minor <n> --question <n>
    ```
 
-   `--skip` counts the minors and questions of this review that get no fix pass – the two exceptions of the triage.
-
-   The merge blockers are counted from the review file: the rows tagged `merge-blocker: <kind>`, nothing else. A
-   `WARN` line names a finding that reads like one without the tag – it does not block; the summary lists it under
-   *Possible merge blockers – please check*. You may put its fix into a worker's task like any finding.
+   The script reads the reviewer's marks from the review file: the rows tagged `merge-blocker: <kind>` and the
+   minors whose severity says `fix now`. A `WARN` line names a finding that reads like a merge blocker without the
+   tag – it does not block; the summary lists it under *Possible merge blockers – please check*.
 
    Verdicts: `accepted`, `accepted-with-remarks`, `not-accepted` (acceptance tester); `ready-to-merge`,
    `fix-blockers-first` (code reviewer). The same record goes into the story's metrics.
@@ -133,40 +131,32 @@ recorded, commit what git status lists under `docs/reviews/` and `docs/stories/m
 `ST-NNN: review round <n>` – nothing listed (both local, `metrics` skill, *Local artifacts*) means no commit – and
 follow the `NEXT` of the **last** `review` call:
 
-- **`merge`** → step 5. Nothing is left for a worker: no finding, only skipped ones, or the fix pass for minors has
-  run already.
+- **`merge`** → step 5. Nothing is left for a worker.
 - **`fixes`** → `marathon-state.ts claim ST-NNN --continue`, then continue the worker with the task from step 2 plus:
-  *Continuation – fix the findings in `docs/reviews/ST-NNN-*.md`*, followed by **every** finding of the round that is
-  not skipped – blockers, majors, minors and the questions you decided, each with its default named – and the
-  skipped ones with their reason, so the worker leaves them alone. Read its report as in step 3. `ready-for-review` →
-  what `THEN` said: the reviewers it names again (sub-steps 1–3, a new round), or step 5 – *the merge – no second
-  review* after a pass for minors and decided questions alone. That pass is the story's only one: it is not reviewed
-  again, and whatever a reviewer would still find is not a reason for another.
+  *Continuation – fix these findings of `docs/reviews/ST-NNN-*.md`, and only these*, followed by the findings the
+  **triage** hands a worker. Read its report as in step 3. `ready-for-review` → what `THEN` said: the reviewers it
+  names again (sub-steps 1–3, a new round), or step 5 – *the merge – no second review* after a pass for `fix now`
+  minors alone.
 
-  **Every finding is fixed in the story** – the rule of step 6 in `/implement`. One fix pass gets all of them;
-  there are two exceptions, and both are counted with `--skip`:
+  **Triage** – the reviewer's severity and marks decide, the `NEXT` line counts them for you:
 
-  | Finding | What you do |
+  | Finding | Where it goes |
   |---|---|
-  | blocker, major | into the worker's task |
-  | minor | into the worker's task – unless the reviewer itself marks it as not worth fixing (cosmetic, known debt): skipped, a `notes` line *minor skipped: <finding> – <the reviewer's reason>* |
-  | question with a sensible conservative default (the reviewer's recommendation, the existing `invalid` path, *warn in QA, naming the field*) | **you decide it**: into the worker's task as a finding with the default named, and into `decisions` of step 5 with `"by": "orchestrator"` |
-  | question that is a real product or domain decision, with no defensible default | skipped, an `openQuestions` entry (`kind: domain` or `product`); when the story cannot be built right without the answer, `escalate` instead |
+  | blocker, major, merge blocker, minor marked `fix now` | the worker's task |
+  | any other minor | nowhere: `review` noted it, the summary lists it for the user. It stays out of the worker's task, also when a pass runs for other findings – a story that fixes every remark grows past its scope |
+  | question that is a product or domain decision | an `openQuestions` entry of step 5 (`kind: domain` or `product`); when the story cannot be merged without the answer, `escalate` instead |
+  | any other question | a `notes` line of step 5: *question noted: <question> – <the reviewer's recommendation>* |
 
-  The worker never decides a question on its own and reports `blocked` for an undecided one – so it gets decided
-  defaults, never raw questions. A technical question always has a default: `merge-check` refuses one left open.
-
-  **A merge blocker is never a question, a decision or a skipped minor.** A finding tagged
-  `merge-blocker: <kind>` (security and data protection, a 5xx answer to client input, an inconsistency that breaks
-  a domain rule) goes into the worker's task as a finding to fix, whatever severity the reviewer gave it, with the
-  conservative fix named. The reviewer who found it runs again after the fix pass; reports one again → `escalate`.
+  **A merge blocker is never a question, a decision or a note.** A finding tagged `merge-blocker: <kind>`
+  (security and data protection, a 5xx answer to client input, an inconsistency that breaks a domain rule) goes
+  into the worker's task whatever severity the reviewer gave it, with the conservative fix named. The reviewer who
+  found it runs again after the fix pass; reports one again → `escalate`.
 - **`escalate`** → the story was `not accepted` twice, or a merge blocker survived its fix pass: `escalate` with what
   remains as the reason, back to the integration branch, step 1.
 
-**You never create a story** – not from a finding, a question or anything else the reviews leave. A finding is fixed
-in its story or is an open question for the user. A gap in the feature's story split – behaviour no story of the
-feature covers – is an `openQuestions` entry with the suggestion to widen a story of the same feature that is not
-built yet; never a new story.
+**You never create a story** – not from a finding, a question or anything else the reviews leave. A gap in the
+feature's story split – behaviour no story of the feature covers – is an `openQuestions` entry with the suggestion
+to widen a story of the same feature that is not built yet.
 
 ### 5. Integrate
 
@@ -175,9 +165,8 @@ Every sub-step is safe to repeat; after a resume skip what is already done.
 1. Write the details file of sub-step 6 now and check it before anything is merged:
    `node .claude/skills/marathon/scripts/marathon-state.ts merge-check ST-NNN --details .kataster/details/ST-NNN-merged.json`.
    Refused → nothing is merged; it names what to do: a tagged merge blocker or a round's findings without their
-   fix pass → back to step 4 **`fixes`**; a skipped minor without its reason or an open technical question → fix the
-   details file (a technical question gets its default and goes to `fixes`). `POSSIBLE` lines do not refuse – they go
-   into the summary for the user.
+   fix pass → back to step 4 **`fixes`**; an open technical question → fix the details file (it is a note).
+   `POSSIBLE` lines do not refuse – they go into the summary for the user.
    Then `… story-metrics.ts mark ST-NNN integration start`, `git switch <integration branch>`,
    `git merge --no-ff <story branch> -m "Merge ST-NNN: <title>"`.
 2. `mark ST-NNN verify start`, `node .claude/skills/implement/scripts/verify.ts --reuse` (with `--e2e` when browser
@@ -203,10 +192,10 @@ Every sub-step is safe to repeat; after a resume skip what is already done.
    review – go back to `fixes` (`claim ST-NNN --continue`) instead:
 
    ```json
-   { "notes": ["<ADR 0007 proposed: …>", "<new term: …>", "<minor skipped: <finding> – <the reviewer's reason>>"],
+   { "notes": ["<ADR 0007 proposed: …>", "<new term: …>", "<question noted: <question> – <the reviewer's recommendation>>"],
      "openQuestions": [{ "question": "<a product or domain decision only the user can make, with the options>", "kind": "domain|product" }],
      "decisions": [<the worker report's decisions, as they are>,
-                   { "question": "<the reviewer's question>", "decision": "<the default you handed the worker>", "why": "<the reviewer's recommendation, why it is conservative>", "by": "orchestrator" }] }
+                   { "question": "<what a finding left open>", "decision": "<the conservative fix you named in the worker's task>", "why": "<why it is conservative>", "by": "orchestrator" }] }
    ```
 
    The summary lists only what needs the user: the open questions and the possible merge blockers. Decisions stay in

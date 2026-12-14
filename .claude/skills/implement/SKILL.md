@@ -163,17 +163,17 @@ the normal review anyway – the lane follows the risk, not the label.
 
 ## 6. Refactor
 Mark `fixes start` before the first fix and `fixes end` after the last green run of this step.
-- **Every finding is fixed inside this story**, in one fix pass – blockers, majors and minors. The rule is the same
+- **Triage** – one fix pass, and only for what the reviewers' severity and marks send to it. The rule is the same
   in a marathon run (`marathon/SKILL.md`, step 4):
-  - Skip only a minor the reviewer itself marks as not worth fixing (cosmetic, known debt), and say why.
-  - A question with a sensible conservative default – the reviewer's recommendation, the existing `invalid` path – is
-    decided with that default and fixed like a finding; name the decision in the wrap-up.
-  - Only a question that is a real product or domain decision, with no defensible default, goes to the developer.
-  - A finding tagged `merge-blocker: <kind>` (security, privacy, authorization, injection, server-error,
-    rule-bypass) is never skipped and never handed back as a question, whatever severity it carries.
+  - Fix every blocker, every major, every finding tagged `merge-blocker: <kind>` (security, privacy, authorization,
+    injection, server-error, rule-bypass – whatever severity it carries) and every minor marked `fix now`.
+  - Any other minor is **noted**: list it in the pull request, leave the code as it is – a story that fixes every
+    remark grows past its scope.
+  - A question that is a product or domain decision goes to the developer; any other question is noted with the
+    reviewer's recommendation.
   Where a finding offers options, apply the recommended one without asking; ask only when no option is recommended.
-  A fix pass for minors and decided questions alone is not reviewed again; a `not accepted` verdict (`FINISH.md`) or
-  a merge blocker goes back to the reviewer who gave it.
+  A fix pass for `fix now` minors alone is not reviewed again; a `not accepted` verdict (`FINISH.md`) or a merge
+  blocker goes back to the reviewer who gave it.
 - **No follow-up stories from reviews.** A finding that is too large for this story is either:
   1. a **question to the developer** in the review file and in the wrap-up (with evidence and options), or
   2. a line in `## Out of Scope` / a row in `OPEN_QUESTIONS.md` when it is a real decision for the user.

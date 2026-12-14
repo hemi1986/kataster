@@ -11,18 +11,18 @@
  *   claim ST-NNN [--continue]
  *       Takes the planned story for a worker. `--continue` starts a further pass on a story that is claimed already.
  *       Exit 3 = the run has to stop (limit, budget, red verify, foundation gate, nothing planned).
- *   review ST-NNN <agent> --verdict <verdict> [--blocker n] [--major n] [--minor n] [--question n] [--skip n]
+ *   review ST-NNN <agent> --verdict <verdict> [--blocker n] [--major n] [--minor n] [--question n]
  *       Records a review on the claim and in the story metrics, and prints what follows: fixes, merge or escalate.
- *       Every finding gets one fix pass – minors and questions too, unless `--skip` counts them out (a minor the
- *       reviewer marks as not worth fixing, a question that is a real product decision). A pass for minors and
- *       decided questions alone is not reviewed again: its THEN is the merge.
+ *       The triage: a worker gets blockers, majors, merge blockers and the minors whose severity cell in the review
+ *       file says `fix now` (lib/review-findings.ts). Every other minor is noted for the user – the summary lists
+ *       it – and a question is a note or an open question; neither starts a pass. A pass for `fix now` minors alone
+ *       is not reviewed again: its THEN is the merge.
  *       The merge blockers are the findings the review file tags `merge-blocker: <kind>` (lib/merge-blockers.ts);
  *       a finding that looks like one without the tag is a WARN line and goes into the summary, never blocking.
  *   merge-check ST-NNN [--details <file>|-]
  *       read-only: refuses (exit 1) while a reviewer's last review has a merge blocker or the details carry one as a
  *       decision or an open question, while the last round's findings wait for their fix pass, or while the details
- *       skip a minor without its reason or leave a technical question open – run before `git merge`, so none of it
- *       reaches the integration branch.
+ *       leave a technical question open – run before `git merge`, so none of it reaches the integration branch.
  *   result ST-NNN merged|failed [--reason <text>] [--details <file>|-]
  *       Ends the claim. `merged` is checked against git and the last verify.ts run.
  *   escalate ST-NNN --reason <text> [--details <file>|-]
@@ -57,6 +57,7 @@ import type { ReviewVerdict } from "../../../lib/metrics.ts";
 import { appendMarker, appendReview, callerMarker, collectPass, REVIEW_VERDICTS, stateDir } from "../../../lib/metrics.ts";
 import { ADOPT_STATE_FILE, emptyLease, leaseOf, readLease, readReport, reportFile, orchestratorError, runningRun, supersedeWorker, takeOrchestrator, type Lease } from "../../../lib/lease.ts";
 import { countTagged, untaggedFindings } from "../../../lib/merge-blockers.ts";
+import { countFixNow, notedMinors } from "../../../lib/review-findings.ts";
 import { storyBranch, workerFacts } from "../../../lib/worker.ts";
 
 const SCRIPT = "node .claude/skills/marathon/scripts/marathon-state.ts";
@@ -65,19 +66,19 @@ const SCRIPT = "node .claude/skills/marathon/scripts/marathon-state.ts";
 const REVIEW_FILE: Record<string, string> = { "code-reviewer": "code-review", "acceptance-tester": "acceptance" };
 
 /**
- * The merge blockers of a reviewer's file: the findings tagged `merge-blocker: <kind>` – the only ones that block –
- * and the untagged findings that look like one.
+ * What a reviewer's file marks: the findings tagged `merge-blocker: <kind>` – the only ones that block – the
+ * untagged findings that look like one, the minors marked `fix now` and the minors without the mark.
  */
-function reviewFileBlockers(id: string, agent: string): { tagged: number; possible: e.PossibleMergeBlocker[] } {
+function reviewFileMarks(id: string, agent: string): { tagged: number; possible: e.PossibleMergeBlocker[]; fixNow: number; noted: string[] } {
   const path = join(d.ROOT, "docs", "reviews", `${id}-${REVIEW_FILE[agent] ?? agent}.md`);
-  if (!existsSync(path)) return { tagged: 0, possible: [] };
+  if (!existsSync(path)) return { tagged: 0, possible: [], fixNow: 0, noted: [] };
   const text = readFileSync(path, "utf8");
-  return { tagged: countTagged(text), possible: untaggedFindings(text) };
+  return { tagged: countTagged(text), possible: untaggedFindings(text), fixNow: countFixNow(text), noted: notedMinors(text) };
 }
 const USAGE = `Usage:
   ${SCRIPT} start-run [--base <branch>] [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>]
   ${SCRIPT} claim ST-NNN [--continue]
-  ${SCRIPT} review ST-NNN <agent> --verdict <verdict> [--blocker <n>] [--major <n>] [--minor <n>] [--question <n>] [--skip <n>]
+  ${SCRIPT} review ST-NNN <agent> --verdict <verdict> [--blocker <n>] [--major <n>] [--minor <n>] [--question <n>]
   ${SCRIPT} merge-check ST-NNN [--details <file>|-]
   ${SCRIPT} result ST-NNN merged|failed [--reason <text>] [--details <file>|-]
   ${SCRIPT} escalate ST-NNN --reason <text> [--details <file>|-]
@@ -94,8 +95,6 @@ const USAGE = `Usage:
   --budget-tokens <n>    tokens the run's stories may use, from the story metrics (k and M are understood: 800k, 2.5M)
   --budget-usd <n>       cost the run's stories may reach, priced from metrics.prices
   --verdict <verdict>    ${REVIEW_VERDICTS.join(" | ")}
-  --skip <n>             of this review's minors and questions, those that get no fix pass: a minor the reviewer
-                         marks as not worth fixing (a note with the reason), a real product decision (an open question)
   --details <file>       JSON for the summary: { "openQuestions": [{ "question": "…", "kind": "domain|product" }],
                          "decisions": [{ "question", "decision", "why", "by": "orchestrator" }], "notes": ["…"] }
                          – or a worker report as it is; '-' reads stdin
@@ -125,7 +124,7 @@ const refuse = (message: string): never => {
 
 // Positional words (an outcome, a reviewer) are taken out before the strict parser sees the rest.
 const words: string[] = [];
-const VALUE_OPTIONS = ["--base", "--max-stories", "--max-failures", "--budget-tokens", "--budget-usd", "--verdict", "--blocker", "--major", "--minor", "--question", "--skip", "--reason", "--details", "--running", "--pr", "--out", "--caller"];
+const VALUE_OPTIONS = ["--base", "--max-stories", "--max-failures", "--budget-tokens", "--budget-usd", "--verdict", "--blocker", "--major", "--minor", "--question", "--reason", "--details", "--running", "--pr", "--out", "--caller"];
 const argv: string[] = [];
 for (let i = 0; i < rest.length; i += 1) {
   const arg = rest[i];
@@ -373,11 +372,16 @@ try {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(agent)) usage(`'${agent}' is not an agent name.`);
     const verdict = (args.values.get("--verdict") ?? usage("--verdict is needed.")) as ReviewVerdict;
     if (!REVIEW_VERDICTS.includes(verdict)) usage(`--verdict must be one of ${REVIEW_VERDICTS.join(", ")}.`);
-    const counts = { blocker: count("--blocker", 0), major: count("--major", 0), minor: count("--minor", 0), question: count("--question", 0) };
-    const skip = count("--skip", 0);
-    if (skip > counts.minor + counts.question) usage(`--skip ${skip} is more than the review's ${counts.minor} minor and ${counts.question} question.`);
-    const file = reviewFileBlockers(id, agent);
-    const review = { agent, verdict, ...counts, mergeBlocker: file.tagged, ...(skip ? { skip } : {}), ...(file.possible.length ? { possible: file.possible } : {}) };
+    const file = reviewFileMarks(id, agent);
+    // The file is the record: a `fix now` minor counts as a minor even when the reviewer's reply left it out.
+    const counts = { blocker: count("--blocker", 0), major: count("--major", 0), minor: Math.max(count("--minor", 0), file.fixNow), question: count("--question", 0) };
+    const noted = file.noted.slice(0, counts.minor - file.fixNow);
+    const review = {
+      agent, verdict, ...counts, mergeBlocker: file.tagged,
+      ...(file.fixNow ? { fixNow: file.fixNow } : {}),
+      ...(noted.length ? { noted } : {}),
+      ...(file.possible.length ? { possible: file.possible } : {}),
+    };
     const at = iso();
     const next = await update((state) => {
       const applied = m.applyReview(state, id, review, at);
@@ -394,12 +398,14 @@ try {
       process.exit(0);
     }
     const mb = review.mergeBlocker ? `, ${review.mergeBlocker} merge blocker` : "";
-    const sk = skip ? `, ${skip} skipped` : "";
-    say("REVIEW", `${id} ${agent}: ${verdict.replaceAll("-", " ")} – ${review.blocker} blocker, ${review.major} major, ${review.minor} minor, ${review.question} question${mb}${sk}`);
+    const fn = file.fixNow ? ` (${file.fixNow} fix now)` : "";
+    say("REVIEW", `${id} ${agent}: ${verdict.replaceAll("-", " ")} – ${review.blocker} blocker, ${review.major} major, ${review.minor} minor${fn}, ${review.question} question${mb}`);
     for (const p of file.possible) {
       say("WARN", `untagged finding that looks like a merge blocker (${p.kind}): ${p.text.slice(0, 140)} – only a \`merge-blocker: <kind>\` tag blocks; it goes into the summary for the user`);
     }
     const r = next.round;
+    const noteLeft = r.minor - r.fixNow;
+    const left = `${noteLeft > 0 ? `${noteLeft} minor noted for the user – the summary lists them, nobody fixes them` : ""}${noteLeft > 0 && r.question ? "; " : ""}${r.question ? `${r.question} question: an open question when it is a product or domain decision, else a note` : ""}`;
     if (next.action === "escalate") {
       say(
         "NEXT",
@@ -408,27 +414,20 @@ try {
           : `escalate – 'not accepted' ${next.notAccepted} times: ${SCRIPT} escalate ${id} --reason "…"`,
       );
     } else if (next.action === "fixes") {
-      const extra = `${r.mergeBlocker ? `, ${r.mergeBlocker} merge blocker` : ""}${r.skip ? `, ${r.skip} skipped` : ""}`;
-      say(
-        "NEXT",
-        `fixes – one worker pass with every finding (${r.blocker} blocker, ${r.major} major, ${r.minor} minor, ${r.question} question${extra} this round; ` +
-          `each question with the default you decided): ${SCRIPT} claim ${id} --continue`,
-      );
+      const what = [r.blocker ? `${r.blocker} blocker` : "", r.major ? `${r.major} major` : "", r.mergeBlocker ? `${r.mergeBlocker} merge blocker` : "", r.fixNow ? `${r.fixNow} minor marked fix now` : ""].filter(Boolean).join(", ");
+      say("NEXT", `fixes – one worker pass with ${what || "what the reviewer who did not accept names"} of this round, nothing else: ${SCRIPT} claim ${id} --continue`);
       say(
         "THEN",
         next.fix === "minor"
-          ? "the merge – no second review: minors and decided questions are not reviewed again"
+          ? "the merge – no second review: a pass for `fix now` minors is not reviewed again"
           : next.then === "merge"
             ? "the merge – the acceptance stands, no second review"
             : `${next.again.join(" and ")} again – ${r.mergeBlocker ? "a merge blocker is merged only after the reviewer who found it saw the fix" : "its verdict was 'not accepted'"}`,
       );
+      if (left) say("NOTED", left);
     } else {
-      const left = r.minor + r.question - r.skip;
-      say(
-        "NEXT",
-        `merge – nothing left for a worker${r.skip ? ` (${r.skip} skipped: a note with the reason for each minor, an open question for each product decision)` : ""}` +
-          `${left > 0 ? ` (${left} minor or question after the fix pass for them: a note or an open question each – no further pass, no new story)` : ""}`,
-      );
+      say("NEXT", `merge – nothing left for a worker${r.fixNow ? " (the pass for `fix now` minors has run; what is left is noted)" : ""}`);
+      if (left) say("NOTED", left);
     }
     process.exit(0);
   }
@@ -533,7 +532,7 @@ try {
       if (a.action === "merge") say("MERGE", `${a.story} on ${a.branch} – accepted or merged already; go on with the merge step, skipping what is done`);
       if (a.action === "report") {
         const kept = readReport(a.story);
-        const minor = state.claims[a.story]?.minorPass ? " – it was the fix pass for minors and decided questions: `ready-for-review` goes to the merge, no second review" : "";
+        const minor = state.claims[a.story]?.minorPass ? " – it was the fix pass for `fix now` minors: `ready-for-review` goes to the merge, no second review" : "";
         say("REPORT", `${a.story} on ${a.branch} – pass ${a.attempts} ended with '${kept?.result ?? "?"}', its report was never read: ${d.rel(reportFile(a.story))} – go on with step 3, no new pass${minor}`);
       }
     }

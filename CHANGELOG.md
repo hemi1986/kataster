@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+What a real marathon over three stories showed: 15 to 43 million tokens and 40 to 55 minutes per story, a fix pass
+for every story, and stories that grew past their scope.
+
+**Triage: a minor is noted, not fixed.** "Every finding is fixed in its story" sent every minor and every question
+to a worker, so every story had a fix pass and one of them grew from "load the missing files" to a lock, a
+cross-device copy and atomic placement.
+
+- A worker gets blockers, majors, merge blockers and the minors a reviewer marks `fix now` in the severity cell of
+  its review file (`minor · fix now`). `marathon-state.ts review` counts the mark from the file, as it counts the
+  `merge-blocker: <kind>` tags.
+- Every other minor is noted: `review` keeps its text and the run's summary lists it under *Minors noted, not
+  fixed*. A question is an open question (product or domain) or a `notes` line. Neither starts a pass.
+- The reviewers choose the severity for that: wrong behaviour on some input is at least a major, a question whose
+  answer is defensible and needs a code change now is filed as a finding. The merge-blocker rules are unchanged.
+- `review --skip` is gone – the mark is the reviewer's, not the orchestrator's. A state with `skip` is still read.
+- `/implement` uses the same rule in step 6.
+
 ## 0.13.1 – 2026-12-13
 
 A patch release: a marathon no longer runs the full `verify.ts` again after a merge that changed no code. Nothing to

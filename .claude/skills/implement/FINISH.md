@@ -22,16 +22,16 @@ the user only merges.
 **Both lanes – the pull request:**
 3. Title `ST-NNN: <story title>`, body = the scenarios as a checklist (domain) or the task checklist (fast lane),
    links to the story and the review files (if any; when reviews stay local – `metrics` skill, *Local artifacts* –
-   the verdict and the findings as text instead of a link), the acceptance verdict (domain), the preview URL, the skipped
-   minors with their reason, the questions decided with a default (one line each), the open product or domain
-   questions, and anything the user must approve (a conventions change). (No `gh` CLI, or it isn't
+   the verdict and the findings as text instead of a link), the acceptance verdict (domain), the preview URL, the minors
+   and questions that were noted instead of fixed (one line each), the open product or domain questions, and
+   anything the user must approve (a conventions change). (No `gh` CLI, or it isn't
    authenticated: push and give the user the compare URL `git push` prints.)
 4. Mark `merge start` once the pull request is open. **The user merges** – on the preview if they want to look
    first. When they say it is merged: back to the default branch, `git pull`, mark `merge end` (the waiting time is
    the gate; its entry is committed with the next story's `metrics: collect`).
 
 ## 8. Wrap-up
-Summarize in a few lines: lane taken, scenarios implemented or task completed, review findings fixed/skipped, open
+Summarize in a few lines: lane taken, scenarios implemented or task completed, review findings fixed/noted, open
 questions handed to the developer, glossary/ADR changes. Then:
 - Suggest `/improve-codebase-architecture` after the foundation stories, when a bounded context is complete, or about
   every 8–10 done stories.

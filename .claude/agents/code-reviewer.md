@@ -51,7 +51,13 @@ Base: <ref> · Commits: <n> · Date: YYYY-MM-DD
 |---|---|---|---|---|---|---|
 ```
 
-Severity: **blocker** (violates an ADR, a domain rule, security or a scenario – must be fixed before merge), **major** (should be fixed in this story), **minor** (should be fixed in this story too, it is small), **question** (needs a decision – no story, no ticket, just the question, the evidence and your recommended answer when one is defensible; a question with a recommendation is decided with it and fixed). Every finding is fixed in the story; a minor that is not worth fixing (cosmetic, known debt) says so in "Suggested direction": `no fix – <why>`.
+Severity – it decides what is fixed, so choose it for that:
+- **blocker** – violates an ADR, a domain rule, security or a scenario; fixed before the merge.
+- **major** – a defect or a gap that has to be fixed in this story. Wrong behaviour on some input is at least a major, never a minor.
+- **minor** – noted for the user and **not fixed**: naming, structure, style, hardening the story does not ask for. The default for everything small.
+- **minor · fix now** – written exactly so in the Severity cell: a small defect that has to be fixed in this story and costs a few lines (a wrong text, a misleading name in a public interface, an assertion a test lacks). Only a minor with this mark is fixed, so mark sparingly – every marked minor grows the story.
+- **question** – a product or domain decision only the developer can make: the question, the evidence, your recommended answer. A question whose answer is defensible and needs a code change now is a finding: file it with the severity it deserves and the answer in "Suggested direction".
+
 End with a two-line verdict: `ready to merge` / `fix blockers first`, and the single most important finding.
 
 ## Merge blockers
