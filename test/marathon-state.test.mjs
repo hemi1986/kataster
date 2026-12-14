@@ -9,8 +9,9 @@ import { marathonStateErrors, planBatch } from "../.claude/lib/engineering.ts";
 import {
   acquireLock, applyClaim, applyContinue, applyEscalate, applyFailed, applyFinish, applyMerged, applyRelease, applyResume, applyReview, claimFacts,
   MarathonError, mergeErrors, mergeSuspects, newRun, nextStep, orphanAction, parseDetails, renderSummary, reviewNext, runCounts, runName, stopReason,
-  withStateLock, writeMarathonState,
+  withStateLock, withWorkerBooks, workerBooks, writeMarathonState,
 } from "../.claude/lib/marathon.ts";
+import { carryReports } from "../.claude/lib/lease.ts";
 import { parseJsonc } from "../src/util.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1631,4 +1632,94 @@ test("batch: --max-batch 1 turns batches off, and the story limit cuts a batch",
   ok(ms(dir, ["start-run", "--max-stories", "2"]));
   ok(ms(dir, ["claim", "ST-001"]));
   assert.deepEqual(readState(dir).claims["ST-001"].batch, ["ST-002"], "the run starts two stories, so the batch holds two");
+});
+
+// --------------------------------------------------------------------------
+// The worker's report is the source of its decisions
+// --------------------------------------------------------------------------
+const D1 = { question: "status of an unknown id", decision: "404 through the existing not-found path", why: "the convention for a missing resource" };
+const D2 = { question: "time zone of the due date", decision: "UTC", why: "the clock port returns UTC" };
+const OWN = { question: "empty name", decision: "reject with the existing invalid path", why: "rejects rather than accepts", by: "orchestrator" };
+
+test("workerBooks: the decisions of every pass, each once; another run's report counts as none", () => {
+  const first = { run: "r1", story: "ST-001", pass: 1, caller: null, at: T0, head: "a", result: "ready-for-review", report: { decisions: [D1], newTerms: [{ term: "Due date", meaning: "when a loan ends" }] } };
+  assert.deepEqual(carryReports(null, "r1", 1), []);
+  assert.deepEqual(carryReports(first, "r2", 2), [], "a report of another run is not carried");
+  assert.deepEqual(carryReports(first, "r1", 1), [], "a second report of the same pass replaces the first");
+  const earlier = carryReports(first, "r1", 2);
+  assert.deepEqual(earlier, [{ pass: 1, decisions: [D1], newTerms: [{ term: "Due date", meaning: "when a loan ends" }], adrProposals: [] }]);
+  const second = { ...first, pass: 2, report: { decisions: [D2, { ...D1, why: "repeated" }], openQuestions: [{ question: "How long does a loan run?", kind: "domain" }], adrProposals: [{ title: "Clock port", why: "tests need a fixed time" }] }, earlier };
+  assert.deepEqual(carryReports(second, "r1", 3).map((x) => x.pass), [1, 2]);
+
+  const books = workerBooks(second, "r1");
+  assert.deepEqual(books.decisions, [D1, D2]);
+  assert.deepEqual(books.passes, [1, 2]);
+  assert.deepEqual(books.newTerms, [{ term: "Due date", meaning: "when a loan ends" }]);
+  assert.deepEqual(books.adrProposals, [{ title: "Clock port", why: "tests need a fixed time" }]);
+  assert.deepEqual(books.openQuestions, [{ question: "How long does a loan run?", kind: "domain" }]);
+  assert.deepEqual(workerBooks(second, "r2"), { decisions: [], openQuestions: [], newTerms: [], adrProposals: [], passes: [] });
+  assert.deepEqual(workerBooks(null, "r1").passes, []);
+
+  // The orchestrator adds its own; what it repeats of the worker's is taken once, and questions only when asked for.
+  const own = { decisions: [OWN, D1], openQuestions: [{ question: "Which plan includes loans?", kind: "product" }], notes: ["new term: Due date"] };
+  const merged = withWorkerBooks(own, books, false);
+  assert.deepEqual(merged.decisions, [D1, D2, OWN]);
+  assert.deepEqual(merged.openQuestions, own.openQuestions);
+  assert.deepEqual(merged.notes, own.notes);
+  assert.deepEqual(withWorkerBooks(own, books, true).openQuestions.map((q) => q.kind), ["domain", "product"]);
+});
+
+test("details: merge-check and result take the worker's decisions of every pass from its kept reports – the file holds the orchestrator's own", () => {
+  const dir = repo();
+  ok(ms(dir, ["start-run"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  const base = ["--base", BRANCH];
+  const say = (details) => wk(dir, ["report", "ST-001", ...base, "--result", "ready-for-review", "--details", "-"], { input: JSON.stringify(details) });
+  ok(wk(dir, ["start", "ST-001", ...base]));
+  build(dir, "ST-001");
+  ok(say({ reason: "built", decisions: [D1], newTerms: [{ term: "Due date", meaning: "when a loan ends" }] }));
+  write(dir, "docs/reviews/ST-001-code-review.md", "| 1 | major | src/st-001.ts:1 | the due date ignores the clock port |\n");
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "fix-blockers-first", "--major", "1"], { now: T1 }));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-001: review round 1");
+  ok(ms(dir, ["claim", "ST-001", "--continue"], { now: T2 }));
+  ok(wk(dir, ["start", "ST-001", ...base]));
+  build(dir, "ST-001", "2");
+  ok(say({ reason: "fixed", decisions: [D2], findings: [{ finding: "the due date ignores the clock port", action: "fixed" }] }));
+  const kept = JSON.parse(readFileSync(join(dir, ".claude", "state", "marathon-reports", "ST-001.json"), "utf8"));
+  assert.equal(kept.pass, 2);
+  assert.deepEqual(kept.earlier.map((x) => x.pass), [1], "the first pass's decisions stay with the report");
+  write(dir, "docs/reviews/ST-001-code-review.md", "No findings.\n");
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge"], { now: T3 }));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-001: review round 2");
+
+  // The orchestrator's file names its own decision only.
+  write(dir, ".kataster/details/ST-001-merged.json", JSON.stringify({ decisions: [OWN], notes: ["new term: Due date"] }));
+  const details = ["--details", ".kataster/details/ST-001-merged.json"];
+  let r = ok(ms(dir, ["merge-check", "ST-001", ...details]));
+  assert.match(r.out, /WORKER {7}2 decision\(s\) taken from the report\(s\) of ST-001 \(pass 1, 2\) – 1 decision\(s\) added by the details file/);
+  assert.match(r.out, /NEW-TERM {5}Due date – when a loan ends/);
+  integrate(dir, "ST-001");
+  r = ok(ms(dir, ["result", "ST-001", "merged", ...details], { now: T3 }));
+  assert.match(r.out, /WORKER {7}2 decision\(s\) taken/);
+  const result = readState(dir).results["ST-001"];
+  assert.deepEqual(result.decisions, [D1, D2, OWN]);
+  assert.deepEqual(result.notes, ["new term: Due date"]);
+  assert.match(ok(ms(dir, ["summary"])).out, /404 through the existing not-found path[\s\S]*UTC[\s\S]*reject with the existing invalid path/);
+});
+
+test("details: an escalation takes the worker's open questions and decisions from its report, without a details file", () => {
+  const dir = repo();
+  ok(ms(dir, ["start-run"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  const base = ["--base", BRANCH];
+  ok(wk(dir, ["start", "ST-001", ...base]));
+  const blocked = { reason: "the story names no loan period", decisions: [D1], openQuestions: [{ question: "How long does a loan run – 14 or 28 days?", kind: "domain" }] };
+  ok(wk(dir, ["report", "ST-001", ...base, "--result", "blocked", "--details", "-"], { input: JSON.stringify(blocked) }));
+  const r = ok(ms(dir, ["escalate", "ST-001", "--reason", "the story names no loan period"], { now: T1 }));
+  assert.match(r.out, /WORKER {7}1 decision\(s\) and 1 open question\(s\) taken from the report\(s\) of ST-001 \(pass 1\)/);
+  const x = readState(dir).escalations[0];
+  assert.deepEqual(x.openQuestions, [{ question: "How long does a loan run – 14 or 28 days?", kind: "domain" }]);
+  assert.deepEqual(x.decisions, [D1]);
 });

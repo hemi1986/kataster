@@ -113,6 +113,13 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   replaced session is refused by the scripts and blocked on every tool call by `hooks/marathon-guard.ts` (wired in
   `settings.json` and the OpenCode plugin). No heuristic watches for a second worker. `worker.ts report` keeps the
   report (`marathon-reports/`) so `resume` reads it instead of starting another pass.
+- **The worker's report is the source of its decisions.** The worker writes its judgement to
+  `.kataster/details/ST-NNN-report.json`; `worker.ts report` checks it and keeps the report
+  (`.claude/state/marathon-reports/`, hand edits blocked) together with what the reports of earlier passes decided
+  and proposed (`carryReports` in `lib/lease.ts`). `workerBooks` / `withWorkerBooks` (`lib/marathon.ts`) are the one
+  place that reads it: `merge-check`, `result` and `escalate` take the worker's decisions from there – for `escalate`
+  and `result … failed` its open questions too – and an orchestrator's `--details` file adds only its own. The raw
+  details file is never read by the orchestrator's scripts: it carries no run and no pass.
 - **Decided with a default:** a worker settles a technical detail the spec leaves open with the conservative default
   and reports it in `decisions` (never blocking); a domain gap stays `blocked`. The rule lives in the implement
   skill's `WORKER.md`; the PR summary lists the decisions for the user.

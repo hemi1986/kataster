@@ -29,7 +29,7 @@ import { parseArgs } from "../../../lib/args.ts";
 import { ROOT } from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
 import { gitRaw } from "../../../lib/git.ts";
-import { isSuperseded, readLease, takeWorker, workerError } from "../../../lib/lease.ts";
+import { carryReports, isSuperseded, readLease, readReport, takeWorker, workerError } from "../../../lib/lease.ts";
 import { keepReport, updateLease } from "../../../lib/marathon.ts";
 import * as w from "../../../lib/worker.ts";
 
@@ -202,7 +202,11 @@ if (errs.length) {
 for (const warning of w.reportWarnings(result, details)) console.error(`⚠ ${warning}`);
 const report = w.buildReport(facts, result, details);
 // Kept for the run: when the orchestrator is cut off before it reads this, a resumed one reads it from here.
-if (inRun) keepReport({ run: inRun.run, story: id, pass: inRun.claim.attempts, caller, at: now(), head: facts.head, result, report });
+// What the reports of earlier passes decided and proposed stays with it – the orchestrator's scripts read it from here.
+if (inRun) {
+  const earlier = carryReports(readReport(id), inRun.run, inRun.claim.attempts);
+  keepReport({ run: inRun.run, story: id, pass: inRun.claim.attempts, caller, at: now(), head: facts.head, result, report, ...(earlier.length ? { earlier } : {}) });
+}
 console.log("```json");
 console.log(JSON.stringify(report, null, 2));
 console.log("```");

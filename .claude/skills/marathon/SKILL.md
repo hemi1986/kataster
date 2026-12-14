@@ -88,12 +88,13 @@ The worker's last message is one JSON block (`"report": "implement-worker"`). It
 | no report, or a message that is not one | `result ST-NNN failed --reason "<what came back>"` – then step 1 |
 
 ```bash
-node .claude/skills/marathon/scripts/marathon-state.ts escalate ST-NNN --reason "<reason>" --details .kataster/details/ST-NNN-escalate.json
+node .claude/skills/marathon/scripts/marathon-state.ts escalate ST-NNN --reason "<reason>"
 ```
 
-The details file holds the worker's report block as it is (without the fence).
-
-The report's open questions travel with it into the run's summary. After an escalation or a failed pass put the
+**The worker's report is a file, and the scripts read it.** `escalate`, `merge-check` and `result` take the
+worker's decisions – of every pass – and, for an escalation or a failed pass, its open questions from the reports
+`worker.ts report` kept; a `WORKER` line says what was taken. You copy nothing out of a report: a `--details` file
+holds only what you add yourself. After an escalation or a failed pass put the
 checkout back on the integration branch (`git switch <integration branch>`); the story branch stays as it is, for
 the user.
 
@@ -186,8 +187,8 @@ Every sub-step is safe to repeat; after a resume skip what is already done.
 3. `node .claude/skills/implement/scripts/story-status.ts ST-NNN done`. With a tracker this is where it follows
    (GitHub closes the issue; for Jira run the transition the script prints). Refused → `escalate` with what it
    printed.
-4. From the worker's reports: every `newTerms` entry into `CONTEXT.md` (the format of the `domain-model` skill),
-   every `adrProposals` entry as a `proposed` ADR (the format of the `architect` skill). You alone give out ADR
+4. What the worker proposed, in any pass – `merge-check` listed it: every `NEW-TERM` into `CONTEXT.md` (the format
+   of the `domain-model` skill), every `ADR` line as a `proposed` ADR (the format of the `architect` skill). You alone give out ADR
    numbers: the highest number in `docs/adr/` plus one, one after the other.
 5. `node .claude/skills/user-stories/scripts/render-backlog.ts`, `node .claude/skills/adopt/scripts/repo-map.ts`
    (the merge may have added files or packages; it rewrites `docs/architecture/repo-map.*` and the generated block
@@ -195,16 +196,15 @@ Every sub-step is safe to repeat; after a resume skip what is already done.
    `node .claude/skills/metrics/scripts/story-metrics.ts collect`, then commit everything as `ST-NNN: done`.
 6. Record the merge – it is checked against git, the verify run, the reviews of the story's lane and the
    repository map. The
-   details file `.kataster/details/ST-NNN-merged.json` holds **this story's** notes, questions and decisions only –
-   never those of a story that was escalated before it. A merge blocker is none of them: the gate refuses a
+   details file `.kataster/details/ST-NNN-merged.json` holds what **you** add for **this story** – notes, questions
+   and your own decisions; the worker's decisions come from its reports. A merge blocker is none of them: the gate refuses a
    decision or an open question tagged `merge-blocker: <kind>`, and an open merge blocker in a reviewer's last
    review – go back to `fixes` (`claim ST-NNN --continue`) instead:
 
    ```json
    { "notes": ["<ADR 0007 proposed: …>", "<new term: …>", "<question noted: <question> – <the reviewer's recommendation>>"],
      "openQuestions": [{ "question": "<a product or domain decision only the user can make, with the options>", "kind": "domain|product" }],
-     "decisions": [<the worker report's decisions, as they are>,
-                   { "question": "<what a finding left open>", "decision": "<the conservative fix you named in the worker's task>", "why": "<why it is conservative>", "by": "orchestrator" }] }
+     "decisions": [{ "question": "<what a finding left open>", "decision": "<the conservative fix you named in the worker's task>", "why": "<why it is conservative>", "by": "orchestrator" }] }
    ```
 
    The summary lists only what needs the user: the open questions and the possible merge blockers. Decisions stay in

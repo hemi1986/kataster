@@ -13,7 +13,7 @@ review file and details file. The loop is the one of `SKILL.md`; per step this c
 | 5.1 – merge | The details file is `ST-A-merged.json`; the merge message `Merge ST-A, ST-B, ST-C: <the lead's title>` |
 | 5.3 – done | `story-status.ts … done` for each story, in the batch's order |
 | 5.5 – commit | `ST-A, ST-B, ST-C: done` |
-| 5.6 – record | `result ST-A merged` records every story of the batch; the one details file holds the notes, questions and decisions of all of them, each naming its story |
+| 5.6 – record | `result ST-A merged` records every story of the batch; the one details file holds what you add for any of them, each entry naming its story |
 
 `--max-batch <n>` of `start-run` sets how many stories a batch holds (default 4, `1` turns batches off). A story in
 the full lane is always built alone.

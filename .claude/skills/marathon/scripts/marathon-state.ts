@@ -28,6 +28,10 @@
  *       `still open` escalates it (the same finding survived its pass), one that finds something new gets one more.
  *       The merge blockers are the findings the review file tags `merge-blocker: <kind>` (lib/merge-blockers.ts);
  *       a finding that looks like one without the tag is a WARN line and goes into the summary, never blocking.
+ *   The worker's part of the details – its decisions, for `escalate` and `result … failed` also its open questions –
+ *   is read from the reports `worker.ts report` kept (every pass of the run): `--details` holds only what the
+ *   orchestrator adds.
+ *
  *   merge-check ST-NNN [--details <file>|-]
  *       read-only: refuses (exit 1) while a reviewer's last review has a merge blocker or the details carry one as a
  *       decision or an open question, while a review of the claim's lane is missing (in the light lane: a scenario
@@ -109,7 +113,8 @@ const USAGE = `Usage:
   --max-batch <n>        stories one worker builds as a batch – a chain of fast- and light-lane stories that depend
                          on each other (default ${m.DEFAULT_LIMITS.maxBatch}, at most ${e.MAX_BATCH}; 1 turns batches off)
   --verdict <verdict>    ${REVIEW_VERDICTS.join(" | ")}
-  --details <file>       JSON for the summary: { "openQuestions": [{ "question": "…", "kind": "domain|product" }],
+  --details <file>       what the orchestrator adds – the worker's decisions and, for escalate and a failed pass,
+                         its open questions are read from its kept report(s). JSON for the summary: { "openQuestions": [{ "question": "…", "kind": "domain|product" }],
                          "decisions": [{ "question", "decision", "why", "by": "orchestrator" }], "notes": ["…"] }
                          – or a worker report as it is; '-' reads stdin
   --running ST-NNN       resume: the worker of this claim is still running – keep the claim as it is
@@ -222,6 +227,24 @@ function readDetails(): m.Details {
     process.exit(2);
   }
   return details;
+}
+
+/**
+ * The details of a story with the worker's part read from its kept reports (`lib/lease.ts`): the orchestrator's
+ * file holds only what the orchestrator adds. `questions`: the open questions of the worker's last report too –
+ * for an escalation and a failed pass.
+ */
+function storyDetails(id: string, run: string, questions: boolean): { details: m.Details; books: m.WorkerBooks } {
+  const books = m.workerBooks(readReport(id), run);
+  return { details: m.withWorkerBooks(readDetails(), books, questions), books };
+}
+
+/** Says what was taken from the worker's reports, so nobody copies it by hand. */
+function sayBooks(id: string, books: m.WorkerBooks, details: m.Details, questions: boolean): void {
+  if (!books.passes.length) return;
+  const own = details.decisions.length - books.decisions.length;
+  const parts = [`${books.decisions.length} decision(s)`, ...(questions ? [`${books.openQuestions.length} open question(s)`] : [])];
+  say("WORKER", `${parts.join(" and ")} taken from the report(s) of ${id} (pass ${books.passes.join(", ")})${own > 0 ? ` – ${own} decision(s) added by the details file` : ""}`);
 }
 
 /** The state as it is on disk; a broken file ends the command – nothing is planned or written from a guess. */
@@ -493,10 +516,13 @@ try {
     noWords(1);
     const outcome = words[0];
     if (outcome !== "merged" && outcome !== "failed") usage("result needs an outcome: merged or failed.");
-    const details = readDetails();
     const reason = args.values.get("--reason");
     if (outcome === "failed" && !reason) usage("result … failed needs --reason: what ended the pass.");
+    let taken: { books: m.WorkerBooks; details: m.Details } | null = null;
     const out = await update((state) => {
+      const read = storyDetails(id, state.run, outcome === "failed");
+      const details = read.details;
+      taken = read;
       if (outcome === "failed") {
         const applied = m.applyFailed(state, id, reason!, details, iso());
         return { state: applied.state, out: applied.escalated ? `${id} failed again and is escalated – it waits for the user` : `${id} failed – it may be planned once more` };
@@ -511,6 +537,8 @@ try {
     });
     await orchestration(id, "end");
     say("RESULT", out);
+    const t = taken as { books: m.WorkerBooks; details: m.Details } | null;
+    if (t) sayBooks(id, t.books, t.details, outcome === "failed");
     process.exit(0);
   }
 
@@ -519,13 +547,16 @@ try {
     noWords();
     const id = storyArg();
     const reason = args.values.get("--reason") ?? usage("escalate needs --reason: what the user has to decide or repair.");
-    const details = readDetails();
+    let taken: { books: m.WorkerBooks; details: m.Details } | null = null;
     const failures = await update((state) => {
-      const next = m.applyEscalate(state, id, reason, details, iso(), !!state.claims[id] && m.branchExists(state.claims[id].branch));
+      taken = storyDetails(id, state.run, true);
+      const next = m.applyEscalate(state, id, reason, taken.details, iso(), !!state.claims[id] && m.branchExists(state.claims[id].branch));
       return { state: next, out: `${next.consecutiveFailures} of ${next.limits.maxFailures}` };
     });
     await orchestration(id, "end");
     say("ESCALATED", `${id} – ${reason}`);
+    const t = taken as { books: m.WorkerBooks; details: m.Details } | null;
+    if (t) sayBooks(id, t.books, t.details, true);
     say("FAILURES", `${failures} in a row`);
     process.exit(0);
   }
@@ -626,16 +657,20 @@ try {
   if (command === "merge-check") {
     noWords();
     const id = storyArg();
-    const details = readDetails();
     const checked = loaded();
     const claim = checked.claims[id];
     if (!claim) throw new m.MarathonError(`${id} is not claimed – there is nothing to merge.`);
+    const { details, books } = storyDetails(id, checked.run, false);
     const blockers = m.mergeBlockerErrors(id, claim, details);
     if (blockers.length) throw new m.MarathonError(`${id} is not merged – merge blockers:\n${blockers.map((x) => `  - ${x}`).join("\n")}`);
     const open = [...m.laneErrors(id, claim, m.laneFacts(id, claim, checked.run)), ...m.openFindingErrors(id, claim, details)];
     if (open.length) throw new m.MarathonError(`${id} is not merged:\n${open.map((x) => `  - ${x}`).join("\n")}`);
     say("MERGE-CHECK", `${id} – no merge blocker and no open finding in the reviews or the details: go on with the merge`);
     for (const x of m.mergeSuspects(claim.reviews, details)) say("POSSIBLE", `${x} – not tagged, does not block; the summary lists it under 'Possible merge blockers – please check'`);
+    sayBooks(id, books, details, false);
+    // What the worker proposed in any of its passes – the orchestrator writes it down after the merge (step 5.4).
+    for (const t of books.newTerms) say("NEW-TERM", `${t.term} – ${t.meaning}`);
+    for (const a of books.adrProposals) say("ADR", `${a.title}${a.why ? ` – ${a.why}` : ""}`);
     process.exit(0);
   }
 

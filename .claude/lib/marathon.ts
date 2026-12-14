@@ -485,6 +485,65 @@ export function parseDetails(raw: unknown): { details: Details; errors: string[]
   return { details, errors };
 }
 
+/** What the worker's kept reports of a story hold for the books – every pass of this run. */
+export interface WorkerBooks {
+  /** The decisions of every pass, oldest first, each once. */
+  decisions: e.MarathonDecision[];
+  /** The open questions of the last report – what a `blocked` or `returned-to-review` pass hands over. */
+  openQuestions: e.MarathonQuestion[];
+  newTerms: { term: string; meaning: string }[];
+  adrProposals: { title: string; why: string }[];
+  /** The passes the books were read from; empty when no report of this run is kept. */
+  passes: number[];
+}
+
+const same = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\s+/g, " ") === b.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * Reads the books from a kept report (`worker.ts report` wrote it, from the details file the worker wrote). Pure:
+ * a report of another run counts as none. Entries that are not what a report holds are skipped – the report was
+ * validated when it was made.
+ */
+export function workerBooks(kept: KeptReport | null, run: string): WorkerBooks {
+  const books: WorkerBooks = { decisions: [], openQuestions: [], newTerms: [], adrProposals: [], passes: [] };
+  if (!kept || kept.run !== run) return books;
+  const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+  const rows = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
+  const passes = [...(kept.earlier ?? []), { pass: kept.pass, decisions: kept.report?.decisions, newTerms: kept.report?.newTerms, adrProposals: kept.report?.adrProposals }];
+  for (const p of passes) {
+    books.passes.push(p.pass);
+    for (const x of rows(p.decisions)) {
+      if (!str(x.question) || !str(x.decision) || !str(x.why)) continue;
+      const q = x.question, dec = x.decision;
+      if (!books.decisions.some((y) => same(y.question, q) && same(y.decision, dec))) books.decisions.push({ question: q.trim(), decision: dec.trim(), why: x.why.trim() });
+    }
+    for (const x of rows(p.newTerms)) {
+      const term = x.term;
+      if (str(term) && str(x.meaning) && !books.newTerms.some((y) => same(y.term, term))) books.newTerms.push({ term: term.trim(), meaning: x.meaning.trim() });
+    }
+    for (const x of rows(p.adrProposals)) {
+      const title = x.title;
+      if (str(title) && !books.adrProposals.some((y) => same(y.title, title))) books.adrProposals.push({ title: title.trim(), why: str(x.why) ? x.why.trim() : "" });
+    }
+  }
+  for (const x of rows(kept.report?.openQuestions)) if (str(x.question)) books.openQuestions.push({ question: x.question.trim(), kind: str(x.kind) ? x.kind : "technical" });
+  return books;
+}
+
+/**
+ * The details of a story as the run records them: the worker's decisions from its reports, then what the
+ * orchestrator added – its own decisions, notes and questions. With `questions` the open questions of the worker's
+ * last report come along: that is what an escalation or a failed pass hands to the user. Nothing is taken twice, so
+ * a details file that still repeats the worker's entries does no harm.
+ */
+export function withWorkerBooks(own: Details, books: WorkerBooks, questions: boolean): Details {
+  const decisions = [...books.decisions];
+  for (const x of own.decisions) if (!decisions.some((y) => same(y.question, x.question) && same(y.decision, x.decision))) decisions.push(x);
+  const openQuestions = questions ? [...books.openQuestions] : [];
+  for (const x of own.openQuestions) if (!openQuestions.some((y) => same(y.question, x.question))) openQuestions.push(x);
+  return { decisions, openQuestions, notes: own.notes };
+}
+
 const extras = (claim: e.MarathonClaim, details: Details): Pick<e.MarathonResult, "resumed" | "type" | "lane" | "reviews" | "openQuestions" | "decisions" | "notes"> => ({
   ...(claim.resumed ? { resumed: claim.resumed } : {}),
   ...(claim.type ? { type: claim.type } : {}),

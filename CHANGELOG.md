@@ -74,6 +74,18 @@ of the suite.
 - Flaky files are kept in `last-verify.json` (`flaky`), appear in the worker's report (`verify.flaky`), are logged
   to `docs/stories/metrics/flaky.jsonl` and listed by `story-metrics.ts report` with how often and when last.
 
+**The worker's report is read, not copied.** The orchestrator copied the worker's decisions by hand into the
+details file of every merge and every escalation.
+
+- `marathon-state.ts merge-check`, `result` and `escalate` read the worker's decisions from the report
+  `worker.ts report` kept – for `escalate` and `result … failed` its open questions as well. A `WORKER` line says
+  what was taken. `--details` holds only what the orchestrator adds; an old file that repeats the worker's entries
+  still works, nothing is taken twice.
+- A fix pass no longer loses what the first pass decided: the kept report carries the decisions, new terms and ADR
+  proposals of the story's earlier passes. `merge-check` prints them as `NEW-TERM` and `ADR` lines for the
+  bookkeeping after the merge.
+- `escalate` after a `blocked` or `returned-to-review` report needs no details file.
+
 **Upgrade.** A `chore` or `task` without `risk` used to run without a review and is now reviewed by the code
 reviewer (light lane): set `risk: low` on the ones that should stay fast. `risk: high` still asks for a research
 source, so the lane for "reviewed, no research" is `medium` or no `risk` at all.
