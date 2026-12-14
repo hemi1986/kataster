@@ -55,6 +55,15 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   pack prints it (`## Lane`), `claim` stores it, `marathon-state.ts lane` names the reviewers, and `laneErrors`
   (`merge-check`, `result … merged`) refuses a merge without them. A lane only goes up: `riskFound` in a worker's
   report raises it to `full` (`applyRaiseLane`). `chore`/`task` are built without Gherkin matching in every lane.
+- **Batches:** `planBatch` (`lib/engineering.ts`) is the one place that forms a batch – the claimed story and the
+  `ready` fast- and light-lane stories that depend on it in a chain, at most `limits.maxBatch` (`MAX_BATCH` = 4,
+  `start-run --max-batch`, 1 = off). `claim` stores the members in `claim.batch`; the lead's ID stands for the
+  batch in every later command. One worker (`worker.ts … --batch`, `implement/BATCH.md`), one branch, one review
+  file, one verify, one merge; `result … merged` writes a result per story (`batchOf`). A batch only shrinks:
+  `lane` cuts it to the prefix the worker's report names (`applyBatchBuilt`), and `laneErrors` refuses a merge before
+  that. A full-lane story is never batched. For `in-progress`, `transitionErrors` also accepts a dependency that is
+  `in-progress` with nothing left to build (`buildErrors`) – `done` still needs every dependency `done`. The
+  traceability is per story: test titles and commits carry the ID of their own story.
 - **Honest aggregates:** `status: target` (default when missing), `as-is` with evidence, or `unresolved` with an
   open hotspot. A story on an `unresolved` aggregate cannot leave `review`. `/adopt` writes `as-is`/`unresolved`,
   never an invented target.
@@ -176,8 +185,8 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   A skill says *ask, read a whole file only to edit it*; an agent without a shell (`researcher`, `domain-architect`) gets
   no shell for it. `ALLOW` carries `domain-model/scripts/*`; the script must stay read-only (`query.test.mjs`).
 - **Skill size:** `implement`, `marathon` and `adopt` keep the normal path in `SKILL.md` and a case that not every
-  session meets in its own file, named in `SKILL.md` where the case starts (`WORKER.md`, `REVIEW.md`, `FINISH.md`,
-  `PROTOTYPE.md`, `SPIKE.md`, `FOUNDATION.md`; `RESUME.md`, `HARNESS.md`, `END.md`; `MARATHON.md`, `RESUME.md`,
+  session meets in its own file, named in `SKILL.md` where the case starts (`WORKER.md`, `BATCH.md`, `REVIEW.md`, `FINISH.md`,
+  `PROTOTYPE.md`, `SPIKE.md`, `FOUNDATION.md`; `RESUME.md`, `HARNESS.md`, `END.md`, `BATCH.md`; `MARATHON.md`, `RESUME.md`,
   `DRAFT.md`, `ANSWERS.md`). `test/skill-size.test.mjs` holds the sizes, that every named file exists, that the worker
   rules are still in `SKILL.md` + `WORKER.md` and that the single-slice flow of `adopt` matches its fixture. A new case
   is a new file, not a longer `SKILL.md`; a harness-specific text goes into a file of its own.

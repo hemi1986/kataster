@@ -27,7 +27,7 @@ import type { WorkerFacts } from "./worker.ts";
 // --------------------------------------------------------------------------
 // Vocabulary
 // --------------------------------------------------------------------------
-export const DEFAULT_LIMITS: e.MarathonLimits = { maxStories: 6, maxFailures: 3, gateFoundation: true, budgetTokens: null, budgetUsd: null };
+export const DEFAULT_LIMITS: e.MarathonLimits = { maxStories: 6, maxFailures: 3, gateFoundation: true, budgetTokens: null, budgetUsd: null, maxBatch: e.MAX_BATCH };
 /** Fix passes a story gets: the one for the first round's findings and one more for what a re-review finds new. */
 export const MAX_FIX_PASSES = 2;
 /** A second pass that ends without a result ends the story as well. */
@@ -236,7 +236,18 @@ export function newRun(opts: { run: string; branch: string; base: string; now: s
 // --------------------------------------------------------------------------
 /** Every story the run has taken at least once. */
 export function startedStories(state: e.MarathonState): string[] {
-  return [...new Set([...Object.keys(state.results), ...state.escalations.map((x) => x.story), ...Object.keys(state.claims)])].sort();
+  const batched = [...Object.values(state.claims).flatMap((c) => c.batch ?? []), ...state.escalations.flatMap((x) => x.batch ?? [])];
+  return [...new Set([...Object.keys(state.results), ...state.escalations.map((x) => x.story), ...Object.keys(state.claims), ...batched])].sort();
+}
+
+/** The stories of a claim: its lead and, in a batch, the stories built after it. */
+export const claimStories = (id: string, claim: e.MarathonClaim): string[] => [id, ...(claim.batch ?? [])];
+
+/** How many stories a batch started now may hold: the run's `maxBatch`, cut to what the story limit leaves. */
+export function batchRoom(state: e.MarathonState, lead: string): number {
+  const started = startedStories(state);
+  const left = state.limits.maxStories - started.filter((id) => id !== lead).length;
+  return Math.max(1, Math.min(state.limits.maxBatch ?? 1, e.MAX_BATCH, left));
 }
 
 export function runCounts(state: e.MarathonState): { started: number; merged: number; failed: number; escalated: number; claimed: number } {
@@ -339,7 +350,7 @@ export function assertClaimable(state: e.MarathonState, id: string): void {
 }
 
 /** Takes a story for its first pass of this claim. */
-export function applyClaim(state: e.MarathonState, story: { id: string; branch: string; type: string; lane?: Lane }, now: string): e.MarathonState {
+export function applyClaim(state: e.MarathonState, story: { id: string; branch: string; type: string; lane?: Lane; batch?: string[] }, now: string): e.MarathonState {
   assertClaimable(state, story.id);
   const next = clone(state);
   next.claims[story.id] = {
@@ -348,6 +359,7 @@ export function applyClaim(state: e.MarathonState, story: { id: string; branch: 
     attempts: (state.results[story.id]?.attempts ?? 0) + 1,
     type: story.type,
     ...(story.lane ? { lane: story.lane } : {}),
+    ...(story.batch?.length ? { batch: story.batch } : {}),
     phase: "worker",
     passStart: now,
     reviews: [],
@@ -387,6 +399,24 @@ export function applyRaiseLane(state: e.MarathonState, id: string, reason: strin
   next.claims[id].laneRaised = reason;
   // Reviews of the lower lane stand; the missing reviewer still has to run before the merge.
   if (next.claims[id].phase === "merge") next.claims[id].phase = "review";
+  return next;
+}
+
+/**
+ * A batch shrinks to what its worker built: `built` is the lead and the first members, in order. The stories left
+ * out were not touched and go back into the plan. A batch never grows and never changes its order.
+ */
+export function applyBatchBuilt(state: e.MarathonState, id: string, built: string[]): e.MarathonState {
+  running(state);
+  const claim = claimOf(state, id);
+  const planned = claimStories(id, claim);
+  if (built[0] !== id || built.length > planned.length || built.some((x, i) => x !== planned[i])) {
+    throw new MarathonError(`the worker's report names the batch ${built.join(", ")} – it has to be ${planned.join(", ")} or its first stories, in that order`);
+  }
+  if (built.length === planned.length) return state;
+  const next = clone(state);
+  if (built.length > 1) next.claims[id].batch = built.slice(1);
+  else delete next.claims[id].batch;
   return next;
 }
 
@@ -472,6 +502,8 @@ export interface MergeFacts {
   dirty: string[];
   /** The story's status in the checkout. */
   storyStatus: string | null;
+  /** In a batch: the status of every story built after the lead, in the checkout. */
+  batchStatus?: Record<string, string | null>;
   branchExists: boolean;
   /** The story branch's head is in the integration branch. */
   branchMerged: boolean;
@@ -491,6 +523,8 @@ export interface LaneFacts {
   riskFound?: string | null;
   /** Scenarios of the story without a test titled `ST-NNN: <scenario title>` – what check-scenarios.ts lists. */
   missingScenarios?: string[];
+  /** In a batch: the stories the worker's last `ready-for-review` report names as built, the lead first. */
+  built?: string[] | null;
 }
 
 /**
@@ -502,6 +536,9 @@ export function laneErrors(id: string, claim: e.MarathonClaim, f: LaneFacts = {}
   const errs: string[] = [];
   const lane = claimLane(claim);
   const reviews = claim.reviews ?? [];
+  if (f.built && f.built.length !== claimStories(id, claim).length) {
+    errs.push(`the worker built ${f.built.join(", ")} of the batch ${claimStories(id, claim).join(", ")} – \`lane ${id}\` first: it takes the stories left out off the claim`);
+  }
   if (f.riskFound && lane !== "full") {
     errs.push(`the worker found a risk the story's lane (${lane}) does not cover – ${f.riskFound}: raise it with \`lane ${id}\`, then run the reviewers it names (step 4)`);
   }
@@ -535,6 +572,10 @@ export function mergeErrors(state: e.MarathonState, id: string, claim: e.Maratho
     errs.push(`code changed after the green verify (${f.changedSinceVerify.slice(0, 5).join(", ")}${f.changedSinceVerify.length > 5 ? ", …" : ""}) – run verify.ts again`);
   }
   if (f.storyStatus !== "done") errs.push(`the story is '${f.storyStatus ?? "?"}', not 'done' – after the merge: story-status.ts ${id} done`);
+  for (const member of claim.batch ?? []) {
+    const status = f.batchStatus?.[member] ?? null;
+    if (status !== "done") errs.push(`${member} of the batch is '${status ?? "?"}', not 'done' – after ${id}, in the batch's order: story-status.ts ${member} done`);
+  }
   errs.push(...laneErrors(id, claim, f.lane));
   errs.push(...openFindingErrors(id, claim, details));
   errs.push(...mergeBlockerErrors(id, claim, details));
@@ -636,12 +677,16 @@ export function applyMerged(state: e.MarathonState, id: string, details: Details
   const next = clone(state);
   delete next.claims[id];
   next.results[id] = { outcome: "merged", at: now, branch: claim.branch, attempts: claim.attempts, ...extras(claim, details) };
+  // The stories of a batch are merged with their lead; passes, reviews and details are the lead's.
+  for (const member of claim.batch ?? []) {
+    next.results[member] = { outcome: "merged", at: now, branch: claim.branch, attempts: claim.attempts, batchOf: id, ...(claim.lane ? { lane: claim.lane } : {}) };
+  }
   next.consecutiveFailures = 0;
   return next;
 }
 
 function escalation(id: string, claim: e.MarathonClaim, reason: string, details: Details, now: string): e.MarathonEscalation {
-  return { story: id, reason, at: now, branch: claim.branch, attempts: claim.attempts, ...extras(claim, details) };
+  return { story: id, reason, at: now, branch: claim.branch, ...(claim.batch?.length ? { batch: claim.batch } : {}), attempts: claim.attempts, ...extras(claim, details) };
 }
 
 /**
@@ -901,7 +946,7 @@ const passes = (attempts: number | undefined, resumed: number | undefined): stri
  * The run as Markdown: what was merged, what was escalated and why, the open questions, the metrics. `metrics` is
  * the rendered metrics table of the run's stories (or a line saying why there is none).
  */
-export function renderSummary(state: e.MarathonState, titles: Map<string, string>, metrics: string): string {
+export function renderSummary(state: e.MarathonState, titles: Map<string, string>, metrics: string, types?: Map<string, string>): string {
   const c = runCounts(state);
   const title = (id: string): string => titles.get(id) ?? "";
   const escalated = new Set(state.escalations.map((x) => x.story));
@@ -919,7 +964,10 @@ export function renderSummary(state: e.MarathonState, titles: Map<string, string
   if (!merged.length) out.push("None.", "");
   else {
     out.push("| Story | Title | Type | Lane | Passes | Reviews |", "|---|---|---|---|---:|---|");
-    for (const [id, r] of merged) out.push(`| ${id} | ${cell(title(id))} | ${r.type ?? "–"} | ${r.lane ?? "–"} | ${passes(r.attempts, r.resumed)} | ${cell(reviewLine(r.reviews))} |`);
+    for (const [id, r] of merged) {
+      const reviews = r.batchOf ? `in the batch of ${r.batchOf}` : cell(reviewLine(r.reviews));
+      out.push(`| ${id} | ${cell(title(id))} | ${r.type ?? types?.get(id) ?? "–"} | ${r.lane ?? "–"} | ${r.batchOf ? "–" : passes(r.attempts, r.resumed)} | ${reviews} |`);
+    }
     out.push("");
     for (const [id, r] of merged) for (const note of r.notes ?? []) out.push(`- ${id}: ${note}`);
     if (merged.some(([, r]) => r.notes?.length)) out.push("");
@@ -933,6 +981,7 @@ export function renderSummary(state: e.MarathonState, titles: Map<string, string
   for (const x of state.escalations) {
     out.push(`- **${x.story}${title(x.story) ? ` – ${title(x.story)}` : ""}** – ${x.reason}`);
     out.push(`  - ${x.branch ? `branch \`${x.branch}\` (local, not merged)` : "no branch"} · ${passes(x.attempts, x.resumed)} pass(es) · reviews: ${reviewLine(x.reviews)}`);
+    if (x.batch?.length) out.push(`  - a batch: ${x.batch.join(", ")} ${x.batch.length === 1 ? "was" : "were"} built on the same branch and wait${x.batch.length === 1 ? "s" : ""} with it`);
     for (const note of x.notes ?? []) out.push(`  - ${note}`);
   }
   if (state.escalations.length) out.push("");
@@ -1009,20 +1058,44 @@ export function claimFacts(f: Pick<WorkerFacts, "branchExists" | "commits" | "ba
   return { branchExists: f.branchExists, merged };
 }
 
+/** The status of each story in the checkout, by ID. */
+function batchStatus(ids: string[]): Record<string, string | null> {
+  let stories: Map<string, d.Story> = new Map();
+  try {
+    stories = e.storiesById();
+  } catch {
+    // an unreadable backlog leaves every status unknown – the gate names them
+  }
+  return Object.fromEntries(ids.map((id) => [id, stories.get(id) ? String(stories.get(id)!.meta.status) : null]));
+}
+
+/** The stories the worker's kept `ready-for-review` report names as built – null when the claim is no batch or no such report is kept. */
+export function builtBatch(id: string, claim: e.MarathonClaim, run: string): string[] | null {
+  if (!claim.batch?.length) return null;
+  const kept = readReport(id);
+  if (kept?.run !== run || kept.result !== "ready-for-review") return null;
+  return Array.isArray(kept.report?.batch) ? (kept.report.batch as unknown[]).map(String) : [id];
+}
+
 /** What the lane gate needs from the checkout: the worker's kept report and, in the light lane, the scenario coverage. */
 export function laneFacts(id: string, claim: e.MarathonClaim, run: string): LaneFacts {
   const kept = readReport(id);
   const riskFound = kept?.run === run && typeof kept.report?.riskFound === "string" ? kept.report.riskFound : null;
-  let missingScenarios: string[] = [];
+  const built = builtBatch(id, claim, run);
+  const missingScenarios: string[] = [];
   if (claimLane(claim) === "light") {
     try {
-      const story = e.storiesById().get(id);
-      if (story && d.isDomain(story.meta)) missingScenarios = e.scenarioCoverage(story).missing;
+      const stories = e.storiesById();
+      const titles = e.testTitles();
+      for (const member of claimStories(id, claim)) {
+        const story = stories.get(member);
+        if (story && d.isDomain(story.meta)) missingScenarios.push(...e.scenarioCoverage(story, titles).missing.map((x) => (claim.batch?.length ? `${member}: ${x}` : x)));
+      }
     } catch {
       // an unreadable backlog is verify.ts's to report
     }
   }
-  return { riskFound, missingScenarios };
+  return { riskFound, missingScenarios, built };
 }
 
 /** The reviewers still to run for the claim's lane: those of the lane without a recorded review. */
@@ -1047,6 +1120,7 @@ export function mergeFacts(state: e.MarathonState, claim: e.MarathonClaim, story
     changedSinceVerify: covers ? lines(git("diff", "--name-only", v!.commit!, target)).filter((p) => !isBookkeepingPath(p)) : [],
     repoMapStale: repoMapStale(),
     ...(id ? { lane: laneFacts(id, claim, state.run) } : {}),
+    ...(claim.batch?.length ? { batchStatus: batchStatus(claim.batch) } : {}),
   };
 }
 

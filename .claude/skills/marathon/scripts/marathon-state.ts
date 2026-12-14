@@ -4,7 +4,7 @@
  * state file is an error and is never overwritten.
  *
  *   start-run [--base <branch>] [--max-stories 6] [--max-failures 3] [--no-gate-foundation]
- *             [--budget-tokens <n>] [--budget-usd <n>]
+ *             [--budget-tokens <n>] [--budget-usd <n>] [--max-batch 4]
  *       Starts a run: names it after the day, cuts the integration branch `marathon/<date>` from the base (the
  *       default branch) and writes the state. Refuses while an earlier run is not finished, and while an adopt
  *       marathon is running on this checkout.
@@ -12,10 +12,13 @@
  *       Takes the planned story for a worker. `--continue` starts a further pass on a story that is claimed already.
  *       Exit 3 = the run has to stop (limit, budget, red verify, foundation gate, nothing planned).
  *       The claim keeps the story's lane (lib/lane.ts) – from its `type` and `risk`, as the story is on the
- *       integration branch.
+ *       integration branch. A story in the fast or light lane takes the chain of fast- and light-lane stories
+ *       that depend on it along as a batch (`planBatch`, at most `--max-batch`): one worker, one branch, one
+ *       review, one verify, one merge. The story's ID stands for the batch in every later command.
  *   lane ST-NNN [--raise <reason>]
  *       Prints the claim's lane and the reviewers still to run. When the worker's report names a risk the story does
- *       not (`riskFound`), or with `--raise`, the lane becomes `full` first – it is never lowered.
+ *       not (`riskFound`), or with `--raise`, the lane becomes `full` first – it is never lowered. A batch shrinks
+ *       to the stories its worker's report names as built.
  *   review ST-NNN <agent> --verdict <verdict> [--blocker n] [--major n] [--minor n] [--question n]
  *       Records a review on the claim and in the story metrics, and prints what follows: fixes, merge or escalate.
  *       The triage: a worker gets blockers, majors, merge blockers and the minors whose severity cell in the review
@@ -84,7 +87,7 @@ function reviewFileMarks(id: string, agent: string): { tagged: number; possible:
   return { tagged: countTagged(text), possible: untaggedFindings(text), fixNow: countFixNow(text), noted: notedMinors(text), stillOpen: countStillOpen(text) };
 }
 const USAGE = `Usage:
-  ${SCRIPT} start-run [--base <branch>] [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>]
+  ${SCRIPT} start-run [--base <branch>] [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>] [--max-batch <n>]
   ${SCRIPT} claim ST-NNN [--continue]
   ${SCRIPT} lane ST-NNN [--raise <reason>]
   ${SCRIPT} review ST-NNN <agent> --verdict <verdict> [--blocker <n>] [--major <n>] [--minor <n>] [--question <n>]
@@ -103,6 +106,8 @@ const USAGE = `Usage:
   --no-gate-foundation   do not stop after the foundation tasks (type: ${m.FOUNDATION_TYPE}); the gate is on by default
   --budget-tokens <n>    tokens the run's stories may use, from the story metrics (k and M are understood: 800k, 2.5M)
   --budget-usd <n>       cost the run's stories may reach, priced from metrics.prices
+  --max-batch <n>        stories one worker builds as a batch – a chain of fast- and light-lane stories that depend
+                         on each other (default ${m.DEFAULT_LIMITS.maxBatch}, at most ${e.MAX_BATCH}; 1 turns batches off)
   --verdict <verdict>    ${REVIEW_VERDICTS.join(" | ")}
   --details <file>       JSON for the summary: { "openQuestions": [{ "question": "…", "kind": "domain|product" }],
                          "decisions": [{ "question", "decision", "why", "by": "orchestrator" }], "notes": ["…"] }
@@ -133,7 +138,7 @@ const refuse = (message: string): never => {
 
 // Positional words (an outcome, a reviewer) are taken out before the strict parser sees the rest.
 const words: string[] = [];
-const VALUE_OPTIONS = ["--base", "--max-stories", "--max-failures", "--budget-tokens", "--budget-usd", "--verdict", "--blocker", "--major", "--minor", "--question", "--reason", "--details", "--running", "--pr", "--out", "--caller", "--raise"];
+const VALUE_OPTIONS = ["--base", "--max-stories", "--max-failures", "--budget-tokens", "--budget-usd", "--verdict", "--blocker", "--major", "--minor", "--question", "--reason", "--details", "--running", "--pr", "--out", "--caller", "--raise", "--max-batch"];
 const argv: string[] = [];
 for (let i = 0; i < rest.length; i += 1) {
   const arg = rest[i];
@@ -318,6 +323,7 @@ try {
           gateFoundation: !args.flags.has("--no-gate-foundation"),
           budgetTokens: amount("--budget-tokens"),
           budgetUsd: amount("--budget-usd"),
+          maxBatch: Math.min(count("--max-batch", m.DEFAULT_LIMITS.maxBatch ?? 1, 1), e.MAX_BATCH),
         },
       });
       if (gitRaw(d.ROOT, ["switch", "-c", branch, base]) === null) throw new m.MarathonError(`'git switch -c ${branch} ${base}' failed – run it by hand to see why. No run was started.`);
@@ -334,7 +340,7 @@ try {
       say("RUN", `${run} → ${branch} (from ${base})`);
       say(
         "LIMITS",
-        `${l.maxStories} stories, ${l.maxFailures} failures in a row, foundation gate ${l.gateFoundation ? "on" : "off"}` +
+        `${l.maxStories} stories, ${l.maxFailures} failures in a row, foundation gate ${l.gateFoundation ? "on" : "off"}, batches ${(l.maxBatch ?? 1) > 1 ? `of up to ${l.maxBatch}` : "off"}` +
           `${l.budgetTokens !== null ? `, ${l.budgetTokens} tokens` : ""}${l.budgetUsd !== null ? `, $${l.budgetUsd.toFixed(2)}` : ""}`,
       );
       say("NEXT", `${d.storyId(wave.wave[0].story)} – ${wave.wave[0].story.meta.title}`);
@@ -353,7 +359,8 @@ try {
         const claim = state.claims[id];
         if (claim && !m.branchExists(claim.branch)) throw new m.MarathonError(`The story branch '${claim.branch}' does not exist – there is nothing to continue: \`${SCRIPT} release ${id}\``);
         const next = m.applyContinue(state, id, iso());
-        return { state: next, out: `${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts} (continuation)` };
+        const members = next.claims[id].batch ?? [];
+        return { state: next, out: `${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts} (continuation)${members.length ? `\n${"BATCH".padEnd(12)} ${[id, ...members].join(", ")} – the worker's task keeps --batch ${members.join(",")}` : ""}` };
       }
       m.assertClaimable(state, id);
       const current = m.currentBranch();
@@ -366,8 +373,17 @@ try {
       const planned = wave.wave[0].story;
       if (d.storyId(planned) !== id) throw new m.MarathonError(`${id} is not the planned story – marathon-plan.ts says ${d.storyId(planned)}.`);
       const lane = storyLane(planned.meta);
-      const next = m.applyClaim(state, { id, branch: storyBranch(planned.path), type: String(planned.meta.type ?? ""), lane: lane.lane }, iso());
-      return { state: next, out: `${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts}\n${"LANE".padEnd(12)} ${describeLane(lane)}` };
+      const stories = e.storiesById();
+      const batch = e.planBatch(stories, planned, state, m.batchRoom(state, id));
+      // The batch is reviewed once: by the code reviewer as soon as one of its stories is in the light lane.
+      const batchLane = batch.some((s) => storyLane(s.meta).lane === "light") ? "light" : lane.lane;
+      const members = batch.slice(1).map((s) => d.storyId(s));
+      const next = m.applyClaim(state, { id, branch: storyBranch(planned.path), type: String(planned.meta.type ?? ""), lane: batchLane, batch: members }, iso());
+      const lines = [`${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts}`, `${"LANE".padEnd(12)} ${members.length ? `${batchLane} – for the batch; ${id}: ` : ""}${describeLane(lane)}`];
+      if (members.length) {
+        lines.push(`${"BATCH".padEnd(12)} ${[id, ...members].join(", ")} – one worker builds them in this order on ${next.claims[id].branch}: the worker's task gets --batch ${members.join(",")}; ${id} stands for the batch from here on`);
+      }
+      return { state: next, out: lines.join("\n") };
     });
     await orchestration(id, "start");
     say("CLAIMED", out);
@@ -380,14 +396,20 @@ try {
     const id = storyArg();
     const out = await update((state) => {
       const before = state.claims[id];
-      const reason = args.values.get("--raise") ?? (before ? m.laneFacts(id, before, state.run).riskFound : null);
-      const next = reason ? m.applyRaiseLane(state, id, reason) : state;
-      if (!next.claims[id]) throw new m.MarathonError(`${id} is not claimed.`);
-      return { state: next, out: { claim: next.claims[id], from: next === state ? null : m.claimLane(before), reason } };
+      if (!before) throw new m.MarathonError(`${id} is not claimed${Object.keys(state.claims).length ? ` (open claim: ${Object.keys(state.claims).join(", ")})` : ""}.`);
+      // A batch is what its worker built: the report of the current pass names the stories, the rest go back into the plan.
+      const built = m.builtBatch(id, before, state.run);
+      const sized = built ? m.applyBatchBuilt(state, id, built) : state;
+      const reason = args.values.get("--raise") ?? m.laneFacts(id, before, state.run).riskFound;
+      const next = reason ? m.applyRaiseLane(sized, id, reason) : sized;
+      const left = (before.batch ?? []).filter((x) => !(next.claims[id].batch ?? []).includes(x));
+      return { state: next, out: { claim: next.claims[id], from: m.claimLane(next.claims[id]) === m.claimLane(before) ? null : m.claimLane(before), reason, left } };
     });
     const lane = m.claimLane(out.claim);
     say("LANE", `${id} ${lane}${out.claim.laneRaised ? ` – raised: ${out.claim.laneRaised}` : ""}`);
     if (out.from) say("RAISED", `from ${out.from} – ${out.reason}`);
+    if (out.claim.batch?.length) say("BATCH", `${m.claimStories(id, out.claim).join(", ")} – one review for all of them: name every story in the reviewer's task`);
+    if (out.left.length) say("LEFT", `${out.left.join(", ")} – not built in this batch (the worker's report says why); back in the plan after the merge`);
     const todo = m.reviewersToRun(out.claim);
     say(
       "REVIEWERS",
@@ -484,7 +506,8 @@ try {
         const errs = m.mergeErrors(state, id, claim, m.mergeFacts(state, claim, workerFacts(id, state.integrationBranch).storyStatus, id), details);
         if (errs.length) throw new m.MarathonError(`${id} is not merged:\n${errs.map((x) => `  - ${x}`).join("\n")}`);
       }
-      return { state: m.applyMerged(state, id, details, iso()), out: `${id} merged into ${state.integrationBranch}` };
+      const all = claim ? m.claimStories(id, claim) : [id];
+      return { state: m.applyMerged(state, id, details, iso()), out: `${all.join(", ")} merged into ${state.integrationBranch}` };
     });
     await orchestration(id, "end");
     say("RESULT", out);
@@ -663,7 +686,7 @@ try {
           `${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`}${l.budgetUsd !== null ? ` of $${l.budgetUsd.toFixed(2)}` : ""}`,
       );
     }
-    for (const [id, c] of Object.entries(state.claims)) say("CLAIMED", `${id} on ${c.branch} – pass ${c.attempts}, ${c.phase ?? "worker"}, ${m.claimLane(c)} lane, ${(c.reviews ?? []).length} review(s)`);
+    for (const [id, c] of Object.entries(state.claims)) say("CLAIMED", `${id} on ${c.branch} – pass ${c.attempts}, ${c.phase ?? "worker"}, ${m.claimLane(c)} lane, ${(c.reviews ?? []).length} review(s)${c.batch?.length ? `, batch with ${c.batch.join(", ")}` : ""}`);
     for (const x of state.escalations) say("ESCALATED", `${x.story} – ${x.reason}`);
     if (next.action === "claim") say("NEXT", `${next.story} – claim it`);
     if (next.action === "work") say("NEXT", `${next.story} – go on in its ${next.phase} step on ${next.branch}`);
@@ -676,14 +699,16 @@ try {
   // summary
   noWords();
   noStory();
-  const titles = new Map([...e.storiesById()].map(([id, s]) => [id, String(s.meta.title ?? "")]));
+  const backlog = [...e.storiesById()];
+  const titles = new Map(backlog.map(([id, s]) => [id, String(s.meta.title ?? "")]));
+  const types = new Map(backlog.map(([id, s]) => [id, String(s.meta.type ?? "")]));
   let metrics = "No metrics were collected for the stories of this run.";
   if (used?.report.stories.length) {
     const { storiesTable } = await import("../../../lib/metrics-report.ts");
     const total = `**Run:** ${Math.round(used.tokens)} tokens · ${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`} (the stories' phases, without spec share and without the sessions' unassigned pots)`;
     metrics = [storiesTable(used.report.stories), "", total, ...used.report.warnings.map((w) => `- ⚠ ${w}`)].join("\n");
   }
-  const text = m.renderSummary(state, titles, metrics);
+  const text = m.renderSummary(state, titles, metrics, types);
   const target = args.values.get("--out");
   if (target) {
     const file = isAbsolute(target) ? target : join(d.ROOT, target);

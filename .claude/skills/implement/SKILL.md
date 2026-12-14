@@ -22,6 +22,7 @@ seam is missing from the catalog (step 2), or the user asked for a prototype (st
 | Case | Read |
 |---|---|
 | `--worker ST-NNN --base <branch>`: this session is an orchestrator's **worker**; it replaces steps 1.1, 1.2, 1b, 5, 7, 8 and every question to the user. Without `--worker`, `WORKER.md` does not apply | `WORKER.md`, right after this file |
+| `--batch` in a worker's task | `BATCH.md`, after `WORKER.md` |
 | `--prototype`, or the user asks for one (step 1b) | `PROTOTYPE.md`, before step 2 |
 | Step 5 in the light or full lane (an orchestrator once per run) | `REVIEW.md`, at step 5 |
 | Steps 7 and 8, manual mode | `FINISH.md`, after step 6 |
@@ -189,7 +190,7 @@ Mark `fixes start` before the first fix and `fixes end` after the last green run
 
 ## 7. Done, acceptance and merge – 8. Wrap-up
 
-Read `FINISH.md`: acceptance, `story-status.ts … done`, the pull request, the user's merge, the wrap-up – every story.
+Read `FINISH.md`: acceptance, `story-status.ts … done`, the pull request, the user's merge, the wrap-up.
 
 ## When the story is wrong
 Never guess. When a scenario contradicts another story, a rule or an ADR, can't be tested as written, or leaves a

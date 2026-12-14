@@ -1,17 +1,21 @@
 /**
  * The worker mode of `/implement` (`--worker ST-NNN --base <branch>`) – the two mechanical ends of a pass.
  *
- *   start  ST-NNN --base <branch> [--json]
+ *   start  ST-NNN --base <branch> [--batch ST-NNN,…] [--json]
  *       Checks what a pass needs (the base exists, the tree is clean, the story is `ready` on the base and linked to
  *       the tracker) and puts the checkout on the story branch: a first pass creates it from the base, a
  *       continuation switches to the branch that exists. Never pulls, never picks a story. Exit 1 = the pass cannot
  *       start; nothing was switched and the worker reports `blocked`.
  *
- *   report ST-NNN --base <branch> --result ready-for-review|blocked|returned-to-review [--details <file>|-]
+ *   report ST-NNN --base <branch> --result ready-for-review|blocked|returned-to-review [--batch ST-NNN,…] [--details <file>|-]
  *       Prints the report the worker hands back, as one JSON block. Branch, commits, changed files and the verify
  *       result are read from git and the last verify.ts run; the worker passes only its judgement as JSON (`reason`,
  *       `newTerms`, `adrProposals`, `openQuestions`, `findings`). Exit 1 = the result contradicts the facts (e.g.
  *       `ready-for-review` without a green verify on the branch head); no report is printed.
+ *
+ * `--batch` names the stories built after ST-NNN on the same branch, in order – a batch an orchestrator claimed
+ * (`marathon-state.ts claim` prints it). `start` checks that each of them is `ready` on the base; `report` checks
+ * each as it checks ST-NNN, and takes fewer stories than `start` when the pass left the last ones out (`left`).
  *
  * In a running marathon run the worker holds the run's lease (lib/lease.ts): `start` makes the calling session the
  * worker of the claimed story – an earlier worker of it is superseded and blocked from then on – and `report`
@@ -30,10 +34,12 @@ import { keepReport, updateLease } from "../../../lib/marathon.ts";
 import * as w from "../../../lib/worker.ts";
 
 const USAGE = `Usage:
-  node .claude/skills/implement/scripts/worker.ts start  ST-NNN --base <branch> [--json]
-  node .claude/skills/implement/scripts/worker.ts report ST-NNN --base <branch> --result <result> [--details <file>|-]
+  node .claude/skills/implement/scripts/worker.ts start  ST-NNN --base <branch> [--batch ST-NNN,…] [--json]
+  node .claude/skills/implement/scripts/worker.ts report ST-NNN --base <branch> --result <result> [--batch ST-NNN,…] [--details <file>|-]
 
   --base <branch>    the branch the story branch is cut from and compared with (never pulled)
+  --batch <ids>      the stories built after ST-NNN on the same branch, comma-separated and in order; for report:
+                     the ones this pass built (the first of the batch, or all)
   --result <result>  ${w.WORKER_RESULTS.join(" | ")}
   --details <file>   the worker's part of the report as JSON; '-' reads it from stdin:
                      { "reason": "…",
@@ -42,7 +48,8 @@ const USAGE = `Usage:
                        "openQuestions": [{ "question": "…", "kind": "domain|technical" }],
                        "decisions":     [{ "question": "…", "decision": "…", "why": "…" }],
                        "findings":      [{ "finding": "…", "action": "fixed|skipped|open" }],
-                       "riskFound":     "what the change touches that the story's lane does not cover" }
+                       "riskFound":     "what the change touches that the story's lane does not cover",
+                       "left":          [{ "story": "ST-NNN", "reason": "why the batch was built without it" }] }
                      Write it to a file (e.g. .kataster/details/ST-NNN-report.json) – a heredoc is refused
                      by Claude Code's dontAsk mode.
   --json             (start) machine-readable`;
@@ -57,7 +64,7 @@ if (command !== "start" && command !== "report") {
   process.exit(2);
 }
 
-const args = parseArgs({ usage: USAGE, flags: ["--json"], values: ["--base", "--result", "--details", "--caller"], ids: true }, rest);
+const args = parseArgs({ usage: USAGE, flags: ["--json"], values: ["--base", "--result", "--details", "--caller", "--batch"], ids: true }, rest);
 const fail = (message: string): never => {
   console.error(`${message}\n\n${USAGE}`);
   process.exit(2);
@@ -66,6 +73,10 @@ if (args.ids.length !== 1) fail("Exactly one story ID is needed – a worker bui
 const base = args.values.get("--base") ?? fail("--base <branch> is needed – a worker never assumes the default branch.");
 const id = args.ids[0].toUpperCase();
 const caller = args.values.get("--caller") || null;
+const batch = (args.values.get("--batch") ?? "").split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
+if (batch.some((x) => !/^ST-\d+$/.test(x)) || batch.includes(id) || new Set(batch).size !== batch.length) {
+  fail(`--batch needs the story IDs built after ${id}, comma-separated: --batch ST-013,ST-014.`);
+}
 const now = (): string => (process.env.KATASTER_MARATHON_NOW ? new Date(process.env.KATASTER_MARATHON_NOW) : new Date()).toISOString();
 
 /** The claim of this story in the running marathon run, or null outside a run (a worker started by hand). */
@@ -79,15 +90,27 @@ function marathonClaim(): { run: string; claim: e.MarathonClaim } | null {
   }
 }
 
+/** In a run the batch is the claim's: `start` takes it whole, `report` it or its first stories. */
+function batchProblem(claim: e.MarathonClaim | undefined, whole: boolean): string | null {
+  if (!claim) return null;
+  const planned = claim.batch ?? [];
+  const prefix = batch.length <= planned.length && batch.every((x, i) => x === planned[i]);
+  if (prefix && (!whole || batch.length === planned.length)) return null;
+  const want = planned.length ? `--batch ${planned.join(",")}` : "no --batch";
+  return `the claim of ${id} ${planned.length ? `holds the batch ${planned.join(", ")}` : "is no batch"} – ${whole ? `start with ${want}` : `report with ${want}, or with its first stories when the last ones were left out`}`;
+}
+
 if (command === "start") {
-  let facts = w.workerFacts(id, base);
+  let facts = w.workerFacts(id, base, batch);
   const plan = w.planStart(facts);
   const inRun = marathonClaim();
+  const wrongBatch = batchProblem(inRun?.claim, true);
+  if (wrongBatch) plan.problems.push(wrongBatch);
   const gone = inRun ? isSuperseded(readLease(), caller) : null;
   if (gone) plan.problems.push(`this session was replaced as a ${gone.role} of the run at ${gone.at} – it builds nothing any more`);
   if (!plan.problems.length && plan.switch.length) {
     if (gitRaw(ROOT, plan.switch) === null) plan.problems.push(`'git ${plan.switch.join(" ")}' failed – run it by hand to see why`);
-    else facts = w.workerFacts(id, base);
+    else facts = w.workerFacts(id, base, batch);
   }
   const ok = !plan.problems.length;
   if (args.flags.has("--json")) {
@@ -112,6 +135,7 @@ if (command === "start") {
   }
   console.log(`PASS         ${plan.pass}`);
   console.log(`STORY        ${facts.story} – ${facts.title ?? "?"} [${facts.type ?? "?"}, ${facts.storyStatus ?? "?"}]`);
+  for (const m of facts.batch) console.log(`BATCH        then ${m.story} – ${m.title ?? "?"} [${m.storyStatus ?? "?"}] – on the same branch, after the story before it is green`);
   console.log(
     plan.pass === "first"
       ? `BRANCH       ${facts.branch} – created from ${facts.base} @ ${facts.baseCommit}`
@@ -152,8 +176,22 @@ if (notTheWorker) {
   console.error(`${id}: no report – ${notTheWorker}`);
   process.exit(1);
 }
-const facts = w.workerFacts(id, base);
+const wrongBatch = batchProblem(inRun?.claim, false);
+if (wrongBatch) {
+  console.error(`${id}: no report – ${wrongBatch}`);
+  process.exit(1);
+}
+const facts = w.workerFacts(id, base, batch);
 const errs = w.reportErrors(facts, result, details);
+// A story the pass left out was not touched, and the report says why.
+if (result === "ready-for-review") {
+  const leftOut = (inRun?.claim.batch ?? []).slice(batch.length);
+  for (const story of leftOut) {
+    const status = w.workerFacts(story, base).storyStatus;
+    if (status !== "ready") errs.push(`${story} is left out of the batch but is '${status ?? "?"}' on this branch – a story that was started is built, or the pass is 'blocked'`);
+    if (!details.left.some((x) => x.story.toUpperCase() === story)) errs.push(`${story} is left out of the batch – say why in \`left\`: [{ "story": "${story}", "reason": "…" }]`);
+  }
+}
 if (errs.length) {
   console.error(
     `${id} is not '${result}':\n${errs.map((x) => `  - ${x}`).join("\n")}\n\n` +

@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, dirname, extname, join } from "node:path";
 import { glossaryPaths } from "./config.ts";
 import * as d from "./discovery.ts";
-import { isLane, type Lane, LANES } from "./lane.ts";
+import { isLane, type Lane, LANES, storyLane } from "./lane.ts";
 import * as research from "./research.ts";
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : []);
@@ -116,7 +116,13 @@ export function transitionErrors(story: d.Story, from: string, to: string, stori
     return errs;
   }
   if (to === "in-progress" || to === "done") {
-    const open = list(story.meta.depends_on).filter((dep) => stories.get(dep)?.meta.status !== "done");
+    // A batch builds a chain of stories on one branch: for `in-progress` a dependency also counts when it is
+    // `in-progress` in this checkout with nothing left to build. `done` still needs every dependency `done`.
+    const met = (dep: string): boolean => {
+      const s = stories.get(dep);
+      return s?.meta.status === "done" || (to === "in-progress" && !!s && s.meta.status === "in-progress" && !buildErrors(s).length);
+    };
+    const open = list(story.meta.depends_on).filter((dep) => !met(dep));
     if (open.length) errs.push(`depends on stories that are not done yet: ${open.join(", ")}`);
   }
   // The research gate is deterministic and applies at the status change, never retroactively: an existing `ready`
@@ -128,19 +134,24 @@ export function transitionErrors(story: d.Story, from: string, to: string, stori
   if (to === "ready" && from !== "ready-for-human-review") {
     errs.push("'ready' needs 'ready-for-human-review' first – run the spec linter and let the user approve");
   }
-  if (to === "done") {
-    if (d.isDomain(story.meta)) {
-      const cov = scenarioCoverage(story);
-      if (cov.missing.length) {
-        errs.push(`scenarios without a test titled '${d.storyId(story)}: <scenario title>': ${cov.missing.map((m) => `"${m}"`).join(", ")}`);
-      }
+  if (to === "done") errs.push(...buildErrors(story));
+  return errs;
+}
+
+/** What is left to build before a story can be `done`: a scenario without its test, an unticked checklist item. */
+export function buildErrors(story: d.Story): string[] {
+  const errs: string[] = [];
+  if (d.isDomain(story.meta)) {
+    const cov = scenarioCoverage(story);
+    if (cov.missing.length) {
+      errs.push(`scenarios without a test titled '${d.storyId(story)}: <scenario title>': ${cov.missing.map((m) => `"${m}"`).join(", ")}`);
     }
-    // Every checklist item must be ticked – for spikes and tech tasks, and for the foundation checklists a story
-    // takes over just in time (e.g. "Foundation (moved from ST-074 …)").
-    const open = checklist(story).filter((c) => !c.done);
-    const short = (t: string) => (t.length > 60 ? `${t.slice(0, 57)}…` : t);
-    if (open.length) errs.push(`${open.length} unticked acceptance criteria: ${open.map((c) => `"${short(c.text)}"`).join(", ")}`);
   }
+  // Every checklist item must be ticked – for spikes and tech tasks, and for the foundation checklists a story
+  // takes over just in time (e.g. "Foundation (moved from ST-074 …)").
+  const open = checklist(story).filter((c) => !c.done);
+  const short = (t: string) => (t.length > 60 ? `${t.slice(0, 57)}…` : t);
+  if (open.length) errs.push(`${open.length} unticked acceptance criteria: ${open.map((c) => `"${short(c.text)}"`).join(", ")}`);
   return errs;
 }
 
@@ -280,6 +291,11 @@ export interface MarathonClaim {
   lane?: Lane;
   /** Why the lane was raised to `full`. */
   laneRaised?: string;
+  /**
+   * A batch: the stories built after this one on the same branch, in build order – a chain that depends on it
+   * (`planBatch`). One worker, one review, one verify and one merge for all; the claim's ID is the batch's lead.
+   */
+  batch?: string[];
   phase?: MarathonPhase;
   /** ISO time the current worker pass started; reviews recorded after it form the current round. */
   passStart?: string;
@@ -311,6 +327,8 @@ export interface MarathonResult {
   resumed?: number;
   type?: string;
   lane?: Lane;
+  /** The lead of the batch this story was built and merged in; its reviews and passes are on the lead's result. */
+  batchOf?: string;
   reason?: string;
   /** `failed` only: passes of the story that ended without a result, including this one. */
   failures?: number;
@@ -326,6 +344,8 @@ export interface MarathonEscalation {
   at: string;
   /** The story branch, when one exists – what was built stays there for the user. */
   branch?: string;
+  /** The other stories of the batch that was given up with this one; they were built on the same branch. */
+  batch?: string[];
   attempts?: number;
   resumed?: number;
   type?: string;
@@ -346,6 +366,8 @@ export interface MarathonLimits {
   budgetTokens: number | null;
   /** Cost the run's stories may reach, priced from `metrics.prices`, or null. */
   budgetUsd: number | null;
+  /** Stories one worker may build as a batch; 1 turns batches off. Missing in runs from before batches: 1. */
+  maxBatch?: number;
 }
 
 export interface MarathonState {
@@ -389,13 +411,14 @@ export function marathonStateErrors(raw: unknown): string[] {
   const l = raw.limits;
   if (!obj(l) || !count(l.maxStories) || !count(l.maxFailures) || typeof l.gateFoundation !== "boolean" || !amount(l.budgetTokens) || !amount(l.budgetUsd)) {
     errs.push("limits needs maxStories, maxFailures, gateFoundation, budgetTokens and budgetUsd (a number > 0 or null)");
-  }
+  } else if (l.maxBatch !== undefined && (!count(l.maxBatch) || (l.maxBatch as number) < 1)) errs.push("limits.maxBatch must be a whole number ≥ 1");
   if (!obj(raw.claims)) errs.push("claims must be an object (story ID → claim)");
   else {
     for (const [id, c] of Object.entries(raw.claims)) {
       if (!obj(c) || !str(c.branch) || !str(c.start) || !count(c.attempts)) errs.push(`claim ${id} needs branch, start and attempts`);
       else if (c.phase !== undefined && !(MARATHON_PHASES as readonly unknown[]).includes(c.phase)) errs.push(`claim ${id}: phase must be ${MARATHON_PHASES.join(", ")}`);
       else if (c.lane !== undefined && !isLane(c.lane)) errs.push(`claim ${id}: lane must be ${LANES.join(", ")}`);
+      else if (c.batch !== undefined && !(Array.isArray(c.batch) && c.batch.every(str))) errs.push(`claim ${id}: batch must be a list of story IDs`);
       else if (!reviews(c.reviews)) errs.push(`claim ${id}: every review needs agent, verdict, at and the four counts`);
       else if (c.minorPass !== undefined && typeof c.minorPass !== "boolean") errs.push(`claim ${id}: minorPass must be true or false`);
       else if (c.fixPasses !== undefined && !count(c.fixPasses)) errs.push(`claim ${id}: fixPasses must be a whole number ≥ 0`);
@@ -508,6 +531,48 @@ export function planWave(stories: Map<string, d.Story>, state: MarathonState | n
     blocked,
     reason,
   };
+}
+
+/** Stories a batch holds at most, the lead included. */
+export const MAX_BATCH = 4;
+
+/**
+ * The batch a lead story starts: the lead and the `ready` stories that form a chain behind it – every dependency
+ * that is not `done` is in the batch already – as long as each of them, the lead included, is in the fast or the
+ * light lane. One worker builds them on one branch, in this order. A story in the full lane is never batched, and
+ * a batch never takes a story the run holds, merged or escalated. `max` counts the lead.
+ *
+ * Pure: `laneOf` is passed in by tests; the default reads the lane from the story (`lib/lane.ts`).
+ */
+export function planBatch(
+  stories: Map<string, d.Story>,
+  lead: d.Story,
+  state: MarathonState | null,
+  max = MAX_BATCH,
+  laneOf: (s: d.Story) => Lane = (s) => storyLane(s.meta).lane,
+): d.Story[] {
+  const batch = [lead];
+  if (max <= 1 || laneOf(lead) === "full") return batch;
+  const taken = new Set([
+    ...Object.keys(state?.claims ?? {}),
+    ...Object.values(state?.claims ?? {}).flatMap((c) => c.batch ?? []),
+    ...(state?.escalations ?? []).map((x) => x.story),
+    ...Object.entries(state?.results ?? {}).filter(([, r]) => r.outcome === "merged").map(([id]) => id),
+  ]);
+  const ready = readyInOrder(stories);
+  for (let grown = true; grown && batch.length < max; ) {
+    grown = false;
+    for (const s of ready) {
+      if (batch.length >= max) break;
+      const id = d.storyId(s);
+      if (batch.includes(s) || taken.has(id) || laneOf(s) === "full") continue;
+      const open = openDeps(s, stories);
+      if (!open.length || !open.every((dep) => batch.some((b) => d.storyId(b) === dep))) continue;
+      batch.push(s);
+      grown = true;
+    }
+  }
+  return batch;
 }
 
 // --------------------------------------------------------------------------

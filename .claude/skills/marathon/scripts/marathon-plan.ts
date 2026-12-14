@@ -47,7 +47,8 @@ try {
   process.exit(1);
 }
 
-const plan = e.planWave(e.storiesById(), state, n);
+const stories = e.storiesById();
+const plan = e.planWave(stories, state, n);
 // The limits stop a run between stories: with an open claim the story in hand is finished first.
 // An empty plan is a stop reason as well.
 const stop =
@@ -93,6 +94,8 @@ for (const id of plan.claimed) {
 for (const { story, attempts } of plan.wave) {
   const retry = attempts ? `, ${attempts} earlier attempt(s)` : "";
   console.log(`NEXT         ${d.storyId(story)} – ${story.meta.title} [${story.meta.type}, ${story.meta.size}, ${storyLane(story.meta).lane} lane${retry}] (${d.rel(story.path)})`);
+  const batch = state ? e.planBatch(stories, story, state, m.batchRoom(state, d.storyId(story))).slice(1) : [];
+  if (batch.length) console.log(`BATCH        with ${batch.map((s) => d.storyId(s)).join(", ")} – a chain of fast- and light-lane stories behind it; \`claim\` takes them along`);
 }
 if (stop) console.log(`STOP         ${stop} – end the run`);
 else if (plan.reason) console.log(`NEXT         none – ${plan.reason}`);

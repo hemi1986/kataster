@@ -2,7 +2,7 @@
 name: marathon
 description: Marathon run – the main session orchestrates story after story without the user: plans and claims the next ready story, starts a story-worker for it, runs the reviews, merges into an integration branch, verifies there and ends with one pull request for the whole run; `resume` goes on with a run that was cut off.
 disable-model-invocation: true
-argument-hint: "[resume] [--max-stories 6] [--max-failures 3] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>]"
+argument-hint: "[resume] [--max-stories 6] [--max-failures 3] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>] [--max-batch 4]"
 ---
 
 # Marathon
@@ -47,11 +47,11 @@ unchanged.
 2. Start the run:
 
    ```bash
-   node .claude/skills/marathon/scripts/marathon-state.ts start-run [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>]
+   node .claude/skills/marathon/scripts/marathon-state.ts start-run [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>] [--max-batch <n>]
    ```
 
    It names the run after the day, cuts the integration branch `marathon/<date>` from the default branch and puts
-   the checkout on it. Defaults: 6 stories, 3 failures in a row, foundation gate on, no budget. Refused → tell the
+   the checkout on it. Defaults: 6 stories, 3 failures in a row, foundation gate on, no budget, batches of up to 4. Refused → tell the
    user what it printed and stop.
 3. Uncommitted files under `docs/stories/metrics/` came along: commit them as `metrics: collect`.
 4. Tell the user in two lines what runs (run, branch, limits) – then start the loop without waiting for an answer.
@@ -66,6 +66,7 @@ node .claude/skills/marathon/scripts/marathon-state.ts claim ST-NNN      # the s
 ```
 
 `STOP` in the plan, or exit 3 from `claim` → `END.md`. The plan is the order; a different story is refused.
+A `BATCH` line from `claim` → the claim holds several stories: read `BATCH.md` now.
 
 ### 2. Start the worker
 

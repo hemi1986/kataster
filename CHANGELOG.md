@@ -46,6 +46,22 @@ orchestrator, which reviewed a catalog task like a command.
   gate label. `/review-stories` shows risk and lane when the user approves.
 - The diff-picked light lane (acceptance tester only) and `/implement --fast` are gone.
 
+**Batches: one worker for a chain of low-risk stories.** A feature cut into many small stories that depend on each
+other paid the fixed cost of a worker, a review and a verify for each of them.
+
+- `marathon-state.ts claim` takes the `ready` fast- and light-lane stories that depend on the claimed story in a
+  chain along as a **batch** – at most 4, `start-run --max-batch <n>` (1 turns it off). `marathon-plan.ts` shows
+  it. A story in the full lane is always built alone.
+- One worker builds the batch on the lead's branch (`worker.ts start|report … --batch`, `implement/BATCH.md`); one
+  review file, one verify and one merge for all (`marathon/BATCH.md`). `result … merged` records every story, the
+  summary lists each one.
+- Each story keeps its trace: tests are titled `ST-NNN: <scenario title>` and commits start with the ID of their
+  own story; the report and the merge gate check the scenario ↔ test traceability of every story of the batch.
+- A worker may leave the last stories of a batch out (`left` in its report, the stories untouched); `lane` cuts
+  the claim to what was built and the rest goes back into the plan.
+- For this, a story may become `in-progress` while a dependency is `in-progress` in the same checkout with nothing
+  left to build. `done` still needs every dependency `done`.
+
 **Upgrade.** A `chore` or `task` without `risk` used to run without a review and is now reviewed by the code
 reviewer (light lane): set `risk: low` on the ones that should stay fast. `risk: high` still asks for a research
 source, so the lane for "reviewed, no research" is `medium` or no `risk` at all.

@@ -5,7 +5,7 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { marathonStateErrors } from "../.claude/lib/engineering.ts";
+import { marathonStateErrors, planBatch } from "../.claude/lib/engineering.ts";
 import {
   acquireLock, applyClaim, applyContinue, applyEscalate, applyFailed, applyFinish, applyMerged, applyRelease, applyResume, applyReview, claimFacts,
   MarathonError, mergeErrors, mergeSuspects, newRun, nextStep, orphanAction, parseDetails, renderSummary, reviewNext, runCounts, runName, stopReason,
@@ -36,7 +36,7 @@ const review = (agent, verdict, counts = {}) => ({ agent, verdict, blocker: 0, m
 test("newRun: a valid state with the default limits", () => {
   const state = run();
   assert.deepEqual(marathonStateErrors(state), []);
-  assert.deepEqual(state.limits, { maxStories: 6, maxFailures: 3, gateFoundation: true, budgetTokens: null, budgetUsd: null });
+  assert.deepEqual(state.limits, { maxStories: 6, maxFailures: 3, gateFoundation: true, budgetTokens: null, budgetUsd: null, maxBatch: 4 });
   assert.equal(state.status, "running");
 });
 
@@ -612,7 +612,7 @@ test("start-run: cuts marathon/<date> from the default branch, writes the state 
   const dir = repo();
   const r = ok(ms(dir, ["start-run", "--max-stories", "4", "--budget-tokens", "2.5M"]));
   assert.match(r.out, /RUN {10}2026-11-26 → marathon\/2026-11-26 \(from main\)/);
-  assert.match(r.out, /LIMITS {7}4 stories, 3 failures in a row, foundation gate on, 2500000 tokens/);
+  assert.match(r.out, /LIMITS {7}4 stories, 3 failures in a row, foundation gate on, batches of up to 4, 2500000 tokens/);
   assert.match(r.out, /NEXT {9}ST-001 – Demo ST-001/);
   assert.equal(branch(dir), BRANCH);
   assert.equal(git(dir, "rev-parse", "HEAD"), git(dir, "rev-parse", "main"));
@@ -620,7 +620,7 @@ test("start-run: cuts marathon/<date> from the default branch, writes the state 
   assert.deepEqual(marathonStateErrors(state), []);
   assert.deepEqual(
     { run: state.run, integrationBranch: state.integrationBranch, base: state.base, status: state.status, startedAt: state.startedAt, limits: state.limits },
-    { run: "2026-11-26", integrationBranch: BRANCH, base: "main", status: "running", startedAt: T0, limits: { maxStories: 4, maxFailures: 3, gateFoundation: true, budgetTokens: 2_500_000, budgetUsd: null } },
+    { run: "2026-11-26", integrationBranch: BRANCH, base: "main", status: "running", startedAt: T0, limits: { maxStories: 4, maxFailures: 3, gateFoundation: true, budgetTokens: 2_500_000, budgetUsd: null, maxBatch: 4 } },
   );
   assert.equal(existsSync(`${stateFile(dir)}.lock`), false);
 
@@ -1455,4 +1455,180 @@ test("resume: a pass that ended with a report is read, not run again; a pass cut
   assert.equal(readState(dir).consecutiveFailures, 0, "a cut-off is no failure of the story");
   ok(ms(dir, ["escalate", "ST-001", "--reason", "a decision is missing"]));
   assert.match(ok(ms(dir, ["summary"])).stdout, /branch `st-001-demo` \(local, not merged\) · 2 \(1 after a cut-off\) pass\(es\)/);
+});
+
+// --------------------------------------------------------------------------
+// Batches
+// --------------------------------------------------------------------------
+const chain = (id, status, { dep = null, type = "chore", risk = "low" } = {}) => storyText(id, status, { type, risk, extra: dep ? `depends_on: [${dep}]\n` : "" });
+/** ST-001 ← ST-002 ← ST-003 (no risk: light) ← ST-004 (domain, medium: full); ST-005 stands alone. */
+const CHAIN = {
+  "ST-001": {},
+  "ST-002": { dep: "ST-001" },
+  "ST-003": { dep: "ST-002", risk: "" },
+  "ST-004": { dep: "ST-003", type: "tech-task", risk: "medium" },
+  "ST-005": {},
+};
+function chainRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "kataster-marathon-batch-"));
+  write(dir, "package.json", JSON.stringify({ name: "shop" }));
+  for (const [id, o] of Object.entries(CHAIN)) write(dir, storyPath(id), chain(id, "ready", o));
+  ok({ code: spawnSync(process.execPath, [cli, "init", dir, "--yes", "--no-install"], { cwd: dir, encoding: "utf8" }).status, out: "init" });
+  mkdirSync(join(dir, ".claude", "node_modules"), { recursive: true });
+  cpSync(yamlSource, join(dir, ".claude", "node_modules", "yaml"), { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "base");
+  return dir;
+}
+const status = (dir, id, to) => script(dir, ["implement", "scripts", "story-status.ts"], [id, to]);
+
+test("planBatch: a chain of fast- and light-lane stories behind the lead, never a full-lane story, never more than the limit", () => {
+  const story = (id, o = {}) => ({ path: `/x/${id}.md`, meta: { id, status: "ready", type: o.type ?? "chore", risk: o.risk ?? "low", depends_on: o.dep ? [o.dep].flat() : [] }, body: "" });
+  const stories = new Map(Object.entries(CHAIN).map(([id, o]) => [id, story(id, { ...o, risk: o.risk === "" ? undefined : o.risk })]));
+  stories.get("ST-003").meta.risk = null;
+  const ids = (lead, max, state = null) => planBatch(stories, stories.get(lead), state, max).map((s) => s.meta.id);
+  assert.deepEqual(ids("ST-001", 4), ["ST-001", "ST-002", "ST-003"], "ST-004 is in the full lane, ST-005 depends on nothing in the batch");
+  assert.deepEqual(ids("ST-001", 2), ["ST-001", "ST-002"]);
+  assert.deepEqual(ids("ST-001", 1), ["ST-001"]);
+  assert.deepEqual(ids("ST-005", 4), ["ST-005"]);
+  // A full-lane lead is built alone.
+  stories.get("ST-001").meta.type = "domain";
+  stories.get("ST-001").meta.risk = "medium";
+  assert.deepEqual(ids("ST-001", 4), ["ST-001"]);
+  stories.get("ST-001").meta.type = "chore";
+  stories.get("ST-001").meta.risk = "low";
+  // A story with a second dependency outside the batch waits.
+  stories.get("ST-002").meta.depends_on = ["ST-001", "ST-005"];
+  assert.deepEqual(ids("ST-001", 4), ["ST-001"]);
+  stories.get("ST-005").meta.status = "done";
+  assert.deepEqual(ids("ST-001", 4), ["ST-001", "ST-002", "ST-003"]);
+  // What the run escalated is not taken along.
+  const state = { ...run(), escalations: [{ story: "ST-003", reason: "x", at: T0 }] };
+  assert.deepEqual(ids("ST-001", 4, state), ["ST-001", "ST-002"]);
+});
+
+test("batch: one claim, one worker, one review and one merge for a chain of low-risk stories", () => {
+  const dir = chainRepo();
+  ok(ms(dir, ["start-run", "--max-stories", "5"]));
+  let r = planner(dir);
+  assert.match(r.out, /NEXT {9}ST-001 – Demo ST-001 \[chore, S, fast lane\]/);
+  assert.match(r.out, /BATCH {8}with ST-002, ST-003 – /);
+
+  r = ok(ms(dir, ["claim", "ST-001"]));
+  assert.match(r.out, /LANE {9}light – for the batch; ST-001: fast – no review \(type chore, risk low\)/);
+  assert.match(r.out, /BATCH {8}ST-001, ST-002, ST-003 – one worker builds them in this order on st-001-demo: the worker's task gets --batch ST-002,ST-003/);
+  assert.deepEqual(readState(dir).claims["ST-001"].batch, ["ST-002", "ST-003"]);
+  assert.equal(readState(dir).claims["ST-001"].lane, "light", "one story of the batch is reviewed, so the batch is");
+  assert.match(ok(ms(dir, ["status"])).out, /CLAIMED {6}ST-001 on st-001-demo – pass 1, worker, light lane, 0 review\(s\), batch with ST-002, ST-003/);
+
+  // The worker takes the batch as the claim holds it.
+  const base = ["--base", BRANCH];
+  let refused = wk(dir, ["start", "ST-001", ...base]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /the claim of ST-001 holds the batch ST-002, ST-003 – start with --batch ST-002,ST-003/);
+  r = ok(wk(dir, ["start", "ST-001", ...base, "--batch", "ST-002,ST-003"]));
+  assert.match(r.out, /BATCH {8}then ST-002 – Demo ST-002 \[ready\]/);
+  assert.equal(branch(dir), "st-001-demo");
+
+  // A story of the batch starts once the one before it is built – not before.
+  ok(status(dir, "ST-001", "in-progress"));
+  refused = status(dir, "ST-003", "in-progress");
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.out, /depends on stories that are not done yet: ST-002/);
+  // … and "built" means nothing is left: an unticked item of ST-001 keeps ST-002 waiting.
+  const lead = readFileSync(join(dir, storyPath("ST-001")), "utf8");
+  write(dir, storyPath("ST-001"), lead.replace("- [x] Tidied", "- [ ] Tidied"));
+  refused = status(dir, "ST-002", "in-progress");
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.out, /depends on stories that are not done yet: ST-001/);
+  write(dir, storyPath("ST-001"), lead);
+  ok(status(dir, "ST-002", "in-progress"));
+  ok(status(dir, "ST-003", "in-progress"));
+  for (const id of ["ST-001", "ST-002", "ST-003"]) write(dir, `src/${id.toLowerCase()}.ts`, `export const done = "${id}";\n`);
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-001, ST-002, ST-003: tidy up");
+  verified(dir);
+
+  // The report names what was built; fewer stories need a reason and an untouched story.
+  refused = wk(dir, ["report", "ST-001", ...base, "--result", "ready-for-review", "--batch", "ST-002"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /ST-003 is left out of the batch but is 'in-progress' on this branch/);
+  assert.match(refused.out, /ST-003 is left out of the batch – say why in `left`/);
+  r = ok(wk(dir, ["report", "ST-001", ...base, "--result", "ready-for-review", "--batch", "ST-002,ST-003"]));
+  assert.deepEqual(JSON.parse(r.stdout.replace(/^```json\n/, "").replace(/\n```\n?$/, "")).batch, ["ST-001", "ST-002", "ST-003"]);
+
+  r = ok(ms(dir, ["lane", "ST-001"]));
+  assert.match(r.out, /BATCH {8}ST-001, ST-002, ST-003 – one review for all of them/);
+  assert.match(r.out, /REVIEWERS {4}code-reviewer/);
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge"], { now: T1 }));
+  assert.match(ok(ms(dir, ["merge-check", "ST-001"])).out, /MERGE-CHECK/);
+
+  // One merge; every story of the batch is `done` before it is recorded.
+  git(dir, "switch", "-q", BRANCH);
+  git(dir, "merge", "-q", "--no-ff", "st-001-demo", "-m", "Merge ST-001, ST-002, ST-003");
+  verified(dir);
+  ok(status(dir, "ST-001", "done"));
+  ok(status(dir, "ST-002", "done"));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-001, ST-002: done");
+  refused = ms(dir, ["result", "ST-001", "merged"], { now: T2 });
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /ST-003 of the batch is 'in-progress', not 'done' – after ST-001, in the batch's order: story-status\.ts ST-003 done/);
+  ok(status(dir, "ST-003", "done"));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-003: done");
+  r = ok(ms(dir, ["result", "ST-001", "merged"], { now: T2 }));
+  assert.match(r.out, /ST-001, ST-002, ST-003 merged into marathon\/2026-11-26/);
+  const state = readState(dir);
+  assert.deepEqual(Object.keys(state.results).sort(), ["ST-001", "ST-002", "ST-003"]);
+  assert.equal(state.results["ST-003"].batchOf, "ST-001");
+  assert.deepEqual(marathonStateErrors(state), []);
+  // The run goes on behind the batch, and the summary names every story.
+  assert.match(planner(dir).out, /NEXT {9}ST-004 – /);
+  const summary = ok(ms(dir, ["summary"])).out;
+  assert.match(summary, /\| ST-003 \| Demo ST-003 \| chore \| light \| – \| in the batch of ST-001 \|/);
+});
+
+test("batch: the worker leaves the last story out – the claim shrinks to what was built, the rest goes back into the plan", () => {
+  const dir = chainRepo();
+  ok(ms(dir, ["start-run", "--max-batch", "3"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  const base = ["--base", BRANCH];
+  ok(wk(dir, ["start", "ST-001", ...base, "--batch", "ST-002,ST-003"]));
+  ok(status(dir, "ST-001", "in-progress"));
+  ok(status(dir, "ST-002", "in-progress"));
+  write(dir, "src/st-001.ts", "export const done = 1;\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-001, ST-002: tidy up");
+  verified(dir);
+  const left = { left: [{ story: "ST-003", reason: "the diff of the first two is already 600 lines" }] };
+  const r = ok(wk(dir, ["report", "ST-001", ...base, "--result", "ready-for-review", "--batch", "ST-002", "--details", "-"], { input: JSON.stringify(left) }));
+  assert.match(r.stdout, /"batch": \[\s*"ST-001",\s*"ST-002"\s*\]/);
+
+  // The merge gate does not take the batch as claimed: the lane command sizes it first.
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge"], { now: T1 }));
+  const refused = ms(dir, ["merge-check", "ST-001"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /the worker built ST-001, ST-002 of the batch ST-001, ST-002, ST-003 – `lane ST-001` first/);
+  const lane = ok(ms(dir, ["lane", "ST-001"]));
+  assert.match(lane.out, /BATCH {8}ST-001, ST-002 – /);
+  assert.match(lane.out, /LEFT {9}ST-003 – not built in this batch/);
+  assert.deepEqual(readState(dir).claims["ST-001"].batch, ["ST-002"]);
+  assert.match(ok(ms(dir, ["merge-check", "ST-001"])).out, /MERGE-CHECK/);
+});
+
+test("batch: --max-batch 1 turns batches off, and the story limit cuts a batch", () => {
+  let dir = chainRepo();
+  ok(ms(dir, ["start-run", "--max-batch", "1"]));
+  assert.doesNotMatch(planner(dir).out, /BATCH/);
+  assert.equal(readState(dir).limits.maxBatch, 1);
+  ok(ms(dir, ["claim", "ST-001"]));
+  assert.equal(readState(dir).claims["ST-001"].batch, undefined);
+  assert.equal(readState(dir).claims["ST-001"].lane, "fast");
+
+  dir = chainRepo();
+  ok(ms(dir, ["start-run", "--max-stories", "2"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  assert.deepEqual(readState(dir).claims["ST-001"].batch, ["ST-002"], "the run starts two stories, so the batch holds two");
 });
