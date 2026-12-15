@@ -5,11 +5,16 @@
  * Everything project-specific comes from `.claude/project.json`; this file contains no project knowledge.
  * The setup checks run before anything is imported from .claude/lib, so they still work when the
  * tooling dependencies are not installed yet.
+ *
+ * Silent in a step of `kataster run` (`KATASTER_ORCHESTRATED=1`): the task names everything the step needs.
  */
 import { execSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+// A step of `kataster run` gets its context from the orchestrator, not from a status block.
+if (process.env.KATASTER_ORCHESTRATED === "1") process.exit(0);
 
 const root = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
 

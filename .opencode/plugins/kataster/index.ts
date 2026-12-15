@@ -20,6 +20,11 @@
  *   wait events    -> events `permission.asked/replied`, `form.created/replied/cancelled` -> .claude/state/metrics
  *   SessionStart   -> event `session.created`             -> finalises earlier sessions' metrics
  *
+ * In a step of `kataster run` (the orchestrator starts the server with `KATASTER_ORCHESTRATED=1`) the plugin gives no
+ * status block and has no idle gate, and the hooks `metrics.ts`, `session-start.ts` and `stop-gate.ts` end at once –
+ * the orchestrator runs the gates and sets the metric markers itself. The tool hooks (protect-files, bash-guard,
+ * validate-docs, code-check) stay. The variable is read from the server's environment, not from a session's.
+ *
  * OpenCode also has no path-scoped rules: on every read or write, matching `.claude/rules/*.md` files are
  * attached as keyed instruction entries (`path-rules.ts`), so both harnesses see the same rules.
  *
@@ -137,6 +142,8 @@ export default Plugin.define({
   id: "kataster",
   async setup(ctx) {
     const root = ctx.location.directory;
+    /** A step of `kataster run`: no status block, no idle gate (see the header). */
+    const orchestrated = process.env.KATASTER_ORCHESTRATED === "1";
 
     /** Run one hook script with a Claude-shaped payload on stdin. Never throws. */
     function run(script: string, payload: unknown, timeout = 120_000): Promise<HookResult> {
@@ -209,6 +216,7 @@ export default Plugin.define({
           data?: { sessionID?: string; parentID?: string; location?: { directory?: string } };
         }).data;
         if (!data?.sessionID || data.location?.directory !== root) continue;
+        if (orchestrated) continue;
         if (data.parentID) {
           childSessions.add(data.sessionID);
           continue;
@@ -341,6 +349,8 @@ export default Plugin.define({
     await ctx.session.hook("experimental.idle", async (event) => {
       // No gate for child sessions – see the header: a worker ends on verify.ts and one report.
       if (childSessions.has(event.sessionID)) return;
+      // Nor in a step of `kataster run`: its gates are the orchestrator's.
+      if (orchestrated) return;
       if (sentBack.has(event.sessionID)) return;
       const res = await run("stop-gate.ts", { stop_hook_active: false, session_id: event.sessionID }, 600_000);
       if (res.code !== 2) return;
