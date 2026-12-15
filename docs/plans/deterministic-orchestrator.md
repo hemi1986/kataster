@@ -11,7 +11,7 @@ Entscheidung ist getroffen. Wo Michi sie noch ändern kann, steht **[OFFEN → D
 Weicht der Code an einer Stelle vom Plan ab, gilt der Code; die Abweichung kommt in die PR-Beschreibung.
 
 **Nachtrag 2026-12-15 (nach T07):** Aus dem Erfahrungsbericht in `docs/specs/blog-feedback-ideas.md` sind die Prüfung der
-Basis und das Flaky-Protokoll (T08), der Fix-Diff im Re-Review (T09), das Nutzungslimit (T10, T13, T16) und Kennzahlen
+Basis und das Flaky-Protokoll (T08b), der Fix-Diff im Re-Review (T09), das Nutzungslimit (T10, T13, T16) und Kennzahlen
 (T11, T14, T17) dazugekommen. Die Stellen tragen **[Nachtrag]**. T01 bis T07 sind gemergt; was dort fehlt, ergänzt der
 genannte spätere Task.
 
@@ -763,7 +763,7 @@ export declare function drive(run: RunState, deps: DriverDeps): Promise<RunResul
 Story hat einen anderen Typ), `nothing-left`. Er verhindert nur **neue** Stories; laufende werden fertig. Ausnahme:
 Bei `integration-red` und `harness-unavailable` startet auch kein neuer Schritt.
 
-**[Nachtrag, T08] Prüfung der Basis.** Zwischen 1 und 2, einmal je neuem Lauf und nur, wenn `pickNext` eine Story liefert:
+**[Nachtrag, T08b] Prüfung der Basis.** Zwischen 1 und 2, einmal je neuem Lauf und nur, wenn `pickNext` eine Story liefert:
 `verify.ts` im Integrations-Worktree. Jede Story wird von dieser Basis geschnitten; ist sie rot, wird das Gate `verify`
 auch für jede Story rot, und der Builder verbraucht seine Fix-Runden an einem Fehler, der nicht seiner ist. Rot heißt
 deshalb: keine Story starten, kein Modellaufruf, `status: "finished"` mit Grund `integration-red` (Ausnahme zu Punkt 5:
@@ -897,9 +897,10 @@ Temp-Verzeichnissen und der echten CLI, wie in `test/worker.test.mjs`; **kein Te
 | T06 | Adapter-Interface und OpenCode | T01 |
 | T07 | Builder-Agent, Prompts, `runStep` | T04, T06 |
 | **T08** | **Durchstich: eine Story, OpenCode, seriell** | T05, T07 |
+| T08b | **[Nachtrag]** Prüfung der Basis, Flaky-Protokoll | T08 |
 | T09 | Reviews als JSON | T08 |
 | T10 | Claude-Adapter | T07 |
-| T11 | Konflikte, Abschluss, Push, PR | T09 |
+| T11 | Konflikte, Abschluss, Push, PR | T08b, T09 |
 | T12 | Fragen-Dokument und Antworten | T11 |
 | T13 | Fortsetzen, Abbruch, Grenzen | T11 |
 | T14 | Metriken und Lauf-Export | T09 |
@@ -1078,7 +1079,6 @@ jede Regel aus 4.4.
 **Ziel:** `kataster run --stories ST-NNN --no-push` bringt eine Story der schnellen Spur von `ready` bis `done` auf den
 Integrationsbranch.
 **Dateien:** neu `.claude/orchestrator/{main,driver,merge}.ts`, `test/orchestrator-run.test.mjs`; geändert
-`.claude/orchestrator/{gates,types}.ts` (Schritte 6 und 7),
 `src/cli.mjs` (Befehl `run`, Hilfe), `.claude/skills/marathon/scripts/marathon-state.ts` und
 `.claude/skills/adopt/scripts/adopt-state.ts` (`start-run` verweigert, solange ein Orchestrator-Lauf `running` ist).
 
@@ -1088,7 +1088,25 @@ Integrationsbranch.
 3. `drive` nach 5.5, hier mit genau einem Läufer. `pickNext` ist vorläufig „die erste startbare Story".
 4. `merge.ts` nach 5.8 ohne Konfliktrunde: Ein Konflikt ist hier `blocked` mit `kind: "step-failed"`.
 5. Stories der Spuren `light` und `full` überspringt dieser Stand mit der Zeile „needs reviews (T09)".
-6. **[Nachtrag] Prüfung der Basis** nach 5.5. In `gates.ts` den Teil, der `verify.ts --reuse --json` startet und liest, aus
+
+**Akzeptanzkriterien:** Mit dem Fake-Adapter endet eine Story in `done`, mit den Commits `ST-NNN: start`, denen des
+Builders, dem Merge und `ST-NNN: done` · rotes Gate → zweite Runde mit Gate-Auszug im Prompt → grün · `maxFixRounds`
+rote Runden → `blocked` · der Haupt-Checkout ist unverändert · innerhalb einer Harness-Session bricht der Befehl mit
+einer erklärenden Zeile ab.
+**Tests:** diese Abläufe Ende zu Ende mit echtem Git und echtem `verify.ts`.
+**Von Hand:** ein Lauf mit OpenCode über eine `chore` in `kataster-marathon-test`; Zeit, Tokens und Auffälligkeiten in den PR.
+**Abhängigkeiten:** T05, T07.
+
+### T08b – Prüfung der Basis und Flaky-Protokoll
+
+**[Nachtrag]** Eigener Task, weil T08 schon in Arbeit war, als er dazukam. T08 bleibt, wie er ist.
+
+**Ziel:** Eine rote Basis kostet keinen Modellaufruf, und ein wackelnder Test stört weder Merge noch Aufräumen.
+**Dateien:** geändert `.claude/orchestrator/{gates,types,driver,merge,main}.ts`, `test/orchestrator-gates.test.mjs`,
+`test/orchestrator-run.test.mjs`.
+
+**Schritte:**
+1. **Prüfung der Basis** nach 5.5. In `gates.ts` den Teil, der `verify.ts --reuse --json` startet und liest, aus
    `verify(env)` in eine exportierte Funktion `runVerify({ worktree, env, e2e, timeoutMs, logFile, signal }):
    Promise<{ result: GateResult; flaky: string[] }>` herauslösen; Gate 5 und die Basisprüfung benutzen beide sie. Aufruf im
    Integrations-Worktree nach `prepareWorktree`, mit `KATASTER_ORCHESTRATED=1`, `KATASTER_RUN`, `KATASTER_SLOT=0`, Protokoll
@@ -1100,7 +1118,7 @@ Integrationsbranch.
      mit `removeWorktree` entfernen, der Branch bleibt.
    - Abbruch (`signal`): `stopped`, Grund `interrupted`, wie sonst.
    - Es gibt keinen Schalter, der die Prüfung überspringt.
-7. **[Nachtrag] Flaky-Protokoll.** `verify.ts` hängt bei einem wackelnden Test eine Zeile an `docs/stories/metrics/flaky.jsonl`
+2. **Flaky-Protokoll.** `verify.ts` hängt bei einem wackelnden Test eine Zeile an `docs/stories/metrics/flaky.jsonl`
    an. Diese Datei ist allen Stories gemeinsam, und ausprobiert (2026-12-15) bricht sie drei Dinge: `git worktree remove`
    ohne `--force` scheitert an der geänderten Datei; `git merge` verweigert, wenn sie im Integrations-Worktree geändert ist;
    zwei Stories mit je einer Zeile geben beim Rebase einen Konflikt, den sonst der Builder bekäme. Darum:
@@ -1114,17 +1132,14 @@ Integrationsbranch.
      `ST-NNN: done`. Bei `artifacts.commitMetrics: false` ist die Datei git-ignoriert; dann schreibt er in den Haupt-Checkout
      und committet nichts.
 
-**Akzeptanzkriterien:** Mit dem Fake-Adapter endet eine Story in `done`, mit den Commits `ST-NNN: start`, denen des
-Builders, dem Merge und `ST-NNN: done` · rotes Gate → zweite Runde mit Gate-Auszug im Prompt → grün · `maxFixRounds`
-rote Runden → `blocked` · der Haupt-Checkout ist unverändert (Ausnahme: das git-ignorierte Flaky-Protokoll) · innerhalb
-einer Harness-Session bricht der Befehl mit einer erklärenden Zeile ab · **[Nachtrag]** rote Basis → kein Aufruf des
-Adapters, keine Story gestartet, alle Stories auf der Basis weiter `ready`, Exit 1; nach der Reparatur startet ein neuer
-Lauf · ohne startbare Story läuft kein Verify · ein wackelnder Test in einer Story: Story `done`, Worktree entfernt,
-genau eine Zeile in `flaky.jsonl` auf dem Integrationsbranch, `flaky.jsonl` in keinem Commit des Story-Branchs.
+**Akzeptanzkriterien:** Rote Basis → kein Aufruf des Adapters, keine Story gestartet, alle Stories auf der Basis weiter
+`ready`, Exit 1; nach der Reparatur startet ein neuer Lauf · ohne startbare Story läuft kein Verify · ein wackelnder Test
+in einer Story: Story `done`, Worktree entfernt, genau eine Zeile in `flaky.jsonl` auf dem Integrationsbranch,
+`flaky.jsonl` in keinem Commit des Story-Branchs · der Haupt-Checkout ist unverändert, ausgenommen das git-ignorierte
+Flaky-Protokoll.
 **Tests:** diese Abläufe Ende zu Ende mit echtem Git und echtem `verify.ts`. Für den wackelnden Test ein Testbefehl, der in
 der Suite rot und für die einzelne Datei grün ist, wie in den vorhandenen Flaky-Tests.
-**Von Hand:** ein Lauf mit OpenCode über eine `chore` in `kataster-marathon-test`; Zeit, Tokens und Auffälligkeiten in den PR.
-**Abhängigkeiten:** T05, T07.
+**Abhängigkeiten:** T08.
 
 ### T09 – Reviews als JSON
 
@@ -1221,7 +1236,7 @@ in den Test; bis dahin ist der abgelehnte Fall nur angenommen.
 Integrationsbranch · nach einer Konfliktrunde läuft in den Spuren `light` und `full` der `code-reviewer` noch einmal · nie ein
 Push auf den Default-Branch, nie `--force`.
 **Tests:** Konflikt gelöst; Konflikt bis `fix-rounds`; Push gegen ein lokales Bare-Repo; `gh` als Fake im `PATH`.
-**Abhängigkeiten:** T09.
+**Abhängigkeiten:** T08b, T09.
 
 ### T12 – Fragen-Dokument und Antworten
 
@@ -1458,7 +1473,7 @@ bauen, während ein Lauf sie hält, verhindert Git, weil ihr Branch in einem Wor
 | **OpenCode ändert seine Server-API** | Nur Endpunkte ohne `experimental`, alles in einer Datei, Mindestversion in `preflight`, Test-Server als Vertrag. OpenCode nennt die API in der Beschreibung selbst noch „experimental" |
 | **OpenCode-Modelle halten das Schema nicht ein** | Schema im Prompt, tolerantes Auslesen, ein Retry, dann `blocked`. Schwache Modelle fallen so früh auf |
 | **Fehlende Rechte: Der Schritt läuft, kann aber nichts** | `preflight` prüft Vertrauen und Regeln; `denials` stehen in der Zusammenfassung |
-| **[Nachtrag] Eine rote Basis oder ein Nutzungslimit kostet die Nacht** | Prüfung der Basis vor der ersten Story (T08); Warten bis zur Reset-Zeit (T13). Ein ausgeschalteter Rechner bleibt ein Fall für `resume` |
+| **[Nachtrag] Eine rote Basis oder ein Nutzungslimit kostet die Nacht** | Prüfung der Basis vor der ersten Story (T08b); Warten bis zur Reset-Zeit (T13). Ein ausgeschalteter Rechner bleibt ein Fall für `resume` |
 | **Ein Anbieterausfall blockiert den ganzen Backlog** | `auth` und `rate-limit` stoppen den Lauf, nicht die Story. Der abgelaufene OpenCode-Schlüssel auf diesem Rechner war genau dieser Fall |
 | **Parallele Tests stören sich** (Ports, Datenbank) | Gates laufen nacheinander (`gates.exclusive`), `KATASTER_SLOT` für eigene Ports. Testläufe **während** des Bauens sind nicht getrennt; Projekte mit fester Testdatenbank bleiben bei `maxParallel: 1` |
 | **Falsche `touches`** | Nur eine Planungshilfe: Rebase, Gates und Konfliktrunde fangen den Rest; Abweichungen werden gemeldet |
@@ -1499,7 +1514,7 @@ geprüft. Beide Schemas nimmt Claude Code an, und `lib/json-schema.ts` versteht 
 stream-json --verbose` liefert schon bei einem erlaubten Aufruf eine Zeile `type: "rate_limit_event"` mit `rate_limit_info`:
 `status: "allowed"`, `resetsAt` in Unix-Sekunden, `rateLimitType: "five_hour"`. Die letzte Zeile ist `type: "result"` mit
 `api_error_status`, `usage`, `modelUsage`, `total_cost_usd`, `permission_denials`; mit `--json-schema` steht dort auch
-`structured_output`. Das Verhalten von `flaky.jsonl` (T08, Schritt 7) ist in einem Wegwerf-Repo nachgestellt.
+`structured_output`. Das Verhalten von `flaky.jsonl` (T08b, Schritt 2) ist in einem Wegwerf-Repo nachgestellt.
 
 **Nur dokumentiert oder angenommen, nicht ausprobiert:** die Claude-Fehlerarten `error_max_budget_usd` und
 `error_max_structured_output_retries` · die Codes 403, 429 und 529 · **[Nachtrag]** `rate_limit_info` mit `status: "rejected"` bei

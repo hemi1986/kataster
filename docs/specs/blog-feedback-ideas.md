@@ -9,12 +9,12 @@ Status: a collection of ideas. The old `/marathon` gets no new features; what co
 | # | Where it went |
 |---|---|
 | 1 | T10 (reset time from the harness), T13 (waiting, `usageLimitWaitMinutes`), T16 (one wait for all runners) |
-| 2 | T08 |
+| 2 | T08b |
 | 3 | T09, **changed**: the fix diff is added to the re-review, the whole diff stays. Our own measurements say a re-review on the delta already misses most known merge blockers; T17 measures whether the fix diff alone is enough |
 | 4 | for a run already covered by T14 (usage is read right after each step); measuring from `/bootstrap` on is open |
 | 5 | shares per kind of step and first-pass rate in T14 and T17; the trend and "cost on another model" are open |
 | 10 | **not pursued for now:** with `effort: medium` the acceptance tester found no tagged merge blocker in our measurement (`docs/analysis/reviews-nachweis.md`); the model per step is configurable anyway |
-| 12 | flaky tests in the run's summary: T08, T11; the docs and the switch are open |
+| 12 | flaky tests in the run's summary: T08b, T11; the docs and the switch are open |
 | 6–9, 11, 13, 14 | open, independent of the orchestrator. The feature spec reaches a builder through `story-context.ts`, so no task has to wait for it |
 
 ## Steps
