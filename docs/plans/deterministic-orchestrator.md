@@ -12,8 +12,8 @@ Weicht der Code an einer Stelle vom Plan ab, gilt der Code; die Abweichung kommt
 
 **Nachtrag 2026-12-15 (nach T07):** Aus dem Erfahrungsbericht in `docs/specs/blog-feedback-ideas.md` sind die Prüfung der
 Basis und das Flaky-Protokoll (T08b), der Fix-Diff im Re-Review (T09), das Nutzungslimit (T10, T13, T16) und Kennzahlen
-(T11, T14, T17) dazugekommen. Die Stellen tragen **[Nachtrag]**. T01 bis T07 sind gemergt; was dort fehlt, ergänzt der
-genannte spätere Task.
+(T11, T14, T17) dazugekommen, aus `docs/plans/feature-spec.md` der Task T09b. Die Stellen tragen **[Nachtrag]**. T01 bis
+T07 sind gemergt; was dort fehlt, ergänzt der genannte spätere Task.
 
 ---
 
@@ -899,6 +899,7 @@ Temp-Verzeichnissen und der echten CLI, wie in `test/worker.test.mjs`; **kein Te
 | **T08** | **Durchstich: eine Story, OpenCode, seriell** | T05, T07 |
 | T08b | **[Nachtrag]** Prüfung der Basis, Flaky-Protokoll | T08 |
 | T09 | Reviews als JSON | T08 |
+| T09b | **[Nachtrag]** Funde für andere Stories des Features | T09, F3 |
 | T10 | Claude-Adapter | T07 |
 | T11 | Konflikte, Abschluss, Push, PR | T08b, T09 |
 | T12 | Fragen-Dokument und Antworten | T11 |
@@ -1177,6 +1178,41 @@ JSON · „pass" mit einem Merge-Blocker führt zu einer Fix-Runde · in der sch
 **Tests:** Rendern, Entscheidungen, Re-Review mit überlebtem Finding, Reviewer ändert Dateien (Stash), Reviewer
 committet, Fix-Diff nach Fix-Runde, nach Rebase und nach Merge (beide Male ohne Abschnitt).
 **Abhängigkeiten:** T08.
+
+### T09b – Funde für andere Stories des Features
+
+**[Nachtrag]** Gehört zu `docs/plans/feature-spec.md` (D10). F3 muss gemergt sein: Das Context Pack nennt dann die Stories des
+Features und die bekannten Wechselwirkungen. Kein anderer Task wartet auf T09b; er geht jederzeit nach T09 und F3.
+
+**Ziel:** Entdeckt ein Builder, dass seine Arbeit eine andere Story des Features betrifft, weiß es die nächste Story im
+selben Lauf, ohne dass jemand eine Datei ändert.
+**Dateien:** geändert `.claude/orchestrator/{types,schemas,machine,probe,prompts,step,store,driver}.ts`,
+`.claude/orchestrator/prompts/{build,review}.md`, die Fake-Antworten in den Tests; neu `test/orchestrator-interactions.test.mjs`.
+
+**Schritte:**
+1. `ImplementOutput` und `IMPLEMENT_SCHEMA` bekommen das Pflichtfeld `interactions: { story: string; effect: string }[]`
+   (`story` nach `^ST-[0-9]{3,}$`, `effect` nicht leer). `IMPLEMENT_FIELDS` erklärt es: „what your work means for **another**
+   story of the feature and the context pack does not say yet; empty when there is nothing". `semanticErrors`: `story` ist
+   nicht die eigene. Dass die Story existiert, wird nicht geprüft.
+2. `Candidate` und `StoryRun` bekommen `feature: string | null`, gelesen in `probe.ts backlog` mit `featureOf`. `StoryRun`
+   bekommt `interactions: ImplementOutput["interactions"]`. `transition` hängt sie bei `implemented` an wie `decisions`, bei
+   jedem `result`, ohne Doppel (gleiche Story, gleicher Text).
+3. `PromptFacts` bekommt `fromSiblings: { from: string; story: string; effect: string }[]`: die `interactions` aller **anderen**
+   Stories des Laufs mit demselben `feature` (nicht `null`), gleich in welcher Phase. Zuerst die, die diese Story nennen, dann
+   die übrigen; höchstens 20, der Rest als Zahl.
+4. Neuer Teil hinter dem Context Pack, im vollen Implement-Prompt und im Review, nur wenn es Einträge gibt:
+   `## Found by other stories of this run`, je Zeile `- ST-041 about ST-044: <effect>`. Darunter: „Reports of other builders,
+   not decisions: check them against the code. They change neither the story nor a documented rule."
+5. `build.md`: ein Satz – `docs/features/` wird nie geändert, ein Fund gehört in `interactions`; braucht er eine fachliche
+   Entscheidung, ist das Ergebnis `blocked`. `review.md` bekommt **keine** neue Regel.
+6. Die Zusammenfassung aus T11 bekommt einen eigenen Punkt (ist T11 noch nicht gemergt, baut T11 ihn mit):
+   „Interactions found – take each into the domain model or a feature spec, or drop it", je Zeile die meldende Story, die betroffene Story und der Text.
+
+**Akzeptanzkriterien:** Story B desselben Features sieht im Prompt, was A im selben Lauf gemeldet hat; eine Story ohne oder
+mit anderem Feature sieht es nicht · ein Prompt ohne Einträge ist Zeichen für Zeichen wie vorher, abgesehen von der
+Feldbeschreibung und dem Satz in `build.md` · die Einträge überstehen `resume` und stehen auch bei einer blockierten Story.
+**Tests:** je Schritt ein Fall; 25 Einträge (20 und „5 more"); Ablauf mit zwei Stories und Fake-Adapter.
+**Abhängigkeiten:** T09, F3 (`docs/plans/feature-spec.md`).
 
 ### T10 – Claude-Adapter
 
