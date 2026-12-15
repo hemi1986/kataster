@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**Orchestrator, step 1 of 18 (T01 of `docs/plans/deterministic-orchestrator.md`): the state machine.** Nothing runs
+yet and no command is added – this is the pure core `kataster run` will be built on.
+
+- `.claude/orchestrator/types.ts`, `harness/types.ts`: the run and story state, events, gate and step results, the
+  harness adapter interface.
+- `schemas.ts`: `IMPLEMENT_SCHEMA` and `REVIEW_SCHEMA`, the JSON the LLM steps return.
+- `machine.ts`: `transition` – the only place that changes a story's phase; every pair the plan's table does not name
+  throws `TransitionError`. `newStory` starts a story from a backlog candidate.
+- `decide.ts`: `decideReview` (what follows a review round – the code judges the reviewers' judgement) and
+  `stopReason`. A test holds `decideReview` equal to the marathon's `reviewNext` on 14 review rounds.
+- The payload ships the new directory; `.claude/tsconfig.json` type-checks it.
+
 ## 0.14.0 – 2026-12-15
 
 A minor release: the marathon for solo developers – triage, lanes from the spec, batches, the flaky retry and list
