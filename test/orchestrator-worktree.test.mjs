@@ -73,6 +73,9 @@ function project({ remote = true } = {}) {
   mkdirSync(join(dir, ".claude", "node_modules"), { recursive: true });
   cpSync(yamlSource, join(dir, ".claude", "node_modules", "yaml"), { recursive: true });
   run(dir, "init", "-q", "-b", "main");
+  // The orchestrator commits with the repository's own identity; a CI machine has none.
+  run(dir, "config", "user.email", "t@example.test");
+  run(dir, "config", "user.name", "T");
   run(dir, "add", "-A");
   run(dir, "commit", "-q", "-m", "base");
   let origin = null;
