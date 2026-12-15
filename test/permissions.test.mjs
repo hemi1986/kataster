@@ -255,7 +255,7 @@ test("the pattern helpers: overlap, cover, and where a rule goes", () => {
 // --------------------------------------------------------------------------
 // OpenCode agent files
 // --------------------------------------------------------------------------
-const AGENTS = ["acceptance-tester", "code-reviewer", "domain-architect", "repo-analyst", "researcher", "slice-drafter", "story-worker", "ux-designer"];
+const AGENTS = ["acceptance-tester", "code-reviewer", "domain-architect", "repo-analyst", "researcher", "slice-drafter", "story-builder", "story-worker", "ux-designer"];
 const shipped = (name) => readFileSync(join(dirname(cli), "..", ".opencode", "agents", `${name}.md`), "utf8");
 
 /** The rules of an agent file's frontmatter, read here without the installer's code. */

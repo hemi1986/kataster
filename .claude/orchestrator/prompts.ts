@@ -1,0 +1,270 @@
+/**
+ * The prompts of the LLM steps (plan 5.9). A prompt is Markdown in English, put together from parts in a fixed order;
+ * every part is a pure function that takes text and returns text. What has to be read from the worktree (the context
+ * pack, the diff, the state of the branch) is gathered by `step.ts` and arrives here as `PromptFacts`.
+ *
+ *                   build, resume, answers     gates, findings, conflict       review
+ *                   (and a fresh session)      (same session)
+ *   task            yes                        yes                             yes
+ *   rules           build.md                   –                               review.md
+ *   context pack    yes                        –                               yes
+ *   files           yes                        –                               –
+ *   state           resume, answers, fresh     –                               yes
+ *   detail          answers (and the order)    yes                             –
+ *   diff            –                          –                               yes
+ *   earlier         –                          –                               re-review
+ *   output          yes                        yes                             yes
+ *
+ * A builder whose session is gone or was never opened gets the full prompt for every order; a review always starts a
+ * new session. The two paragraphs on defaults and merge blockers in `prompts/build.md` are those of `WORKER.md`
+ * (a test holds them equal) – the builder of a run and the worker of a marathon follow one rule.
+ */
+import { readFileSync } from "node:fs";
+import type { HarnessName, ReviewerName, WorkOrder } from "./types.ts";
+import type { AnsweredQuestion, Finding, GateResult, ImplementOutput } from "./types.ts";
+
+/** The most files of `touches` a prompt names. */
+export const MAX_FILES = 80;
+/** A diff longer than this is replaced by its `--stat` and the command that prints it. */
+export const MAX_DIFF = 120_000;
+
+export interface Brief { id: string; title: string }
+
+/** What a full prompt is made of; everything is text or a list of text, gathered by the caller. */
+export interface PromptFacts extends Brief {
+  /** The integration branch the story is measured against. */
+  base: string;
+  /** `build.md` or `review.md`. */
+  rules: string;
+  /** The output of `story-context.ts`. */
+  contextPack: string;
+  /** Files that match `touches` and exist, at most MAX_FILES. */
+  touched: string[];
+  /** Source files the story affects that have no test (`characterize.ts`). */
+  untested: string[];
+  /** `git log --oneline <base>..HEAD`. */
+  log: string;
+  /** `git status --short`. */
+  status: string;
+  diff: DiffFacts;
+}
+
+/** The whole diff, or – when it is too long – its summary and the command that prints it. */
+export type DiffFacts = { kind: "full"; text: string } | { kind: "stat"; stat: string; command: string };
+
+/** An earlier finding of a reviewer and what the builder said about it (null: nothing yet). */
+export interface PreviousFinding { finding: Finding; says: { action: string; note: string } | null }
+
+/** The directories of the story that never belong to a review. */
+export const DIFF_EXCLUDES = ["docs/reviews", "docs/stories/metrics"] as const;
+
+// --------------------------------------------------------------------------
+// Parts
+// --------------------------------------------------------------------------
+const section = (heading: string, body: string): string => `## ${heading}\n\n${body.trimEnd()}\n`;
+
+/** A fenced block whose fence is longer than any run of backticks inside it. */
+export function fence(text: string, lang = ""): string {
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const bar = "`".repeat(longest + 1);
+  return `${bar}${lang}\n${text.trimEnd()}\n${bar}`;
+}
+
+const where = (f: Finding): string => `${f.file}${f.line === null ? "" : `:${f.line}`}`;
+const tags = (f: Finding): string =>
+  [f.severity, f.mergeBlocker ? `merge-blocker: ${f.mergeBlocker}` : "", f.severity === "minor" && f.fixNow ? "fix now" : "", f.stillOpen ? "still open" : ""]
+    .filter(Boolean)
+    .join(" · ");
+
+/** One sentence and the story ID. */
+export function taskPart(order: WorkOrder["kind"] | ReviewerName | "re-review", brief: Brief): string {
+  const story = `${brief.id} – ${brief.title}`;
+  const sentence: Record<string, string> = {
+    build: `Build story ${story}: implement all of it on the branch you are in, test-first, and commit the work.`,
+    resume: `Continue story ${story}: an earlier pass was cut off. Look at the state below, finish what is missing and commit it.`,
+    answers: `Continue story ${story}: the questions that blocked it are answered below. Apply the answers, finish the story and commit it.`,
+    gates: `Fix story ${story}: the checks after your last pass found the problems below. Fix exactly these and commit.`,
+    findings: `Fix story ${story}: a review found the findings below. Fix exactly these – no others – and commit.`,
+    conflict: `Resolve the merge conflict of story ${story}: the integration branch moved on and conflicts with your work.`,
+    "code-reviewer": `Review story ${story} as the code reviewer.`,
+    "acceptance-tester": `Review story ${story} as the acceptance tester.`,
+    "re-review": `Re-review story ${story}: the findings below were to be fixed.`,
+  };
+  return section("Task", sentence[order] ?? `Work on story ${story}.`);
+}
+
+export const rulesPart = (rules: string): string => section("Rules", rules);
+
+export const contextPart = (pack: string): string => section("Context pack", pack);
+
+export function filesPart(touched: readonly string[], untested: readonly string[]): string {
+  const shown = touched.slice(0, MAX_FILES);
+  const lines = [
+    shown.length
+      ? `Files the story is expected to touch (a planning aid, not a specification):\n${shown.map((f) => `- ${f}`).join("\n")}${touched.length > shown.length ? `\n- … ${touched.length - shown.length} more` : ""}`
+      : "No existing file is named for this story.",
+    untested.length
+      ? `Source files the story affects that have no test yet – pin their behaviour with a characterization test before you change them:\n${untested.map((f) => `- ${f}`).join("\n")}`
+      : "",
+  ];
+  return section("Files", lines.filter(Boolean).join("\n\n"));
+}
+
+export function statePart(base: string, log: string, status: string): string {
+  const commits = log.trim() ? fence(log.trim()) : "No commit on the branch yet.";
+  const tree = status.trim() ? fence(status.trimEnd()) : "The working tree is clean.";
+  return section("State of the branch", `Commits since \`${base}\`:\n\n${commits}\n\nWorking tree (\`git status --short\`):\n\n${tree}`);
+}
+
+const findingLine = (f: Finding): string =>
+  `- **${f.id}** (${tags(f)}) \`${where(f)}\` – ${f.finding}\n  Suggested direction: ${f.suggestion}${f.source ? `\n  Source: ${f.source}` : ""}`;
+
+/** The detail of an order that is not `build`; `resume` has none. */
+export function detailPart(order: WorkOrder): string {
+  switch (order.kind) {
+    case "build":
+    case "resume":
+      return "";
+    case "gates": {
+      const blocks = order.failed.map((g: GateResult) => `### ${g.name} – ${g.summary}\n\n${g.excerpt.trim() ? fence(g.excerpt) : "(no output)"}`);
+      return section("What the checks found", `${blocks.join("\n\n")}\n\nFix the cause, run the checks that failed, commit. Do not weaken a test to make it green.`);
+    }
+    case "findings":
+      return section(
+        "Findings to fix",
+        `${order.findings.map(findingLine).join("\n")}\n\nFix every finding above and no others. A minor you were not given is none of your business. Name each ID in \`resolved\` with \`fixed\`, \`skipped\` (with the reason in \`note\`) or \`open\`. A finding with a merge-blocker tag is never \`skipped\`.`,
+      );
+    case "conflict":
+      return section(
+        "Merge conflict",
+        `\`git merge\` of the integration branch stopped with conflicts; the markers are in the working tree:\n\n${order.files.map((f) => `- ${f}`).join("\n")}\n\nResolve every marker so that the intent of both sides survives, run the tests, stage the files by name and finish the merge with a commit.`,
+      );
+    case "answers": {
+      const blocks = order.answers.map((a: AnsweredQuestion) => `### ${a.id} – ${a.question}\n\nAnswer: ${a.answer}`);
+      return section("Answers", `${blocks.join("\n\n")}\n\nThese decisions are made. Build to them; do not ask again.`);
+    }
+  }
+}
+
+export function diffPart(base: string, diff: DiffFacts): string {
+  if (diff.kind === "full") return section(`Diff against ${base}`, diff.text.trim() ? fence(diff.text, "diff") : "The branch has no change against the base yet.");
+  return section(
+    `Diff against ${base}`,
+    `The diff is too long to include (over ${MAX_DIFF.toLocaleString("en-US")} characters). Its summary:\n\n${fence(diff.stat)}\n\nRead it with \`${diff.command}\` – per file when you need a part.`,
+  );
+}
+
+export function previousPart(previous: readonly PreviousFinding[]): string {
+  if (!previous.length) return "";
+  const rows = previous.map(({ finding: f, says }) =>
+    `${findingLine(f)}\n  The builder says: ${says ? `${says.action}${says.note.trim() ? ` – ${says.note.trim()}` : ""}` : "nothing (not reported)"}`);
+  return section("Earlier findings", `${rows.join("\n")}\n\nName the state of every finding above in \`previous\` – \`fixed\` or \`still-open\` – and nothing else there.`);
+}
+
+// --------------------------------------------------------------------------
+// Output
+// --------------------------------------------------------------------------
+const IMPLEMENT_FIELDS = [
+  "- `result`: `ready` – everything is built, committed and ticked · `blocked` – a decision is open that you may not take (needs `questions`) · `spec-wrong` – the story itself is wrong (needs `questions`).",
+  "- `summary`: what you did, in one or two sentences – for a reviewer.",
+  "- `criteria`: one entry per acceptance criterion of the story. A scenario: `kind: \"test\"`, `ref: \"<test file>#<exact test title>\"`. A checklist item: `kind: \"test\"` the same way, or `kind: \"file\"` with the path of a file you changed; `kind: \"note\"` with the reason only for a chore or task whose item no test can show. `criterion` repeats the scenario or the item.",
+  "- `resolved`: one entry per finding ID of the task, `action` `fixed`, `skipped` or `open`; empty when the task names no finding.",
+  "- `decisions`: every technical detail you decided with a default – `question`, `decision`, `why`.",
+  "- `questions`: only with `blocked` or `spec-wrong`. Each has `kind` (`domain`, `product`, `technical`), the `evidence`, the `options` (keys `A`, `B`, … with `answer` and `consequence`) and `recommended` (a key from `options`). Empty with `ready`.",
+  "- `newTerms`, `adrProposals`: proposals only – you change neither the glossary nor an ADR.",
+  "- `riskFound`: empty, or what the change touches that its lane does not cover (authorization, input handling, a migration, security headers).",
+];
+
+const REVIEW_FIELDS = [
+  "- `verdict`: `pass`, `fix` or `block`. `fix` needs at least one blocker, major, merge blocker or `fixNow` finding (or a `still-open` one); `block` needs a question.",
+  "- `summary`: the verdict in one or two sentences, and the most important finding.",
+  "- `previous`: only in a re-review – one entry per earlier finding ID, `fixed` or `still-open`. Otherwise empty.",
+  "- `findings`: only what is open now. `severity` is `blocker`, `major` or `minor`; `fixNow` is for a minor the builder should fix in this pass; `mergeBlocker` is `security`, `privacy`, `authorization`, `injection`, `server-error` or `rule-bypass`, else `null`. `area`, `file`, `line` (or `null`), `finding`, `source` (what it rests on: a scenario, an ADR, a convention) and `suggestion`.",
+  "- `questions`: a decision that is not yours or the builder's – each as described in the rules, with options and a recommended key.",
+];
+
+/** What the last message has to be. With OpenCode the schema is part of the prompt – there is no option for it. */
+export function outputPart(step: "implement" | ReviewerName, harness: HarnessName, schema: Record<string, unknown>): string {
+  const fields = step === "implement" ? IMPLEMENT_FIELDS : REVIEW_FIELDS;
+  const parts = [
+    "Your last message is one JSON object and nothing else – no text around it, no Markdown fence. Every field is required; use an empty list or an empty string where there is nothing to say.",
+    fields.join("\n"),
+  ];
+  if (harness === "opencode") parts.push(`The JSON must match this schema exactly:\n\n${fence(JSON.stringify(schema, null, 2), "json")}`);
+  return section("Output", parts.join("\n\n"));
+}
+
+// --------------------------------------------------------------------------
+// Prompts
+// --------------------------------------------------------------------------
+const joinParts = (parts: string[]): string => `${parts.filter(Boolean).join("\n")}`;
+
+/** A builder step continues its session for these orders – and gets only the short prompt while the session is there. */
+export const SHORT_ORDERS: readonly WorkOrder["kind"][] = ["gates", "findings", "conflict"];
+
+/** True when the prompt of an implement step is the full one: always for `build`, `resume`, `answers`, and for any order without a session. */
+export const isFullPrompt = (order: WorkOrder, hasSession: boolean): boolean => !SHORT_ORDERS.includes(order.kind) || !hasSession;
+
+/** The prompt of an implement step. `full` is `isFullPrompt(order, session !== null)`. */
+export function implementPrompt(order: WorkOrder, facts: Brief & Partial<PromptFacts>, opts: { harness: HarnessName; schema: Record<string, unknown>; full: boolean }): string {
+  const output = outputPart("implement", opts.harness, opts.schema);
+  if (!opts.full) return joinParts([taskPart(order.kind, facts), detailPart(order), output]);
+  const f = facts;
+  if (f.rules === undefined || f.contextPack === undefined || f.touched === undefined || f.untested === undefined || f.base === undefined || f.log === undefined || f.status === undefined) {
+    throw new Error("a full prompt needs rules, contextPack, touched, untested, base, log and status");
+  }
+  const needsState = order.kind !== "build";
+  return joinParts([
+    taskPart(order.kind, f),
+    rulesPart(f.rules),
+    contextPart(f.contextPack),
+    filesPart(f.touched, f.untested),
+    needsState ? statePart(f.base, f.log, f.status) : "",
+    detailPart(order),
+    output,
+  ]);
+}
+
+/** The prompt of a review; `previous` makes it a re-review. */
+export function reviewPrompt(agent: ReviewerName, facts: PromptFacts, opts: { harness: HarnessName; schema: Record<string, unknown>; previous: readonly PreviousFinding[] }): string {
+  return joinParts([
+    taskPart(opts.previous.length ? "re-review" : agent, facts),
+    rulesPart(facts.rules),
+    contextPart(facts.contextPack),
+    statePart(facts.base, facts.log, facts.status),
+    diffPart(facts.base, facts.diff),
+    previousPart(opts.previous),
+    outputPart(agent, opts.harness, opts.schema),
+  ]);
+}
+
+/** What goes into the one retry after an answer that failed the schema or the rules: the list of what is wrong. */
+export function retryPrompt(errors: readonly string[]): string {
+  return [
+    "Your last message does not meet the requirements:",
+    "",
+    ...errors.map((e) => `- ${e}`),
+    "",
+    "Answer again with the one corrected JSON object and nothing else. Do not repeat your work.",
+    "",
+  ].join("\n");
+}
+
+// --------------------------------------------------------------------------
+// Rules files
+// --------------------------------------------------------------------------
+/** `prompts/build.md` or `prompts/review.md`, read from where this module is. */
+export function loadRules(name: "build" | "review"): string {
+  return readFileSync(new URL(`./prompts/${name}.md`, import.meta.url), "utf8").trimEnd();
+}
+
+/** The diff to show: whole while it fits, else the summary and the command. `text` and `stat` come from git. */
+export function chooseDiff(text: string, stat: string, command: string): DiffFacts {
+  return text.length <= MAX_DIFF ? { kind: "full", text } : { kind: "stat", stat, command };
+}
+
+/** The builder's say about each earlier finding, for the re-review prompt. */
+export function sayOf(resolved: ImplementOutput["resolved"] | undefined, f: Finding): PreviousFinding["says"] {
+  const hit = resolved?.find((r) => r.id === f.id);
+  return hit ? { action: hit.action, note: hit.note } : null;
+}

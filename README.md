@@ -441,6 +441,7 @@ The Claude Code agents run on their own model and effort level, **not** on the o
 | Agent | Model | Effort | Why |
 |---|---|---|---|
 | `story-worker` | `sonnet` | `high` | Builds a story test-first; fixed instead of inherited, so a cheap orchestrator does not make it weaker |
+| `story-builder` | `sonnet` | `high` | Builds a story test-first for `kataster run`, which keeps the books itself; the same cut as the worker |
 | `code-reviewer` | `opus` | `high` | The quality gate before a merge |
 | `acceptance-tester` | `sonnet` | `high` | A gate too: checks that each test really checks its scenario |
 | `domain-architect` | `opus` | `high` | Model and ADR decisions; a mistake runs through every later story |
