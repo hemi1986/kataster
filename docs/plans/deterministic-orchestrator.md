@@ -10,6 +10,11 @@ So ist der Plan zu lesen: Abschnitt 1 ist der Ist-Stand, 2 bis 5 legen das Desig
 Entscheidung ist getroffen. Wo Michi sie noch ändern kann, steht **[OFFEN → Default]**, und umgesetzt wird der Default.
 Weicht der Code an einer Stelle vom Plan ab, gilt der Code; die Abweichung kommt in die PR-Beschreibung.
 
+**Nachtrag 2026-12-15 (nach T07):** Aus dem Erfahrungsbericht in `docs/specs/blog-feedback-ideas.md` sind die Prüfung der
+Basis und das Flaky-Protokoll (T08), der Fix-Diff im Re-Review (T09), das Nutzungslimit (T10, T13, T16) und Kennzahlen
+(T11, T14, T17) dazugekommen. Die Stellen tragen **[Nachtrag]**. T01 bis T07 sind gemergt; was dort fehlt, ergänzt der
+genannte spätere Task.
+
 ---
 
 ## 1. Ist-Analyse
@@ -290,6 +295,8 @@ export interface Limits {
   stepTimeoutMinutes: number;
   gateTimeoutMinutes: number;
   rateLimitWaitMinutes: number;
+  /** [Nachtrag, T13] Längste einzelne Wartezeit auf ein Nutzungslimit mit bekannter Reset-Zeit. 0 = nie warten. */
+  usageLimitWaitMinutes: number;
 }
 ```
 
@@ -614,7 +621,8 @@ Defaults – `project.json` nennt nur, was abweicht:
     "limits": {
       "maxStories": 6, "maxFixRounds": 3, "maxFailures": 3, "gateFoundation": true,
       "budgetUsd": null, "budgetTokens": null,
-      "stepTimeoutMinutes": 60, "gateTimeoutMinutes": 20, "rateLimitWaitMinutes": 60
+      "stepTimeoutMinutes": 60, "gateTimeoutMinutes": 20, "rateLimitWaitMinutes": 60,
+      "usageLimitWaitMinutes": 330
     },
     "steps": {
       "implement": { "opencode": null, "claude": null },
@@ -755,6 +763,12 @@ export declare function drive(run: RunState, deps: DriverDeps): Promise<RunResul
 Story hat einen anderen Typ), `nothing-left`. Er verhindert nur **neue** Stories; laufende werden fertig. Ausnahme:
 Bei `integration-red` und `harness-unavailable` startet auch kein neuer Schritt.
 
+**[Nachtrag, T08] Prüfung der Basis.** Zwischen 1 und 2, einmal je neuem Lauf und nur, wenn `pickNext` eine Story liefert:
+`verify.ts` im Integrations-Worktree. Jede Story wird von dieser Basis geschnitten; ist sie rot, wird das Gate `verify`
+auch für jede Story rot, und der Builder verbraucht seine Fix-Runden an einem Fehler, der nicht seiner ist. Rot heißt
+deshalb: keine Story starten, kein Modellaufruf, `status: "finished"` mit Grund `integration-red` (Ausnahme zu Punkt 5:
+Es gibt nichts fortzusetzen, denn der nächste Lauf wird von der reparierten Basis neu geschnitten).
+
 ### 5.6 Schritt ausführen (`runStep`)
 
 1. Prompt bauen, Datei unter `steps/` anlegen, Start-Marker setzen (T14), Adapter aufrufen.
@@ -762,6 +776,8 @@ Bei `integration-red` und `harness-unavailable` startet auch kein neuer Schritt.
    - `auth` → Lauf stoppt mit `harness-unavailable`. **Keine Story wird dafür blockiert.**
    - `rate-limit` → `retryAfterMs` warten, sonst 1, 2, 4, 8 … Minuten; nach insgesamt `rateLimitWaitMinutes` →
      `harness-unavailable`. Zählt nicht als Versuch.
+     **[Nachtrag, T13]** Nennt der Adapter eine längere Wartezeit, als davon noch übrig ist, ist es ein Nutzungslimit:
+     bis zur Reset-Zeit warten, siehe T13, Schritt 6.
    - `budget` → Lauf stoppt mit `budget`; die Story bleibt in ihrer Phase.
    - `aborted` → `interrupted`, Phase bleibt.
    - `session-not-found` → sofort mit neuer Session und vollem Prompt. Zählt nicht als Versuch.
@@ -828,6 +844,7 @@ Jeder Prompt ist Markdown auf Englisch (wie alle Skill-Texte) und besteht aus di
 | Detail: Gate-Auszüge, Findings mit ID, Konfliktdateien oder Antworten | answers | ja | – |
 | Diff gegen die Basis ohne `docs/reviews/` und `docs/stories/metrics/` | – | – | bis 120 000 Zeichen, sonst `--stat` und der Befehl |
 | Alte Findings mit ID und was der Builder dazu sagt | – | – | Re-Review |
+| **[Nachtrag, T09]** Fix-Diff: was sich seit dem letzten Review dieses Reviewers geändert hat, **zusätzlich** zum ganzen Diff | – | – | Re-Review |
 | Ausgabe: Bedeutung der Felder; bei OpenCode zusätzlich das Schema | ja | ja | ja |
 
 Ist `builderSession` leer oder die Session weg, bekommt auch ein Auftrag der zweiten Spalte den vollen Prompt. **Ein
@@ -857,6 +874,9 @@ Vorprüfung (`error` verhindert den Start): Node ≥ 22.18 · Git-Repo und Haupt
 committet · `.claude/node_modules/yaml` vorhanden · kein Marathon, Adopt-Lauf oder anderer Driver aktiv ·
 Konfiguration gültig · `preflight` des Adapters. Warnungen: uncommittete Dateien in `docs/stories/`; `setup.envFile`
 gesetzt, aber nicht in `worktree.copy`; keine Testbefehle konfiguriert.
+
+**[Nachtrag]** Die Prüfung der Basis (5.5) gehört nicht zur Vorprüfung: Sie braucht den Integrations-Worktree und so lange
+wie ein Verify. `--check` und `--dry-run` lassen sie aus und sagen das in einer Zeile.
 
 ---
 
@@ -1058,6 +1078,7 @@ jede Regel aus 4.4.
 **Ziel:** `kataster run --stories ST-NNN --no-push` bringt eine Story der schnellen Spur von `ready` bis `done` auf den
 Integrationsbranch.
 **Dateien:** neu `.claude/orchestrator/{main,driver,merge}.ts`, `test/orchestrator-run.test.mjs`; geändert
+`.claude/orchestrator/{gates,types}.ts` (Schritte 6 und 7),
 `src/cli.mjs` (Befehl `run`, Hilfe), `.claude/skills/marathon/scripts/marathon-state.ts` und
 `.claude/skills/adopt/scripts/adopt-state.ts` (`start-run` verweigert, solange ein Orchestrator-Lauf `running` ist).
 
@@ -1067,12 +1088,41 @@ Integrationsbranch.
 3. `drive` nach 5.5, hier mit genau einem Läufer. `pickNext` ist vorläufig „die erste startbare Story".
 4. `merge.ts` nach 5.8 ohne Konfliktrunde: Ein Konflikt ist hier `blocked` mit `kind: "step-failed"`.
 5. Stories der Spuren `light` und `full` überspringt dieser Stand mit der Zeile „needs reviews (T09)".
+6. **[Nachtrag] Prüfung der Basis** nach 5.5. In `gates.ts` den Teil, der `verify.ts --reuse --json` startet und liest, aus
+   `verify(env)` in eine exportierte Funktion `runVerify({ worktree, env, e2e, timeoutMs, logFile, signal }):
+   Promise<{ result: GateResult; flaky: string[] }>` herauslösen; Gate 5 und die Basisprüfung benutzen beide sie. Aufruf im
+   Integrations-Worktree nach `prepareWorktree`, mit `KATASTER_ORCHESTRATED=1`, `KATASTER_RUN`, `KATASTER_SLOT=0`, Protokoll
+   nach `<run>/base-verify.log`.
+   - Grün: Zeile in `log.jsonl` (`{ type: "base-verify", ok: true, ms, flaky }`), weiter.
+   - Rot: `stop = { reason: "integration-red", detail: "the base is red before the first story: <summary>" }`,
+     `status: "finished"`. Ausgabe im Terminal: der Detailtext, das Ende des Auszugs (höchstens 40 Zeilen), der Pfad des
+     Protokolls und „no story was started; fix <base> and start `kataster run` again". Exit-Code 1. Integrations-Worktree
+     mit `removeWorktree` entfernen, der Branch bleibt.
+   - Abbruch (`signal`): `stopped`, Grund `interrupted`, wie sonst.
+   - Es gibt keinen Schalter, der die Prüfung überspringt.
+7. **[Nachtrag] Flaky-Protokoll.** `verify.ts` hängt bei einem wackelnden Test eine Zeile an `docs/stories/metrics/flaky.jsonl`
+   an. Diese Datei ist allen Stories gemeinsam, und ausprobiert (2026-12-15) bricht sie drei Dinge: `git worktree remove`
+   ohne `--force` scheitert an der geänderten Datei; `git merge` verweigert, wenn sie im Integrations-Worktree geändert ist;
+   zwei Stories mit je einer Zeile geben beim Rebase einen Konflikt, den sonst der Builder bekäme. Darum:
+   - `GateReport` bekommt `flaky: string[]` (Dateien aus dem Feld `flaky` des Verify-JSON; fehlt es, leer).
+   - **Auf einem Story-Branch steht die Datei nie.** `restoreGenerated` in `gates.ts` behandelt sie wie `BACKLOG.md`, und nach
+     Gate 5 wird sie im Story-Worktree auf den Stand von `HEAD` gesetzt; ist sie dort nicht getrackt, wird sie gelöscht.
+     Dasselbe im Integrations-Worktree nach der Basisprüfung.
+   - Je Datei eine Zeile `flaky: <datei>` in `notes` der Story, ohne Doppel.
+   - In der Buchführung (5.8, Schritt 5) hängt der Orchestrator die Zeilen der Story (und beim ersten Merge die der
+     Basisprüfung) mit `appendFlaky` (`lib/flaky.ts`) an die Datei im Integrations-Worktree an und committet sie in
+     `ST-NNN: done`. Bei `artifacts.commitMetrics: false` ist die Datei git-ignoriert; dann schreibt er in den Haupt-Checkout
+     und committet nichts.
 
 **Akzeptanzkriterien:** Mit dem Fake-Adapter endet eine Story in `done`, mit den Commits `ST-NNN: start`, denen des
 Builders, dem Merge und `ST-NNN: done` · rotes Gate → zweite Runde mit Gate-Auszug im Prompt → grün · `maxFixRounds`
-rote Runden → `blocked` · der Haupt-Checkout ist unverändert · innerhalb einer Harness-Session bricht der Befehl mit
-einer erklärenden Zeile ab.
-**Tests:** diese Abläufe Ende zu Ende mit echtem Git und echtem `verify.ts`.
+rote Runden → `blocked` · der Haupt-Checkout ist unverändert (Ausnahme: das git-ignorierte Flaky-Protokoll) · innerhalb
+einer Harness-Session bricht der Befehl mit einer erklärenden Zeile ab · **[Nachtrag]** rote Basis → kein Aufruf des
+Adapters, keine Story gestartet, alle Stories auf der Basis weiter `ready`, Exit 1; nach der Reparatur startet ein neuer
+Lauf · ohne startbare Story läuft kein Verify · ein wackelnder Test in einer Story: Story `done`, Worktree entfernt,
+genau eine Zeile in `flaky.jsonl` auf dem Integrationsbranch, `flaky.jsonl` in keinem Commit des Story-Branchs.
+**Tests:** diese Abläufe Ende zu Ende mit echtem Git und echtem `verify.ts`. Für den wackelnden Test ein Testbefehl, der in
+der Suite rot und für die einzelne Datei grün ist, wie in den vorhandenen Flaky-Tests.
 **Von Hand:** ein Lauf mit OpenCode über eine `chore` in `kataster-marathon-test`; Zeit, Tokens und Auffälligkeiten in den PR.
 **Abhängigkeiten:** T05, T07.
 
@@ -1080,7 +1130,8 @@ einer erklärenden Zeile ab.
 
 **Ziel:** Reviewer liefern Findings nach Schema, und Code entscheidet daraus den Ausgang.
 **Dateien:** neu `.claude/orchestrator/reviews.ts`, `test/orchestrator-reviews.test.mjs`; geändert
-`.claude/agents/{code-reviewer,acceptance-tester}.md`, `.opencode/agents/` dieselben zwei, `driver.ts`, `merge.ts`.
+`.claude/agents/{code-reviewer,acceptance-tester}.md`, `.opencode/agents/` dieselben zwei, `driver.ts`, `merge.ts`,
+`types.ts`, `store.ts` (Prüfung von `ReviewRecord`), `step.ts`, `prompts.ts`.
 
 **Schritte:**
 1. In alle vier Agent-Dateien ans Ende ein Abschnitt `## Structured output`, höchstens 8 Zeilen: Sagt die Aufgabe
@@ -1093,11 +1144,23 @@ einer erklärenden Zeile ab.
    Worten. Commit `ST-NNN: review round <n>`; bei `artifacts.commitReviews: false` nur schreiben.
 4. `appendReview` mit übersetztem Verdict.
 5. Reviewer nacheinander, beide vor der Entscheidung, dann `decideReview`.
+6. **[Nachtrag] Fix-Diff im Re-Review.** `ReviewRecord` bekommt `commit: string` (der `HEAD`, der geprüft wurde). Bei einem
+   Re-Review liest `gatherFacts` `git diff <commit des letzten Reviews dieses Reviewers> HEAD` mit denselben Ausnahmen wie der
+   ganze Diff, und `reviewPrompt` zeigt ihn hinter den alten Findings als `## Changes since your last review`. Text darunter,
+   wortgleich: „This is where to look first, not the limit of the review: the whole diff above is still under review, and a
+   new finding outside these changes counts like any other."
+   Der Abschnitt entfällt, wenn `commit` kein Vorfahre von `HEAD` ist (Rebase), wenn zwischen beiden ein Merge-Commit liegt
+   (`git rev-list --merges <commit>..HEAD` ist nicht leer) oder wenn er länger als `MAX_DIFF` ist.
+   **Der ganze Diff bleibt im Prompt, `prompts/review.md` ändert sich nicht.** Delta-Läufe sind schon heute die schwächste
+   Stelle der Reviews: Von 12 bekannten Merge-Blockern fand der Stand von `main` 5 wieder, der Branch mit verkleinertem
+   Delta-Auftrag 3 bzw. 2 (`docs/analysis/reviews-nachweis.md`, `reviews-kontrolllauf.md`). Ob der Fix-Diff allein reicht,
+   entscheidet erst T17.
 
 **Akzeptanzkriterien:** `countTagged`, `countFixNow` und `countStillOpen` zählen in der gerenderten Datei dasselbe wie im
-JSON · „pass" mit einem Merge-Blocker führt zu einer Fix-Runde · in der schnellen Spur startet kein Reviewer.
+JSON · „pass" mit einem Merge-Blocker führt zu einer Fix-Runde · in der schnellen Spur startet kein Reviewer ·
+**[Nachtrag]** ein Re-Review-Prompt enthält den ganzen Diff und den Fix-Diff, ein erstes Review keinen Fix-Diff.
 **Tests:** Rendern, Entscheidungen, Re-Review mit überlebtem Finding, Reviewer ändert Dateien (Stash), Reviewer
-committet.
+committet, Fix-Diff nach Fix-Runde, nach Rebase und nach Merge (beide Male ohne Abschnitt).
 **Abhängigkeiten:** T08.
 
 ### T10 – Claude-Adapter
@@ -1108,13 +1171,20 @@ committet.
 
 **Schritte:**
 1. Aufruf, Prompt über stdin:
-   `claude -p --agent <agent> --output-format json --json-schema <schema> --permission-mode <modus> --disallowedTools Agent,AskUserQuestion,SendMessage,CronCreate,RemoteTrigger,ScheduleWakeup`
+   `claude -p --agent <agent> --output-format stream-json --verbose --json-schema <schema> --permission-mode <modus> --disallowedTools Agent,AskUserQuestion,SendMessage,CronCreate,RemoteTrigger,ScheduleWakeup`
    plus `--session-id <uuid>` oder `--resume <id>`, optional `--model`, `--effort`, `--max-budget-usd`.
+   **[Nachtrag]** `stream-json` statt `json`, weil nur dort die Zeilen `type: "rate_limit_event"` stehen (gemessen, siehe
+   Anhang). Gelesen wird zeilenweise; gebraucht werden nur die letzte Zeile `type: "result"` – sie hat die Felder aus 1.3 –
+   und das letzte `rate_limit_info`. Unbekannte und nicht lesbare Zeilen werden übergangen; fehlt die Ergebniszeile: `crash`.
 2. Ergebnis: `output = structured_output`; `usage` aus **`usage`**. Kosten: `total_cost_usd` minus dem zuletzt für diese
    Session gespeicherten Wert, denn nach `--resume` ist er kumuliert.
 3. Fehler: `api_error_status` 401/403 → `auth`, 429/529 → `rate-limit`, `subtype: error_max_budget_usd` → `budget`,
    `error_max_structured_output_retries` → `ok: true` mit `output: undefined`, sonst `crash`. Frist: SIGTERM, nach 10 s
    SIGKILL → `timeout`.
+   **[Nachtrag]** Bei `rate-limit`: `retryAfterMs = resetsAt * 1000 - jetzt + 60 000` (mindestens 60 000), wenn das letzte
+   `rate_limit_info` `status: "rejected"` und eine Zahl in `resetsAt` (Unix-Sekunden) hat, sonst `null`. Umgekehrt ist ein
+   Fehler mit `status: "rejected"` immer `rate-limit`, auch ohne `api_error_status`. Aus dem Text der Meldung wird keine
+   Zeit gelesen.
 4. `denials` aus `permission_denials`.
 5. `preflight`: Version ≥ 2.1.259; `hasTrustDialogAccepted` für das Repo in `~/.claude.json` (bzw.
    `$CLAUDE_CONFIG_DIR`) ist `true`, sonst `error`: „start `claude` once in <root> and accept the trust dialog – without
@@ -1123,8 +1193,10 @@ committet.
 
 **Akzeptanzkriterien:** Alle Ablauftests aus T08 und T09 laufen auch über den Claude-Adapter mit dem Fake-Programm · die
 Kosten einer fortgesetzten Session werden nicht doppelt gezählt.
-**Tests:** Argumente je Fall, jedes Fehlerbild, nicht vertrautes Repo.
-**Von Hand:** ein echter Lauf wie in T08.
+**Tests:** Argumente je Fall, jedes Fehlerbild, nicht vertrautes Repo, **[Nachtrag]** Limit mit und ohne `resetsAt`, `allowed`
+trotz 429 (→ `null`), Strom ohne Ergebniszeile.
+**Von Hand:** ein echter Lauf wie in T08. Läuft dabei ein Nutzungslimit voll, kommen die echten Zeilen ohne IDs als Fixture
+in den Test; bis dahin ist der abgelehnte Fall nur angenommen.
 **Abhängigkeiten:** T07; für die Ablauftests T09.
 
 ### T11 – Konflikte, Abschluss, Push, PR
@@ -1141,7 +1213,8 @@ Kosten einer fortgesetzten Session werden nicht doppelt gezählt.
    Ohne gemergte Story kein Push und kein PR.
 3. Zusammenfassung: gemergte Stories · blockierte mit Grund und Branch · Fragen mit Pfad des Dokuments · Entscheidungen
    mit Default · notierte Minors und unbelegte Kriterien · Begriffe und ADR-Vorschläge · verweigerte Befehle (für neue
-   Allow-Regeln) · Zeit, Tokens und Kosten je Story und Schritt · bei Jira der Hinweis `/backlog push`.
+   Allow-Regeln) · Zeit, Tokens und Kosten je Story und Schritt · **[Nachtrag]** wackelnde Tests mit Story (aus `notes` und der
+   Basisprüfung) · **[Nachtrag]** eine Zeile „first pass: n of m merged stories" (`fixRounds = 0` beim Merge) · bei Jira der Hinweis `/backlog push`.
 4. Schlägt Push oder PR fehl: Status `stopped`, `resume` versucht nur diesen Teil erneut.
 
 **Akzeptanzkriterien:** Zwei Stories, die dieselbe Zeile ändern, landen nach einer Konfliktrunde beide auf dem
@@ -1181,8 +1254,10 @@ Push auf den Default-Branch, nie `--force`.
 
 ### T13 – Fortsetzen, Abbruch, Grenzen
 
-**Ziel:** Ein Lauf überlebt Absturz, Strg+C, leeres Budget und einen abgelaufenen API-Schlüssel ohne Verlust.
-**Dateien:** geändert `driver.ts`, `main.ts`, `step.ts`, `decide.ts`; neu `test/orchestrator-resume.test.mjs`.
+**Ziel:** Ein Lauf überlebt Absturz, Strg+C, leeres Budget und einen abgelaufenen API-Schlüssel ohne Verlust. Ein
+Nutzungslimit wartet er ab.
+**Dateien:** geändert `driver.ts`, `main.ts`, `step.ts`, `decide.ts`, `config.ts`, `types.ts`, `store.ts`; neu
+`test/orchestrator-resume.test.mjs`.
 
 **Schritte:**
 1. Erstes SIGINT: keine neuen Schritte, laufende dürfen enden. Zweites: `signal` auslösen, Kinder beenden. Beide Male
@@ -1195,10 +1270,38 @@ Push auf den Default-Branch, nie `--force`.
 4. Budget: Summe aus `StepRecord.usage` vor jeder neuen Story und jedem Schritt prüfen. Fehlt `costUsd`, rechnet
    `resolvePrice`; ohne Preis gilt nur `budgetTokens`, und die Vorprüfung warnt.
 5. Alle Grenzen aus `Limits` über `stopReason`.
+6. **[Nachtrag] Nutzungslimit.** Das Fünf-Stunden-Fenster eines Abos ist länger als `rateLimitWaitMinutes`; heute endet der
+   Lauf dort und wartet auf einen Menschen. Neu ist `limits.usageLimitWaitMinutes` (Zahl ≥ 0, Default 330: ein Fenster und
+   eine halbe Stunde). Eine `run.json` ohne das Feld ist gültig und bekommt beim Lesen den Default.
+   - Es gilt in `runStep` genau dort, wo heute `retryAfterMs > left` zum Stopp führt. Kürzere Wartezeiten und der
+     Backoff ohne Angabe bleiben, wie sie sind.
+   - `retryAfterMs` höchstens `usageLimitWaitMinutes`: bis zur Reset-Zeit warten. Die Zeit zählt nicht auf
+     `rateLimitWaitMinutes`, nicht als Versuch und nicht auf `stepTimeoutMinutes`.
+   - Länger (etwa ein Wochenlimit) oder `0` eingestellt: Stopp mit `harness-unavailable` wie heute; das Detail nennt die
+     Reset-Zeit in Ortszeit und `kataster run resume`.
+   - Kommt direkt nach dem Warten wieder ein Nutzungslimit, ohne dass dazwischen ein Aufruf gelang: Stopp, nicht noch
+     einmal warten.
+   - Gewartet wird gegen die Uhr: in Scheiben von höchstens 60 s `now()` mit der Reset-Zeit vergleichen. Ein einzelner
+     langer Timer geht nach dem Ruhezustand des Rechners falsch.
+   - Strg+C beendet das Warten sofort, schon beim ersten Mal – es läuft ja kein Schritt, der enden könnte.
+   - Sichtbar: beim Beginn eine Zeile im Terminal („usage limit reached – waiting until 14:30"), in `log.jsonl`
+     `{ type: "usage-limit", story, step, until }`, und `run status` zeigt dieselbe Zeit aus dem letzten solchen Eintrag,
+     solange sie in der Zukunft liegt.
+   - `StepRecord` bekommt optional `waitedMs` (Summe aller Wartezeiten des Schritts), damit `ms` in Auswertungen nicht wie
+     Arbeitszeit aussieht.
+7. **[Nachtrag] Nach jedem Rate- oder Nutzungslimit richtig weitermachen.** Heute schickt `runStep` danach denselben Prompt noch
+   einmal. War der Builder schon mitten in der Arbeit (`reply.session` ist gesetzt), wüsste eine neue Session nichts von den
+   halben Änderungen im Worktree. Darum wie bei `resume` in Schritt 2: neue Session und voller Prompt; `build` wird zu
+   `order: resume`, bei `gates`, `findings`, `conflict` und `answers` bleibt der Auftrag. Ein Review beginnt von vorn. Ohne
+   `reply.session` geht derselbe Prompt noch einmal hinaus.
 
 **Akzeptanzkriterien:** SIGKILL an jeder Phasengrenze, danach `resume`: gleicher Endzustand wie ohne Abbruch · kein
-doppelter Merge, kein doppelter Commit `ST-NNN: done` · `auth` mitten im Lauf → `stopped`, nach `resume` fertig.
-**Tests:** Abbruch nach jedem Ereignis (Fake-Adapter beendet den Prozess), jede Grenze einzeln.
+doppelter Merge, kein doppelter Commit `ST-NNN: done` · `auth` mitten im Lauf → `stopped`, nach `resume` fertig ·
+**[Nachtrag]** ein Limit mit Reset in vier Stunden mitten im Bauen: Der Lauf wartet, baut mit `order: resume` weiter und
+endet mit `done`, `fixRounds` unverändert · Reset in drei Tagen: `stopped`, Detail nennt die Zeit.
+**Tests:** Abbruch nach jedem Ereignis (Fake-Adapter beendet den Prozess), jede Grenze einzeln. Nutzungslimit mit falscher Uhr
+und falschem `sleep`: warten, zu lang, `0`, zweimal in Folge, Strg+C beim Warten, Uhr springt vor, alte `run.json` ohne das
+Feld.
 **Abhängigkeiten:** T11.
 
 ### T14 – Metriken und Lauf-Export
@@ -1217,7 +1320,10 @@ doppelter Merge, kein doppelter Commit `ST-NNN: done` · `auth` mitten im Lauf �
    alte Dateien bleiben gültig.
 3. Commit `ST-NNN: metrics` auf dem Story-Branch vor dem Merge; die Daten des Merges kommen in den Buchführungs-Commit.
    Bei `artifacts.commitMetrics: false` nur schreiben.
-4. Der Report zeigt je Story eine Tabelle der Schritte, wenn `steps` da ist.
+4. Der Report zeigt je Story eine Tabelle der Schritte, wenn `steps` da ist. **[Nachtrag]** Dazu einmal über alle Stories mit
+   `steps`: Kosten, Tokens und Zeit je Art (Bauen = `implement` in Runde 0, Beheben = `implement` in späteren Runden,
+   `code-reviewer`, `acceptance-tester`, Gates, Merge) mit ihrem Anteil in Prozent, und der Anteil der Stories ohne
+   Fix-Runde. `waitedMs` (T13) ist von der Zeit abgezogen und steht als eigene Zeile da, wenn es nicht 0 ist.
 5. **Lauf-Export:** Das Format `kataster.run` bleibt unverändert. Es beschreibt eine Session, und jeder Schritt ist eine
    Session. `kataster run export <run> --out <dir>` ruft `export-run.ts` je Session auf und schreibt `index.json` mit
    Story, Schritt, Runde und Datei. Redaktion und Schemaprüfung bleiben, wo sie sind.
@@ -1264,6 +1370,8 @@ ohne `steps`.
    Story mit `*` wartet, bis nichts läuft. Wartet die vorderste schon, weil etwas läuft, dürfen hintere vorbei, aber eine
    `*`-Story höchstens `maxParallel` Mal überholen; danach startet nichts mehr vor ihr.
 4. Slots 0 bis `parallel - 1` vergeben und zurückgeben. Mutex für Merge, dazu für Gates bei `gates.exclusive`.
+   **[Nachtrag]** Ein Nutzungslimit gilt für alle Läufer: Solange einer darauf wartet (T13, Schritt 6), startet kein neuer
+   Schritt und keine neue Story; Gates und Merges laufen weiter. Alle warten auf dieselbe Zeit, im Terminal steht eine Zeile.
 5. Nach jedem Implement-Schritt geänderte Dateien mit `touches` vergleichen; Abweichungen in `notes` und in die
    Zusammenfassung („ST-007 also changed src/shared/…").
 6. `--parallel` nimmt 1 bis 4; Default bleibt 1 bis T17.
@@ -1272,7 +1380,7 @@ ohne `steps`.
 nacheinander gemergt, die zweite nach Rebase mit eigenem Gate-Lauf · `kill` und `resume` mit drei laufenden Stories
 verliert keine.
 **Tests:** Tabelle für `overlaps` · 200 zufällige Backlogs mit festem Startwert: nie Überschneidung, keine Story
-verhungert · Ablauf mit drei Stories und verzögertem Fake-Adapter.
+verhungert · Ablauf mit drei Stories und verzögertem Fake-Adapter · **[Nachtrag]** Nutzungslimit bei einem von drei Läufern.
 **Abhängigkeiten:** T13, T15.
 
 ### T17 – Messung
@@ -1286,7 +1394,12 @@ verhungert · Ablauf mit drei Stories und verzögertem Fake-Adapter.
    Quell-Repo wird nur als Kopie benutzt.
 2. **Läufe:** in einer Kopie von `kataster-marathon-test` dieselben Stories mit `/marathon`, mit `kataster run` seriell und
    mit `--parallel 3`. Zeit, Tokens, Kosten, Fix-Runden, Blockaden, Konflikte.
+   **[Nachtrag]** Dazu aus T14 der Anteil der Reviews, der Anteil fürs Bauen und der Anteil der Stories ohne Fix-Runde. Zum
+   Einordnen die Zahlen des Erfahrungsberichts mit `/marathon`: 54 % der Kosten je Story zwischen den Phasen, 15 % Bauen,
+   57 % der Stories im ersten Durchgang fertig. Andere Stories, anderes Projekt – ein Anhaltspunkt, keine Schwelle.
 3. Auswerten, ob Batches (E19) und das Fortsetzen der Builder-Session lohnen.
+   **[Nachtrag]** Die 6 Delta-Fälle zusätzlich einmal nur mit dem Fix-Diff statt des ganzen Diffs (T09, Schritt 6). Nur wenn
+   dabei kein Merge-Blocker fehlt, den der Lauf mit ganzem Diff findet, kommt das Weglassen als eigener Task infrage.
 4. Vor dem Start nennt der Ausführende Umfang und Modelle; **Michi gibt die Kosten frei**.
 
 **Akzeptanzkriterien (Schwelle für T18):** Kein Merge-Blocker, den der Kontrolllauf findet, fehlt bei den JSON-Reviews ·
@@ -1345,6 +1458,7 @@ bauen, während ein Lauf sie hält, verhindert Git, weil ihr Branch in einem Wor
 | **OpenCode ändert seine Server-API** | Nur Endpunkte ohne `experimental`, alles in einer Datei, Mindestversion in `preflight`, Test-Server als Vertrag. OpenCode nennt die API in der Beschreibung selbst noch „experimental" |
 | **OpenCode-Modelle halten das Schema nicht ein** | Schema im Prompt, tolerantes Auslesen, ein Retry, dann `blocked`. Schwache Modelle fallen so früh auf |
 | **Fehlende Rechte: Der Schritt läuft, kann aber nichts** | `preflight` prüft Vertrauen und Regeln; `denials` stehen in der Zusammenfassung |
+| **[Nachtrag] Eine rote Basis oder ein Nutzungslimit kostet die Nacht** | Prüfung der Basis vor der ersten Story (T08); Warten bis zur Reset-Zeit (T13). Ein ausgeschalteter Rechner bleibt ein Fall für `resume` |
 | **Ein Anbieterausfall blockiert den ganzen Backlog** | `auth` und `rate-limit` stoppen den Lauf, nicht die Story. Der abgelaufene OpenCode-Schlüssel auf diesem Rechner war genau dieser Fall |
 | **Parallele Tests stören sich** (Ports, Datenbank) | Gates laufen nacheinander (`gates.exclusive`), `KATASTER_SLOT` für eigene Ports. Testläufe **während** des Bauens sind nicht getrennt; Projekte mit fester Testdatenbank bleiben bei `maxParallel: 1` |
 | **Falsche `touches`** | Nur eine Planungshilfe: Rebase, Gates und Konfliktrunde fangen den Rest; Abweichungen werden gemeldet |
@@ -1381,7 +1495,14 @@ Umgebungsvariablen je Session, Fertig-Erkennung über `busy`/`idle`, Abbruch (`o
 unbekannter Session und das Fehlerbild bei abgelaufenem Schlüssel. Die Typen aus Abschnitt 4 sind mit `tsc --strict`
 geprüft. Beide Schemas nimmt Claude Code an, und `lib/json-schema.ts` versteht sie.
 
+**[Nachtrag] Gemessen mit Claude Code 2.1.348 im Abo (zwei Aufrufe mit Haiku, 2026-12-15):** `claude -p --output-format
+stream-json --verbose` liefert schon bei einem erlaubten Aufruf eine Zeile `type: "rate_limit_event"` mit `rate_limit_info`:
+`status: "allowed"`, `resetsAt` in Unix-Sekunden, `rateLimitType: "five_hour"`. Die letzte Zeile ist `type: "result"` mit
+`api_error_status`, `usage`, `modelUsage`, `total_cost_usd`, `permission_denials`; mit `--json-schema` steht dort auch
+`structured_output`. Das Verhalten von `flaky.jsonl` (T08, Schritt 7) ist in einem Wegwerf-Repo nachgestellt.
+
 **Nur dokumentiert oder angenommen, nicht ausprobiert:** die Claude-Fehlerarten `error_max_budget_usd` und
-`error_max_structured_output_retries` · die Codes 403, 429 und 529 · ob das Kataster-Plugin im Worktree lädt · ein
+`error_max_structured_output_retries` · die Codes 403, 429 und 529 · **[Nachtrag]** `rate_limit_info` mit `status: "rejected"` bei
+erreichtem Limit, und ob es das Ereignis auch mit API-Schlüssel statt Abo gibt · ob das Kataster-Plugin im Worktree lädt · ein
 ganzer Implement-Schritt headless. T06, T08 und T10 prüfen das von Hand; weicht etwas ab, wird nur der jeweilige Adapter
 angepasst.

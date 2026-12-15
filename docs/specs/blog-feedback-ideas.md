@@ -3,8 +3,19 @@
 Source: "Papas Software-Fabrik – drei Wochen in Zahlen" (blog.kerker.app/software-fabrik, 2026-12-15) – 203 stories,
 about $1,800 at list prices, marathon first-pass rate 57 % (Regent expansion: 1 of 16). Plus the idea of a feature spec.
 
-Status: a collection of ideas, nothing decided. The order is a proposal for working through them. If the orchestrator
-(`kataster run`) replaces the marathon, steps 1–3 belong there.
+Status: a collection of ideas. The old `/marathon` gets no new features; what concerns a run goes into the open tasks of
+`docs/plans/deterministic-orchestrator.md`, marked **[Nachtrag]** there.
+
+| # | Where it went |
+|---|---|
+| 1 | T10 (reset time from the harness), T13 (waiting, `usageLimitWaitMinutes`), T16 (one wait for all runners) |
+| 2 | T08 |
+| 3 | T09, **changed**: the fix diff is added to the re-review, the whole diff stays. Our own measurements say a re-review on the delta already misses most known merge blockers; T17 measures whether the fix diff alone is enough |
+| 4 | for a run already covered by T14 (usage is read right after each step); measuring from `/bootstrap` on is open |
+| 5 | shares per kind of step and first-pass rate in T14 and T17; the trend and "cost on another model" are open |
+| 10 | **not pursued for now:** with `effort: medium` the acceptance tester found no tagged merge blocker in our measurement (`docs/analysis/reviews-nachweis.md`); the model per step is configurable anyway |
+| 12 | flaky tests in the run's summary: T08, T11; the docs and the switch are open |
+| 6–9, 11, 13, 14 | open, independent of the orchestrator. The feature spec reaches a builder through `story-context.ts`, so no task has to wait for it |
 
 ## Steps
 
@@ -12,7 +23,7 @@ Status: a collection of ideas, nothing decided. The order is a proposal for work
 |---|---|---|---|---|
 | 1 | **Usage limit:** recognise it as a stop reason of its own, park the state, `resume` by itself at the reset time | the run stops and needs a manual restart; real overnight runs are rare | M | How does the run learn the reset time? |
 | 2 | **Base preflight:** `verify` on the base branch before `claim`; red → stop with "environment broken" | stale reference images cost a whole run | S | – |
-| 3 | **Delta re-review:** a second pass reviews the fix diff and the earlier findings only | reviews were 45 % of Regent's cost, 13 of 16 stories needed a second pass | M | When is a full review still due? (merge blockers) |
+| 3 | **Delta re-review:** a second pass reviews the fix diff and the earlier findings only (changed, see above) | reviews were 45 % of Regent's cost, 13 of 16 stories needed a second pass | M | When is a full review still due? (merge blockers) |
 | 4 | **Safer metrics:** measure from `/bootstrap` on; save usage at the end of a phase instead of reading old transcripts (`cleanupPeriodDays`) | no metrics before ST-096, sessions deleted | M | – |
 | 5 | **Richer metrics report:** break down the "between phases" pot; trend of cost per story against context and repository size; cost on another model | 54 % "between phases"; stories get more expensive for an unknown reason | M | – |
 | 6 | **Feature spec** (see below) | stories are built in isolation, interactions surface only in review (ST-192, ST-206) | L | `/grilling`, then a design note |
