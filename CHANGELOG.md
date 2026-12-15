@@ -45,6 +45,22 @@ command – a working worktree for a story, and the facts about it, without touc
   library needs a root parameter. `probeBacklog` and `probeStory` start it.
 - `lib/engineering.ts` exports `readyInOrder` and `openDeps`.
 
+**Orchestrator, step 5 of 18 (T05 of `docs/plans/deterministic-orchestrator.md`): gates.** Still no command – the five
+checks that decide without a model whether a story's branch moves on.
+
+- `orchestrator/gates.ts`: `runGates` runs `protected-paths`, `committed`, `spec-unchanged`, `criteria` and `verify` in
+  that fixed order and stops after the first red one. `protected-paths` comes first on purpose: a changed `verify.ts`
+  (or anything else in `.claude/`) is found before any code of the worktree runs. "Base" is the merge base with the
+  integration branch, so after a rebase or a merge only the story's own changes count.
+- `criteria`: a scenario of a `domain` story without a test names the exact title (`ST-NNN: <scenario>`); a checklist
+  item must be ticked and proven by a `test` (`path#title`, the file must be a test file and hold the title), a `file`
+  of the story's diff, or – for `chore` and `task` only – a `note`, which the report lists as `unproven`.
+- `verify` runs `verify.ts --reuse --json <file>` in its own process group; a timeout or an abort ends the whole group.
+  The excerpt for the next prompt is the end of each red step's output, at most 12 000 characters, shared equally;
+  the full output is in the gate log.
+- Before the gates the generated `BACKLOG.md` and `DONE.md` are put back to the base and committed
+  (`ST-NNN: restore the generated backlog`).
+
 ## 0.14.0 – 2026-12-15
 
 A minor release: the marathon for solo developers – triage, lanes from the spec, batches, the flaky retry and list
