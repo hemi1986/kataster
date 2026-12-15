@@ -8,6 +8,8 @@
  * Not while a marathon run holds a claim: the uncommitted code then belongs to a worker that is still building, and
  * the session that ends its turn is the orchestrator waiting for it. The worker's gate is `verify.ts` on the story
  * branch, the orchestrator's is `verify.ts` on the integration branch.
+ *
+ * Not in a step of `kataster run` (`KATASTER_ORCHESTRATED=1`): the orchestrator runs the gates itself.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -15,6 +17,9 @@ import { join } from "node:path";
 import { ROOT } from "../lib/discovery.ts";
 import { appBin, isCode, readMarathonState } from "../lib/engineering.ts";
 import { changedPaths } from "../lib/git.ts";
+
+// A step of `kataster run`: its gates are the orchestrator's, a quick gate in between would only send the step back.
+if (process.env.KATASTER_ORCHESTRATED === "1") process.exit(0);
 
 let data: Record<string, any>;
 try {

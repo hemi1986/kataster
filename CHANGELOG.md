@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**Orchestrator, step 3 of 18 (T03 of `docs/plans/deterministic-orchestrator.md`): verify with JSON, quiet hooks.**
+Still no command – what a gate reads from a red step, and hooks that stay out of an orchestrated step.
+
+- `verify.ts --json <file>` also writes `{ ok, at, commit, steps: [{ name, ok, skipped?, advisory?, output }] }`. Every
+  step then runs through `captured` (its output is shown as before); `output` is the last 20 000 characters without
+  colour codes, on a red step only. An advisory step carries `advisory: true` and never turns `ok` red. A failed test
+  step keeps the suite's output and the retries' after it; tests that were flaky are listed in `flaky`. `--reuse`
+  without a run writes `{ ok: true, reused: true, at, commit, steps: [] }`. A file of an earlier run is removed first.
+  Without the option nothing changes – output, exit code and `last-verify.json` are the same.
+- `stop-gate.ts`, `session-start.ts` and `metrics.ts` end at once with exit 0 when `KATASTER_ORCHESTRATED=1`; the
+  OpenCode plugin gives such a server no status block and no idle gate. `protect-files.ts`, `bash-guard.ts`,
+  `validate-docs.ts` and `code-check.ts` still run.
+
 **Orchestrator, step 1 of 18 (T01 of `docs/plans/deterministic-orchestrator.md`): the state machine.** Nothing runs
 yet and no command is added – this is the pure core `kataster run` will be built on.
 
