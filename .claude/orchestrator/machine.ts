@@ -150,7 +150,8 @@ export function transition(story: StoryRun, event: StoryEvent, limits: Limits, n
     }
 
     case "step-failed":
-      only("implementing", "reviewing");
+      // `merging` is not in plan 5.2: until the conflict round exists (T11) a conflict in the merge queue ends here.
+      only("implementing", "reviewing", "merging");
       return block(s, event.kind, event.detail, now);
 
     case "gates": {

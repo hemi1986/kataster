@@ -303,7 +303,7 @@ export function readDriver(root: string): DriverClaim | null {
 }
 
 /** Does the process live? Another host's driver cannot be told, so it counts as alive. */
-function alive(claim: DriverClaim): boolean {
+export function driverAlive(claim: DriverClaim): boolean {
   if (claim.host !== hostname()) return true;
   try {
     process.kill(claim.pid, 0);
@@ -331,7 +331,7 @@ export function takeDriver(root: string, options: { now?: () => Date; lock?: Loc
     const old = readDriver(root);
     let warning: string | null = null;
     if (old && old.pid !== process.pid) {
-      if (alive(old)) throw new StoreError(`another driver is at work: pid ${old.pid} on ${old.host} since ${old.at} (${file})`);
+      if (driverAlive(old)) throw new StoreError(`another driver is at work: pid ${old.pid} on ${old.host} since ${old.at} (${file})`);
       warning = `the driver of pid ${old.pid} (since ${old.at}) is gone – taking over`;
     }
     writeJson(file, { pid: process.pid, host: hostname(), at: now().toISOString() } satisfies DriverClaim);

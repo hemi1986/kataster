@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+**Orchestrator, step 8 of 18 (T08 of `docs/plans/deterministic-orchestrator.md`): the first run.** `kataster run` exists –
+one story of the fast lane, with OpenCode, one at a time, from `ready` to `done` on the integration branch.
+
+- `kataster run [--stories …] [--max-stories n] [--budget-usd n] [--no-push]`, `--check`, `--dry-run` and `status
+  [--json]` (`orchestrator/main.ts`, started through `src/cli.mjs` like `export-run`). The checks before a run: Node,
+  a git main checkout, `.claude/` committed, `yaml`, no marathon, adopt run or other driver, the `orchestrator` block,
+  the adapter's `preflight`; warnings for uncommitted stories, an `envFile` that is not copied and no check command.
+  Inside a Claude Code or OpenCode session the command refuses with one line (plan E5); `--parallel` above 1,
+  `--harness claude`, `resume`, `answers` and `retry` are named as later tasks, exit 2.
+- `orchestrator/driver.ts`: `startRun` (integration worktree, first state) and `drive` – one runner. It takes the first
+  startable story of the integration branch, sets its worktree up, and applies one event per phase: the builder step
+  (`runStep`), the gates (`runGates`), the merge. `transition` decides the next phase, `stopReason` whether another story
+  may start; a refused login, an interrupt or a red integration branch stop the run (exit 3), a blocked story does not.
+- `orchestrator/merge.ts`: the merge queue of 5.8 without the conflict round – rebase (a merge after a conflict
+  resolution, E18), the gates once more, `git merge --no-ff`, the check that the merge has the story branch's tree, then
+  `story-status.ts done`, the backlog, the repository map, the checks and the commit `ST-NNN: done`. A conflict is
+  aborted and blocks the story; a dirty integration worktree, a tree that differs or a failing bookkeeping call is
+  `integration-red` and nothing is repaired.
+- Stories of the `light` and `full` lane are skipped with a line (`needs reviews (T09)`); a builder's `riskFound` that
+  raises the lane blocks the story the same way.
+- `machine.ts`: `step-failed` is now also allowed in `merging` (a row the plan's table 5.2 does not have) – T08 blocks a
+  conflicted story with it until the conflict round exists.
+- `marathon-state.ts start-run` and `adopt-state.ts start-run` (and `answers-start`) refuse while an orchestrator run is
+  `running` (`runningOrchestratorRun` in `lib/lease.ts`).
+
 **Orchestrator, step 7 of 18 (T07 of `docs/plans/deterministic-orchestrator.md`): builder agent, prompts, `runStep`.**
 Still no command – what one LLM step is made of, and how its answer is checked.
 

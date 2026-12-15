@@ -47,7 +47,7 @@ import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
 import { gitRaw } from "../../../lib/git.ts";
 import {
-  ADOPT_LEASE_FILE, ADOPT_STATE_FILE, emptyLease, leaseOf, readLease, supersedeWorker, takeOrchestrator, type Lease,
+  ADOPT_LEASE_FILE, ADOPT_STATE_FILE, emptyLease, leaseOf, readLease, runningOrchestratorRun, supersedeWorker, takeOrchestrator, type Lease,
 } from "../../../lib/lease.ts";
 import * as m from "../../../lib/marathon.ts";
 
@@ -133,8 +133,12 @@ const update = <T>(change: (state: a.AdoptRunState) => { state: a.AdoptRunState;
 
 const listed = (paths: string[]): string => `${paths.slice(0, 5).join(", ")}${paths.length > 5 ? ", …" : ""}`;
 
-/** A running story marathon switches branches under a drafter. */
+/** A running story marathon or orchestrator run switches branches under a drafter. */
 function refuseStoryMarathon(): void {
+  const orchestrated = runningOrchestratorRun();
+  if (orchestrated) {
+    throw new m.MarathonError(`The orchestrator run ${orchestrated} is running (\`kataster run\`) – end it first: \`kataster run status\`.`);
+  }
   let story: e.MarathonState | null;
   try {
     story = e.readMarathonState();

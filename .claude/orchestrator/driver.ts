@@ -1,0 +1,461 @@
+/**
+ * The driver (plan 5.5, T08): the loop that starts stories, runs their steps, applies the events and saves. One
+ * runner for now – a story is taken from `planned` to `done` or `blocked` before the next one starts.
+ *
+ * What it decides is never decided here: the next phase is `transition`, whether a story may start is `stopReason`,
+ * what a step may return is `runStep`, what a gate says is `runGates`. The driver only builds the event and saves.
+ * `store.update` is the only way the state changes; the driver itself holds no state that a restart would lose.
+ *
+ * Not yet (later tasks): reviews (T09 – a story that reaches `reviewing` is blocked with a line saying so), the
+ * conflict round and the pull request (T11), questions and answers (T12), `resume` and the limits' details (T13),
+ * metrics (T14), parallelism and the scheduler (T16).
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { OrchestratorConfig } from "./config.ts";
+import { stopReason } from "./decide.ts";
+import type { StopFacts } from "./decide.ts";
+import { newStory, type StoryEvent, transition } from "./machine.ts";
+import { mergeStory } from "./merge.ts";
+import { runGates } from "./gates.ts";
+import type { HarnessAdapter } from "./harness/types.ts";
+import { runStep, type StepDone } from "./step.ts";
+import type { Store } from "./store.ts";
+import type { BacklogEntry, CriterionEvidence, GateReport, RunState, StepRecord, StopReason, StoryRun } from "./types.ts";
+import { createIntegration, createStoryWorktree, markStarted, type Outcome, prepareWorktree, probeBacklog, removeWorktree } from "./worktree.ts";
+
+export interface DriverDeps {
+  adapter: HarnessAdapter;
+  store: Store;
+  config: OrchestratorConfig;
+  root: string;
+  now: () => Date;
+  signal: AbortSignal;
+  /** Progress lines for the person at the terminal; default: standard output. */
+  say?: (line: string) => void;
+}
+
+export interface RunResult { status: RunState["status"]; stop: RunState["stop"]; pr: string | null }
+
+/** Phases in which a story has work the driver does. `planned` counts: it has to be set up. */
+const WORK_PHASES: readonly StoryRun["phase"][] = ["planned", "implementing", "verifying", "reviewing", "merging"];
+
+/** The lane this version builds. The others need the reviews of T09. */
+const BUILDS_LANE = "fast";
+const NEEDS_REVIEWS = "needs reviews (T09)";
+
+type Obj = Record<string, unknown>;
+
+/** The project profile (`.claude/project.json`) of the main checkout, `{}` when it is missing or broken. */
+export function readProfile(root: string): Obj {
+  try {
+    const data: unknown = JSON.parse(readFileSync(join(root, ".claude", "project.json"), "utf8"));
+    return data !== null && typeof data === "object" && !Array.isArray(data) ? (data as Obj) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The environment of every child of a step: the orchestrated mode, the run, the story and its slot (plan 2). */
+export function stepEnv(run: string, story: string, slot: number | null): Record<string, string> {
+  return { KATASTER_ORCHESTRATED: "1", KATASTER_RUN: run, KATASTER_STORY: story, KATASTER_SLOT: String(slot ?? 0) };
+}
+
+// --------------------------------------------------------------------------
+// Starting a run
+// --------------------------------------------------------------------------
+export interface StartOptions {
+  root: string;
+  config: OrchestratorConfig;
+  profile: Obj;
+  now: Date;
+  only: string[] | null;
+  /** Flags of the command line, over the configuration. */
+  overrides?: { maxStories?: number; budgetUsd?: number };
+}
+
+export type Started = { ok: true; state: RunState; warnings: string[] } | { ok: false; detail: string };
+
+/**
+ * The integration branch and its worktree, made ready to run the checkout's scripts in (`.claude/node_modules/yaml`),
+ * and the first state of the run. The state is not written – the caller creates the store with the run's name.
+ */
+export function startRun(opts: StartOptions): Started {
+  const { root, config, profile } = opts;
+  const made = createIntegration({ root, config, profile, now: opts.now });
+  if (!made.ok) return { ok: false, detail: made.detail };
+  // The integration worktree runs scripts only (probe, bookkeeping), never the project's install.
+  const prepared = prepareWorktree({ root, worktree: made.worktree, config: { ...config, worktree: { ...config.worktree, setup: [], copy: [] } }, profile });
+  if (!prepared.ok) return { ok: false, detail: `integration worktree: ${prepared.detail}` };
+  const limits = { ...config.limits };
+  if (opts.overrides?.maxStories !== undefined) limits.maxStories = opts.overrides.maxStories;
+  if (opts.overrides?.budgetUsd !== undefined) limits.budgetUsd = opts.overrides.budgetUsd;
+  const state: RunState = {
+    version: 1,
+    run: made.run,
+    integrationBranch: made.branch,
+    integrationWorktree: made.worktree,
+    base: made.base,
+    baseCommit: made.baseCommit,
+    harness: config.harness,
+    parallel: 1,
+    limits,
+    status: "running",
+    startedAt: opts.now.toISOString(),
+    only: opts.only,
+    stories: {},
+    consecutiveBlocked: 0,
+    stop: null,
+    pr: null,
+  };
+  return { ok: true, state, warnings: made.warnings };
+}
+
+// --------------------------------------------------------------------------
+// The loop
+// --------------------------------------------------------------------------
+type Halt = { reason: StopReason; detail: string };
+
+const nextN = (story: StoryRun): number => Math.max(0, ...story.steps.map((s) => s.n)) + 1;
+
+/** What the run has used so far: the tokens and the cost of every step. */
+function usageOf(run: RunState): { tokens: number; costUsd: number | null } {
+  let tokens = 0;
+  let cost = 0;
+  let priced = false;
+  for (const story of Object.values(run.stories)) {
+    for (const step of story.steps) {
+      if (!step.usage) continue;
+      tokens += step.usage.input + step.usage.output + step.usage.cacheRead + step.usage.cacheWrite;
+      if (step.usage.costUsd !== null) {
+        cost += step.usage.costUsd;
+        priced = true;
+      }
+    }
+  }
+  return { tokens, costUsd: priced ? cost : null };
+}
+
+export async function drive(initial: RunState, deps: DriverDeps): Promise<RunResult> {
+  const { adapter, store, config, root, now, signal } = deps;
+  const say = deps.say ?? ((line: string): void => void process.stdout.write(`${line}\n`));
+  const iso = (): string => now().toISOString();
+  const profile = readProfile(root);
+  const backlog = profile.backlog;
+  const noTracker = backlog !== null && typeof backlog === "object" && (backlog as Obj).provider === "jira";
+  const skipped = new Set<string>();
+  /** Why the run cannot go on; set by a step, a merge or the integration worktree, read by the loop. */
+  const stopped: { halt: Halt | null } = { halt: null };
+
+  const read = (): RunState => {
+    const state = store.read();
+    if (!state) throw new Error(`the state of run ${initial.run} is gone`);
+    return state;
+  };
+
+  /** Applies an event to a story and appends what the step left (record, lines) in one saved change. */
+  const apply = (id: string, event: StoryEvent | null, extra: { record?: StepRecord; notes?: string[]; also?: (s: StoryRun) => void } = {}): StoryRun => {
+    const state = store.update((st) => {
+      let story = st.stories[id];
+      if (event) story = transition(story, event, st.limits, iso());
+      if (extra.record) story.steps.push(extra.record);
+      for (const line of extra.notes ?? []) if (!story.notes.includes(line)) story.notes.push(line);
+      extra.also?.(story);
+      st.stories[id] = story;
+      return st;
+    });
+    if (event) store.log({ type: "event", story: id, event: event.type, phase: state.stories[id].phase });
+    return state.stories[id];
+  };
+
+  const leftovers = (step: StepDone): string[] => [...step.notes, ...step.denials.map((d) => `the harness refused: ${d}`)];
+
+  /** The criteria the builder named in its last finished pass – what the gates check against (E10). */
+  const criteriaOf = (story: StoryRun): CriterionEvidence[] => {
+    for (const step of [...story.steps].reverse()) {
+      if (step.step !== "implement" || step.result !== "ready") continue;
+      try {
+        const file = join(store.dir, "steps", `${story.id.toLowerCase()}-${String(step.n).padStart(2, "0")}-implement.json`);
+        const parsed = JSON.parse(readFileSync(file, "utf8")) as { output?: { criteria?: CriterionEvidence[] } };
+        return parsed.output?.criteria ?? [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  };
+
+  const gatesRecord = (story: StoryRun, n: number, report: GateReport): StepRecord => ({
+    step: "gates",
+    n,
+    round: story.fixRounds,
+    harness: null,
+    session: null,
+    model: null,
+    startedAt: report.at,
+    // A clock that is set back during a step must not make a record the store refuses.
+    ms: Math.max(0, Math.round(report.durationMs)),
+    usage: null,
+    result: report.ok ? "ok" : `red: ${report.results.filter((r) => !r.ok).map((r) => r.name).join(", ")}`,
+  });
+
+  // ---- starting a story ---------------------------------------------------
+  /** The story's worktree, ready to work in, and the event `started` – or `setup-failed` with the reason. */
+  const setUp = (entry: BacklogEntry): void => {
+    const run = read();
+    const env = stepEnv(run.run, entry.id, 0);
+    say(`${entry.id}: ${entry.title} – setting up`);
+    const made = createStoryWorktree({ root, run, story: { id: entry.id, branch: entry.branch } });
+    if (!made.ok) {
+      apply(entry.id, { type: "setup-failed", detail: made.detail });
+      return;
+    }
+    const left = (detail: string): string => `${detail} (the worktree stays at ${made.worktree})`;
+    const prepared = prepareWorktree({ root, worktree: made.worktree, config, profile, env });
+    if (!prepared.ok) {
+      apply(entry.id, { type: "setup-failed", detail: left(prepared.detail) });
+      return;
+    }
+    const marked = markStarted(made.worktree, entry.id, env);
+    if (!marked.ok) {
+      apply(entry.id, { type: "setup-failed", detail: left(marked.detail) });
+      return;
+    }
+    apply(entry.id, { type: "started", branch: made.branch, worktree: made.worktree, slot: 0 }, {
+      notes: made.renamedTo ? [`an earlier branch '${made.branch}' had work of its own and was renamed to '${made.renamedTo}'`] : [],
+    });
+  };
+
+  /** A story of the backlog enters the run as `planned`. */
+  const register = (entry: BacklogEntry): void => {
+    const planned = newStory(entry);
+    store.update((st) => {
+      st.stories[entry.id] = planned;
+      return st;
+    });
+    store.log({ type: "story", story: entry.id, lane: entry.lane });
+  };
+
+  // ---- one phase of one story ---------------------------------------------
+  const advance = async (id: string): Promise<void> => {
+    const run = read();
+    const story = run.stories[id];
+    const env = stepEnv(run.run, id, story.slot);
+    const deps2 = { adapter, store, config, now, signal };
+
+    switch (story.phase) {
+      case "planned": {
+        const probed = probeBacklog(run.integrationWorktree);
+        const found = probed.ok ? probed.entries.find((e) => e.id === id) : undefined;
+        if (!found) {
+          apply(id, { type: "setup-failed", detail: probed.ok ? `${id} is not ready on ${run.integrationBranch}` : probed.detail });
+          return;
+        }
+        setUp(found);
+        return;
+      }
+
+      case "implementing": {
+        say(`${id}: building (round ${story.fixRounds})`);
+        const result = await runStep(deps2, { step: "implement", run, story });
+        const extra = { record: result.record, notes: leftovers(result) };
+        switch (result.kind) {
+          case "implemented": {
+            const open = result.output.questions.map((q) => `open question (${q.kind}): ${q.question}`);
+            apply(id, { type: "implemented", output: result.output, session: result.session }, { ...extra, notes: [...extra.notes, ...(result.output.result === "ready" ? [] : open)] });
+            return;
+          }
+          case "failed":
+            apply(id, { type: "step-failed", step: "implement", kind: result.failure, detail: result.detail }, extra);
+            return;
+          case "stop":
+            apply(id, null, extra);
+            stopped.halt = { reason: result.reason, detail: result.detail };
+            return;
+        }
+        return;
+      }
+
+      case "verifying": {
+        const n = nextN(story);
+        say(`${id}: running the gates`);
+        const report = await runGates({
+          story,
+          worktree: story.worktree ?? "",
+          base: run.integrationBranch,
+          criteria: criteriaOf(story),
+          env,
+          timeoutMs: run.limits.gateTimeoutMinutes * 60_000,
+          logFile: store.gateLog(id, n),
+          signal,
+          e2e: config.gates.e2e,
+        });
+        if (signal.aborted) {
+          stopped.halt = { reason: "interrupted", detail: "the run was interrupted during the gates" };
+          return;
+        }
+        store.log({ type: "gates", story: id, n, ok: report.ok, results: report.results.map((r) => `${r.name}: ${r.ok ? "ok" : r.summary}`) });
+        apply(id, { type: "gates", report }, { record: gatesRecord(story, n, report) });
+        return;
+      }
+
+      case "reviewing": {
+        // The reviewers come with T09. A story gets here only when `riskFound` raised its lane.
+        const why = story.laneRaised ? `the builder reported a risk the lane did not cover (${story.laneRaised}) and the story needs its reviews` : "the story needs its reviews";
+        apply(id, { type: "step-failed", step: story.pendingReviewers[0] ?? "code-reviewer", kind: "step-failed", detail: `${why} – ${NEEDS_REVIEWS}` });
+        return;
+      }
+
+      case "merging": {
+        const n = nextN(story);
+        say(`${id}: merging into ${run.integrationBranch}`);
+        const worktree = story.worktree ?? "";
+        const merged = await mergeStory({
+          run,
+          story,
+          worktree,
+          criteria: criteriaOf(story),
+          env,
+          gateTimeoutMs: run.limits.gateTimeoutMinutes * 60_000,
+          gateLog: store.gateLog(id, n),
+          e2e: config.gates.e2e,
+          noTracker,
+          signal,
+        });
+        const record: StepRecord = {
+          step: "merge",
+          n,
+          round: story.fixRounds,
+          harness: null,
+          session: null,
+          model: null,
+          startedAt: iso(),
+          ms: merged.ms,
+          usage: null,
+          result: merged.outcome.kind,
+        };
+        store.log({ type: "merge", story: id, n, outcome: merged.outcome.kind });
+        const outcome = merged.outcome;
+        switch (outcome.kind) {
+          case "merged": {
+            apply(id, { type: "merged", commit: outcome.commit }, { record });
+            const removed = removeWorktree(root, worktree);
+            if (!removed.ok) apply(id, null, { notes: [`the worktree ${worktree} stays: ${removed.detail}`] });
+            return;
+          }
+          case "gates":
+            apply(id, { type: "gates", report: outcome.report }, { record });
+            return;
+          case "conflict":
+            apply(id, { type: "step-failed", step: "implement", kind: "step-failed", detail: `merge conflict with ${run.integrationBranch} in: ${outcome.files.join(", ")} (the conflict round comes with T11)` }, { record });
+            return;
+          case "failed":
+            apply(id, { type: "step-failed", step: "implement", kind: "step-failed", detail: outcome.detail }, { record });
+            return;
+          case "integration-red":
+            apply(id, null, { record });
+            stopped.halt = { reason: "integration-red", detail: outcome.detail };
+            return;
+          case "aborted":
+            stopped.halt = { reason: "interrupted", detail: "the run was interrupted during the merge" };
+            return;
+        }
+        return;
+      }
+
+      default:
+        return;
+    }
+  };
+
+  /** A story from where it is to `done` or `blocked`, or until the run has to stop. */
+  const runStory = async (id: string): Promise<void> => {
+    for (;;) {
+      if (stopped.halt) return;
+      if (signal.aborted) {
+        stopped.halt = { reason: "interrupted", detail: "the run was interrupted" };
+        return;
+      }
+      const story = read().stories[id];
+      if (!WORK_PHASES.includes(story.phase)) break;
+      await advance(id);
+    }
+    const end = read().stories[id];
+    store.update((st) => {
+      st.consecutiveBlocked = end.phase === "blocked" ? st.consecutiveBlocked + 1 : 0;
+      return st;
+    });
+    say(end.phase === "done" ? `${id}: done` : `${id}: blocked (${end.blocked?.kind}) – ${end.blocked?.detail}`);
+  };
+
+  // ---- the next story -------------------------------------------------------
+  /** The first story that can start; the ones this version does not build are named once and passed over. */
+  const pickNext = (run: RunState): { entry: BacklogEntry | null; red: string | null } => {
+    const probed = probeBacklog(run.integrationWorktree);
+    if (!probed.ok) return { entry: null, red: `the backlog of ${run.integrationBranch} cannot be read: ${probed.detail}` };
+    for (const entry of probed.entries) {
+      if (run.stories[entry.id] || entry.openDeps.length) continue;
+      if (run.only && !run.only.includes(entry.id)) continue;
+      if (entry.lane !== BUILDS_LANE) {
+        if (!skipped.has(entry.id)) {
+          skipped.add(entry.id);
+          say(`${entry.id}: skipped – lane ${entry.lane}: ${NEEDS_REVIEWS}`);
+          store.log({ type: "skip", story: entry.id, reason: NEEDS_REVIEWS });
+        }
+        continue;
+      }
+      return { entry, red: null };
+    }
+    return { entry: null, red: null };
+  };
+
+  // ---- the loop ---------------------------------------------------------------
+  let reason: { reason: StopReason; detail: string } | null = null;
+  try {
+    try {
+      await adapter.open(root, { KATASTER_ORCHESTRATED: "1", KATASTER_RUN: initial.run });
+    } catch (error) {
+      stopped.halt = { reason: "harness-unavailable", detail: `the harness did not start: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    while (!stopped.halt) {
+      const run = read();
+      // A story that is under way (after `resume`, T13) is finished before a new one starts.
+      const working = Object.values(run.stories).find((s) => WORK_PHASES.includes(s.phase));
+      if (working) {
+        await runStory(working.id);
+        if (stopped.halt) break;
+        continue;
+      }
+      const picked = pickNext(run);
+      const facts: StopFacts = {
+        integrationRed: picked.red,
+        harnessUnavailable: null,
+        interrupted: signal.aborted,
+        usage: run.limits.budgetTokens !== null || run.limits.budgetUsd !== null ? usageOf(run) : null,
+        next: picked.entry ? { id: picked.entry.id, type: picked.entry.type } : null,
+      };
+      const stop = stopReason(run, facts);
+      if (stop || !picked.entry) {
+        reason = stop ?? { reason: "nothing-left", detail: "no story is left that can start" };
+        break;
+      }
+      register(picked.entry);
+      await runStory(picked.entry.id);
+      if (stopped.halt) break;
+    }
+  } finally {
+    await adapter.close();
+  }
+
+  const final = read();
+  const stop = stopped.halt ?? reason;
+  const open = Object.values(final.stories).some((s) => WORK_PHASES.includes(s.phase));
+  const isStopped = open || (stop !== null && ["harness-unavailable", "interrupted", "integration-red"].includes(stop.reason));
+  const result = store.update((st) => {
+    st.status = isStopped ? "stopped" : "finished";
+    st.stop = stop ? { at: iso(), reason: stop.reason, detail: stop.detail } : null;
+    return st;
+  });
+  store.log({ type: "run-end", status: result.status, reason: result.stop?.reason ?? null });
+  return { status: result.status, stop: result.stop, pr: result.pr };
+}

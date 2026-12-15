@@ -20,7 +20,7 @@
  *
  * This module is read by a hook on every tool call: node built-ins only, no YAML, no git.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // KATASTER_STATE_DIR moves the state – for tests only.
@@ -164,6 +164,24 @@ export function runningRun(path = RUN_FILE): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The orchestrator run (`kataster run`) that is `running`, or null: `<state>/orchestrator/<run>/run.json`. A marathon
+ * or an adopt run does not start while one is – both would work on the same stories and the same files.
+ */
+export function runningOrchestratorRun(dir = join(STATE_DIR, "orchestrator")): string | null {
+  let runs: string[];
+  try {
+    runs = readdirSync(dir);
+  } catch {
+    return null;
+  }
+  for (const run of runs.sort()) {
+    const found = runningRun(join(dir, run, "run.json"));
+    if (found) return found;
+  }
+  return null;
 }
 
 /**
