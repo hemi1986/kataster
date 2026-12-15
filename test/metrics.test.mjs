@@ -585,3 +585,76 @@ test("install: the metrics hooks and the script permission are wired", () => {
   assert.ok(settings.permissions.allow.includes("Bash(node .claude/skills/metrics/scripts/*)"));
   assert.ok(existsSync(join(dir, ".claude", "skills", "metrics", "SKILL.md")));
 });
+
+// --------------------------------------------------------------------------
+// Built-in list prices, and cached tokens apart from uncached ones
+// --------------------------------------------------------------------------
+test("model prices: the built-in list covers the current Claude models; a snapshot date is cut, a family name is never guessed", async () => {
+  const { canonicalModel, defaultPrice, DEFAULT_PRICES, PRICES_AS_OF } = await import("../.claude/lib/model-prices.ts");
+  const { costOf, resolvePrice } = await import("../.claude/lib/metrics.ts");
+  assert.match(PRICES_AS_OF, /^\d{4}-\d{2}-\d{2}$/);
+  for (const id of ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]) {
+    const p = DEFAULT_PRICES[id];
+    assert.ok(p, id);
+    // Every class of token has its price, and they keep their order: a cache read is the cheapest, output the dearest.
+    assert.ok(p.cacheRead < p.input && p.input < p.cacheWrite && p.cacheWrite < p.cacheWrite1h && p.cacheWrite1h < p.output, id);
+  }
+  assert.deepEqual(DEFAULT_PRICES["claude-fable-5-2"], { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10, cacheWrite1h: 16 });
+  assert.deepEqual(DEFAULT_PRICES["claude-sonnet-5-5"], { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWrite1h: 4 });
+
+  assert.equal(canonicalModel("claude-haiku-4-5-20251001"), "claude-haiku-4-5");
+  assert.equal(canonicalModel("claude-opus-4-5@20251101"), "claude-opus-4-5");
+  assert.equal(canonicalModel("Claude-Fable-5-2[1m]"), "claude-fable-5-2");
+  assert.equal(defaultPrice("claude-opus-5-5", "anthropic"), DEFAULT_PRICES["claude-opus-5-5"]);
+  assert.equal(defaultPrice("claude-opus-5-5", null), DEFAULT_PRICES["claude-opus-5-5"]);
+  assert.equal(defaultPrice("claude-opus-9", "anthropic"), null, "an unknown version has no price");
+  assert.equal(defaultPrice("claude-opus", null), null);
+  assert.equal(defaultPrice("claude-opus-5-5", "amazon-bedrock"), null, "another provider has a price list of its own");
+  assert.equal(defaultPrice("gpt-x", null), null);
+
+  // The project's price wins, with and without the provider.
+  const own = { input: 1, output: 2 };
+  assert.deepEqual(resolvePrice({ "claude-opus-5-5": own }, "claude-opus-5-5", "anthropic"), { price: own, builtin: false });
+  assert.deepEqual(resolvePrice({ "anthropic/claude-opus-5-5": own }, "claude-opus-5-5", "anthropic"), { price: own, builtin: false });
+  assert.deepEqual(resolvePrice({}, "claude-opus-5-5", "anthropic"), { price: DEFAULT_PRICES["claude-opus-5-5"], builtin: true });
+  assert.deepEqual(resolvePrice({}, "mystery", null), { price: null, builtin: false });
+
+  // 1M of each class on Sonnet 5.5: 2 + 10 + 0.10 + 2.50 for the 5-minute write, and 4 for a 1-hour write.
+  const million = { input: 1e6, output: 1e6, reasoning: 0, cacheRead: 1e6, cacheWrite: 1e6, cacheWrite1h: 0 };
+  assert.ok(Math.abs(costOf(million, DEFAULT_PRICES["claude-sonnet-5-5"]) - 14.6) < 1e-9);
+  assert.ok(Math.abs(costOf({ ...million, cacheWrite1h: 1e6 }, DEFAULT_PRICES["claude-sonnet-5-5"]) - 16.1) < 1e-9);
+});
+
+test("report: a Claude model is priced without metrics.prices, and the tables show cached tokens apart from uncached ones", () => {
+  const dir = reportRepo();
+  write(dir, "docs/stories/metrics/ST-002.json", metricsFile("ST-002", [
+    { ...entry("ST-002", "implementierung", "claude-sonnet-5-5", { input: 100_000, output: 200_000, cacheRead: 20_000_000, cacheWrite: 700_000 }), provider: "anthropic" },
+    { ...entry("ST-002", "verify", "claude-haiku-5-5", { input: 1_000_000 }), provider: "anthropic" },
+  ]));
+  const data = JSON.parse(metrics(dir, ["report", "--json"]).stdout);
+  const st2 = data.stories.find((s) => s.id === "ST-002");
+  // 0.1M × 2 + 0.2M × 10 + 20M × 0.10 + 0.7M × 2.50, and 1M × 0.10 on Haiku
+  assert.ok(Math.abs(st2.own.costUsd - (0.2 + 2 + 2 + 1.75 + 0.1)) < 1e-9, String(st2.own.costUsd));
+  assert.deepEqual(data.unpriced, []);
+  assert.deepEqual(data.listPriced.models, ["claude-haiku-5-5", "claude-sonnet-5-5"]);
+  assert.match(data.listPriced.asOf, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(data.warnings.some((w) => /claude-haiku-5-5: priced at the rate for prompts up to 100,000 tokens/.test(w)));
+  const m = data.sizes.find((s) => s.size === "M");
+  assert.equal(m.meanCached, 20_000_000);
+  assert.equal(m.meanUncached, 2_000_000 + st2.spec.tokens.input);
+
+  const overview = metrics(dir, ["report"]).stdout;
+  assert.match(overview, /\| Story +\| Size +\| Status +\| +Own \| .*\| Uncached \| +Cached \|/);
+  assert.match(overview, /\| ST-002 .*\| +2\.60M \| +20\.00M \|/);
+  assert.match(overview, /Ø uncached \| +Ø cached/);
+  assert.match(overview, /Tokens: \*\*Uncached\*\* = input, cache writes and output; \*\*Cached\*\* = read from the prompt cache\. Cost of claude-haiku-5-5, claude-sonnet-5-5: the API list prices of \d{4}-\d{2}-\d{2}/);
+
+  // The project's own price for the same model replaces the list price, and the note goes with it.
+  const profile = JSON.parse(readFileSync(join(dir, ".claude", "project.json"), "utf8"));
+  profile.metrics.prices["claude-sonnet-5-5"] = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  profile.metrics.prices["claude-haiku-5-5"] = { input: 0, output: 0 };
+  write(dir, ".claude/project.json", JSON.stringify(profile, null, 2));
+  const own = JSON.parse(metrics(dir, ["report", "--json"]).stdout);
+  assert.equal(own.stories.find((s) => s.id === "ST-002").own.costUsd, 0);
+  assert.deepEqual(own.listPriced.models, []);
+});

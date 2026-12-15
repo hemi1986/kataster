@@ -1,5 +1,123 @@
 # Changelog
 
+## Unreleased
+
+What a real marathon over three stories showed: 15 to 43 million tokens and 40 to 55 minutes per story, a fix pass
+for every story, and stories that grew past their scope.
+
+**Triage: a minor is noted, not fixed.** "Every finding is fixed in its story" sent every minor and every question
+to a worker, so every story had a fix pass and one of them grew from "load the missing files" to a lock, a
+cross-device copy and atomic placement.
+
+- A worker gets blockers, majors, merge blockers and the minors a reviewer marks `fix now` in the severity cell of
+  its review file (`minor · fix now`). `marathon-state.ts review` counts the mark from the file, as it counts the
+  `merge-blocker: <kind>` tags.
+- Every other minor is noted: `review` keeps its text and the run's summary lists it under *Minors noted, not
+  fixed*. A question is an open question (product or domain) or a `notes` line. Neither starts a pass.
+- The reviewers choose the severity for that: wrong behaviour on some input is at least a major, a question whose
+  answer is defensible and needs a code change now is filed as a finding. The merge-blocker rules are unchanged.
+- `review --skip` is gone – the mark is the reviewer's, not the orchestrator's. A state with `skip` is still read.
+- `/implement` uses the same rule in step 6.
+
+**A story is escalated when the same finding survives its fix pass – not when a re-review finds a new one.** In the
+real run a re-review found a new merge blocker of the same kind (`realpath` instead of `resolve`); the story was
+escalated at once, although the fix was small and clear.
+
+- In a re-review a reviewer writes `still open` into the row of a finding the fix pass was to fix and did not.
+  `marathon-state.ts review` counts the mark; one marked row escalates the story.
+- A finding without the mark is new and gets one more pass. A story has two fix passes at most; a round that still
+  needs one after them escalates it. `claim --continue` refuses a pass the reviews do not give.
+- This replaces "`not accepted` twice": a second `not accepted` for a new gap gets the second pass.
+
+**The lane belongs to the spec.** Which reviewers a story got was picked from its diff – in a marathon by the
+orchestrator, which reviewed a catalog task like a command.
+
+- A story's lane is read from its `type` and `risk` (`lib/lane.ts`): **fast** – `chore`/`task` with `risk: low`, no
+  review; **light** – `chore`/`task` with any other risk and `domain` with `risk: low`: the code reviewer alone, the
+  scenario ↔ test traceability of `check-scenarios.ts` in place of the acceptance tester; **full** – everything
+  else, both reviewers. A missing `risk` counts as `medium`; a research-gate label (`security`, `auth`, …) outranks
+  `low`. `tech-task` and `spike` stay in the full lane.
+- The context pack prints the lane (`## Lane`), `marathon-plan.ts` and `claim` show it, `marathon-state.ts lane
+  ST-NNN` names the reviewers to start, and `merge-check` / `result … merged` refuse a merge without the lane's
+  reviews – in the light lane also a scenario without its test. The full lane now needs the code reviewer as well.
+- A lane only goes up: a worker that finds its change touching authorization, input handling, a migration or
+  security headers reports `riskFound`, and `lane` raises the story to the full lane.
+- The spec linter warns about a story that is still being written without a `risk`, and about `risk: low` next to a
+  gate label. `/review-stories` shows risk and lane when the user approves.
+- The diff-picked light lane (acceptance tester only) and `/implement --fast` are gone.
+
+**Batches: one worker for a chain of low-risk stories.** A feature cut into many small stories that depend on each
+other paid the fixed cost of a worker, a review and a verify for each of them.
+
+- `marathon-state.ts claim` takes the `ready` fast- and light-lane stories that depend on the claimed story in a
+  chain along as a **batch** – at most 4, `start-run --max-batch <n>` (1 turns it off). `marathon-plan.ts` shows
+  it. A story in the full lane is always built alone.
+- One worker builds the batch on the lead's branch (`worker.ts start|report … --batch`, `implement/BATCH.md`); one
+  review file, one verify and one merge for all (`marathon/BATCH.md`). `result … merged` records every story, the
+  summary lists each one.
+- Each story keeps its trace: tests are titled `ST-NNN: <scenario title>` and commits start with the ID of their
+  own story; the report and the merge gate check the scenario ↔ test traceability of every story of the batch.
+- A worker may leave the last stories of a batch out (`left` in its report, the stories untouched); `lane` cuts
+  the claim to what was built and the rest goes back into the plan.
+- For this, a story may become `in-progress` while a dependency is `in-progress` in the same checkout with nothing
+  left to build. `done` still needs every dependency `done`.
+
+**verify: a failed test file is retried on its own.** A flaky timing test made each verify two or three full runs
+of the suite.
+
+- `verify.ts` runs each failed test file once more, alone. All green → the step is green and the run says
+  `flaky: <file>`; red again → red, as before. The suite itself never runs a second time.
+- The command for one file is `commands.testFile` in `.claude/project.json` (`"npx vitest run {file}"`), else
+  derived from the test command where the tool takes a file (`npm test -- <file>`, `pnpm test <file>`, `vitest`,
+  `jest`, `pytest`). Nothing is retried when more than five files failed, when the failed files cannot be read from
+  the output, or when there is no such command; a derived retry counts only when its output names the file.
+- Flaky files are kept in `last-verify.json` (`flaky`), appear in the worker's report (`verify.flaky`), are logged
+  to `docs/stories/metrics/flaky.jsonl` and listed by `story-metrics.ts report` with how often and when last.
+
+**The worker's report is read, not copied.** The orchestrator copied the worker's decisions by hand into the
+details file of every merge and every escalation.
+
+- `marathon-state.ts merge-check`, `result` and `escalate` read the worker's decisions from the report
+  `worker.ts report` kept – for `escalate` and `result … failed` its open questions as well. A `WORKER` line says
+  what was taken. `--details` holds only what the orchestrator adds; an old file that repeats the worker's entries
+  still works, nothing is taken twice.
+- A fix pass no longer loses what the first pass decided: the kept report carries the decisions, new terms and ADR
+  proposals of the story's earlier passes. `merge-check` prints them as `NEW-TERM` and `ADR` lines for the
+  bookkeeping after the merge.
+- `escalate` after a `blocked` or `returned-to-review` report needs no details file.
+
+**A feature is approved in one call.** 29 stories of one feature meant 29 status calls, 29 backlog renders and, in
+a session that asks, 29 confirmations.
+
+- `story-status.ts --feature <slug> ready` moves every story of the feature that is in `ready-for-human-review`
+  to `ready` and renders the backlog once. Each story passes the same checks as alone; a refused one stays and is
+  named, the others move. `--feature <slug> ready-for-human-review` does the same for the linter gate.
+- `--check` changes nothing and lists the stories that would move with type, risk and lane – the table the user
+  approves. `/review-stories` asks once.
+- Only these two steps take `--feature`: `in-progress` and `done` stay one story at a time.
+
+**Cost is no longer "unknown" for Claude models.** Without `metrics.prices` every cost showed `–`, and a single
+token sum hid that most of a 40-million-token story is cache reads.
+
+- The report prices the Claude models from a built-in list (`lib/model-prices.ts`): Fable, Mythos, Opus, Sonnet
+  and Haiku with their prices for input, output, cache reads and 5-minute and 1-hour cache writes, as published on
+  2026-12-14. `metrics.prices` in `.claude/project.json` still wins, per model. The report names the models it
+  priced from the list – it is the API list price, not what a subscription bills.
+- `--budget-usd` of a marathon works out of the box for these models.
+- Not modelled: fast mode, the Batch API, US-only inference, and the higher rate of Claude Haiku 5.5 for prompts
+  over 100,000 tokens (the report warns when it priced that model). A model of another provider, and a version
+  that is not in the list, still needs its price in `metrics.prices`.
+- The stories, features, session and size tables show `Uncached` (input, cache writes, output) and `Cached` (cache
+  reads) tokens in two columns instead of one sum; the run summary's total does the same. `report --json` gains
+  `listPriced`, and `meanUncached` / `meanCached` per size.
+
+**Upgrade.** A `chore` or `task` without `risk` used to run without a review and is now reviewed by the code
+reviewer (light lane): set `risk: low` on the ones that should stay fast. `risk: high` still asks for a research
+source, so the lane for "reviewed, no research" is `medium` or no `risk` at all. `/implement --fast` is gone – the
+lane comes from the story. `kataster upgrade` replaces the `AGENTS.md` block (the "fast lane" remark left it) and
+brings `docs/workflow.md` as a new template to compare. For a test runner Kataster cannot derive a one-file command
+for, set `commands.testFile` (`"<command> {file}"`) – without it a red test step is not retried.
+
 ## 0.13.1 – 2026-12-13
 
 A patch release: a marathon no longer runs the full `verify.ts` again after a merge that changed no code. Nothing to

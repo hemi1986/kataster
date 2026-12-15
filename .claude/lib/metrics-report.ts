@@ -12,8 +12,10 @@
  */
 import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
+import { flakySummary, readFlaky } from "./flaky.ts";
 import type { Entry, PriceTable, ReviewRecord, Tokens } from "./metrics.ts";
-import { addTokens, costOf, featureSlug, isStoryTarget, loadPrices, metricsFiles, PHASES, priceFor, readMetricsFile, totalTokens, UNASSIGNED, UNASSIGNED_POT_SINCE, zeroTokens } from "./metrics.ts";
+import { addTokens, cachedTokens, costOf, featureSlug, isStoryTarget, loadPrices, metricsFiles, PHASES, readMetricsFile, resolvePrice, totalTokens, uncachedTokens, UNASSIGNED, UNASSIGNED_POT_SINCE, zeroTokens } from "./metrics.ts";
+import { canonicalModel, PRICES_AS_OF, TIERED } from "./model-prices.ts";
 
 export interface Sum {
   tokens: Tokens;
@@ -45,12 +47,20 @@ function addSum(a: Sum, b: Sum, factor = 1): Sum {
   };
 }
 
-function sumEntries(entries: Entry[], prices: PriceTable, unpriced: Set<string>): Sum {
+/** Models without a price, and models priced from the built-in list – collected while entries are summed. */
+interface Priced {
+  unpriced: Set<string>;
+  builtin: Set<string>;
+}
+
+function sumEntries(entries: Entry[], prices: PriceTable, priced: Priced): Sum {
   let s = zeroSum();
   const passes = new Set<string>();
   for (const x of entries) {
-    const cost = costOf(x.tokens, priceFor(prices, x.model, x.provider));
-    if (cost === null) unpriced.add(x.provider && x.model ? `${x.provider}/${x.model}` : x.model ?? "?");
+    const { price, builtin } = resolvePrice(prices, x.model, x.provider);
+    const cost = costOf(x.tokens, price);
+    if (cost === null) priced.unpriced.add(x.provider && x.model ? `${x.provider}/${x.model}` : x.model ?? "?");
+    else if (builtin && x.model && totalTokens(x.tokens) > 0) priced.builtin.add(canonicalModel(x.model));
     passes.add(x.phase === UNASSIGNED ? x.key : x.key.split("|").slice(0, 6).join("|"));
     s = addSum(s, { tokens: x.tokens, costUsd: cost, agentMs: x.agentMs, userWaitMs: x.userWaitMs, entries: 1, passes: 0 });
   }
@@ -124,9 +134,13 @@ export interface ReportData {
   orphan: Sum;
   /** The same, per session: one row per run, oldest first. */
   pots: { run: string; harness: string; start: string; end: string; sum: Sum }[];
-  sizes: { size: string; stories: number; meanCost: number | null; medianCost: number | null; meanTokens: number; meanAgentMs: number }[];
-  /** Models that have no price in `metrics.prices` – their cost is unknown. */
+  sizes: { size: string; stories: number; meanCost: number | null; medianCost: number | null; meanTokens: number; meanUncached: number; meanCached: number; meanAgentMs: number }[];
+  /** Models that have no price in `metrics.prices` and none in the built-in list – their cost is unknown. */
   unpriced: string[];
+  /** Models priced from the built-in list (`lib/model-prices.ts`), and the day that list is from. */
+  listPriced: { models: string[]; asOf: string };
+  /** Test files `verify.ts` found flaky (failed in the suite, green on their own), the most frequent first. */
+  flaky: { file: string; times: number; last: string }[];
   warnings: string[];
 }
 
@@ -137,7 +151,7 @@ const phaseRank = (p: string): number => {
   return PHASES.length + 1;
 };
 
-function byPhase(entries: Entry[], prices: PriceTable, unpriced: Set<string>): { phase: string; sum: Sum; models: string[] }[] {
+function byPhase(entries: Entry[], prices: PriceTable, unpriced: Priced): { phase: string; sum: Sum; models: string[] }[] {
   const groups = new Map<string, Entry[]>();
   for (const x of entries) groups.set(x.phase, [...(groups.get(x.phase) ?? []), x]);
   return [...groups.entries()]
@@ -192,7 +206,7 @@ export function buildReport(opts: ReportOptions): ReportData {
   opts.extra?.entries.forEach(add);
   for (const { target, review } of opts.extra?.reviews ?? []) addReview(target, review);
   const stories = storyInfos();
-  const unpriced = new Set<string>();
+  const unpriced: Priced = { unpriced: new Set<string>(), builtin: new Set<string>() };
 
   const features: ReportData["features"] = [];
   for (const [target, list] of byTarget) {
@@ -244,11 +258,15 @@ export function buildReport(opts: ReportOptions): ReportData {
       meanCost: known && known.length ? mean(known) : null,
       medianCost: known && known.length ? (known.length % 2 ? known[(known.length - 1) / 2] : (known[known.length / 2 - 1] + known[known.length / 2]) / 2) : null,
       meanTokens: mean(rows.map((r) => totalTokens(r.total.tokens))),
+      meanUncached: mean(rows.map((r) => uncachedTokens(r.total.tokens))),
+      meanCached: mean(rows.map((r) => cachedTokens(r.total.tokens))),
       meanAgentMs: mean(rows.map((r) => r.total.agentMs)),
     };
   }).filter((s) => s.stories > 0);
 
-  if (unpriced.size) warnings.push(`no price in metrics.prices for: ${[...unpriced].sort().join(", ")} – their cost shows as –`);
+  if (unpriced.unpriced.size) warnings.push(`no price for: ${[...unpriced.unpriced].sort().join(", ")} – their cost shows as –; add them to metrics.prices in .claude/project.json`);
+  const tiered = [...unpriced.builtin].filter((x) => TIERED.has(x));
+  if (tiered.length) warnings.push(`${tiered.join(", ")}: priced at the rate for prompts up to 100,000 tokens – a longer prompt costs more, and an entry does not say which it was`);
   // Entries written before the session pot existed: the work of every stream between its phases sat on the story marked last.
   const oldRule = storyRows.reduce((k, r) => k + (byTarget.get(r.id) ?? []).filter((x) => x.phase === UNASSIGNED && x.recorded.slice(0, 10) < UNASSIGNED_POT_SINCE).length, 0);
   if (oldRule) warnings.push(`${oldRule} unassigned ${oldRule === 1 ? "entry was" : "entries were"} recorded before ${UNASSIGNED_POT_SINCE}, when the pot of a whole session went to the story marked last – those stories carry work of other stories. From then on only a worker's work between its phases stays on its story; the rest is in the session pots (unassigned.json)`);
@@ -267,7 +285,9 @@ export function buildReport(opts: ReportOptions): ReportData {
     featureOut = features.filter((f) => f.feature === opts.feature);
     storyOut = storyRows.filter((r) => r.info?.feature === opts.feature);
   }
-  return { since: opts.since ?? null, stories: storyOut, features: featureOut, orphan, pots, sizes, unpriced: [...unpriced].sort(), warnings };
+  const flaky = flakySummary(readFlaky(d.ROOT), since);
+  const listPriced = { models: [...unpriced.builtin].sort(), asOf: PRICES_AS_OF };
+  return { since: opts.since ?? null, stories: storyOut, features: featureOut, orphan, pots, sizes, unpriced: [...unpriced.unpriced].sort(), listPriced, flaky, warnings };
 }
 
 // --------------------------------------------------------------------------
@@ -296,6 +316,16 @@ function table(head: string[], rows: string[][], right = new Set<number>()): str
 }
 
 const tokenCells = (s: Sum): string[] => [n(s.tokens.input), n(s.tokens.output), n(s.tokens.cacheRead), n(s.tokens.cacheWrite)];
+/** Uncached and cached tokens, as two cells: a sum of both says little – the cached ones cost a fraction. */
+const splitCells = (t: Tokens): string[] => [n(uncachedTokens(t)), n(cachedTokens(t))];
+const SPLIT_HEAD = ["Uncached", "Cached"];
+/** What the two token columns hold, and whose prices the cost columns use. */
+export function tokenLegend(r: Pick<ReportData, "listPriced">): string {
+  const prices = r.listPriced.models.length
+    ? ` Cost of ${r.listPriced.models.join(", ")}: the API list prices of ${r.listPriced.asOf} – not what a subscription or a negotiated rate bills; \`metrics.prices\` in \`.claude/project.json\` overrides a model.`
+    : "";
+  return `Tokens: **Uncached** = input, cache writes and output; **Cached** = read from the prompt cache.${prices}`;
+}
 
 function phaseTable(phases: { phase: string; sum: Sum; models: string[] }[], extra: { label: string; sum: Sum }[] = []): string {
   const rows = phases.map((p) => [p.phase, String(p.sum.passes), p.models.join(", ") || "–", ...tokenCells(p.sum), usd(p.sum.costUsd), duration(p.sum.agentMs), duration(p.sum.userWaitMs)]);
@@ -309,12 +339,12 @@ export function storiesTable(rows: ReportData["stories"]): string {
   const legacy = rows.some((s) => s.unassigned.entries > 0);
   const cells = (s: ReportData["stories"][number]): string[] => [
     s.id, s.info?.size ?? "–", s.info?.status ?? "?", usd(s.own.costUsd), ...(legacy ? [usd(s.unassigned.costUsd)] : []), usd(s.spec.costUsd), usd(s.total.costUsd),
-    n(totalTokens(s.total.tokens)), duration(s.total.agentMs), duration(s.total.userWaitMs),
+    ...splitCells(s.total.tokens), duration(s.total.agentMs), duration(s.total.userWaitMs),
   ];
   return table(
-    ["Story", "Size", "Status", "Own", ...(legacy ? ["Unassigned"] : []), "Spec share", "Total", "Tokens", "Agent", "Wait"],
+    ["Story", "Size", "Status", "Own", ...(legacy ? ["Unassigned"] : []), "Spec share", "Total", ...SPLIT_HEAD, "Agent", "Wait"],
     rows.map(cells),
-    new Set(legacy ? [3, 4, 5, 6, 7, 8, 9] : [3, 4, 5, 6, 7, 8]),
+    new Set(legacy ? [3, 4, 5, 6, 7, 8, 9, 10] : [3, 4, 5, 6, 7, 8, 9]),
   );
 }
 
@@ -356,9 +386,9 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
       out.push("## Features (spec cost)", "");
       out.push(
         table(
-          ["Feature", "Stories", "Key", "Cost", "Tokens", "Agent", "Wait"],
-          r.features.map((f) => [`feature:${f.feature}`, String(f.shares.length), f.key, usd(f.sum.costUsd), n(totalTokens(f.sum.tokens)), duration(f.sum.agentMs), duration(f.sum.userWaitMs)]),
-          new Set([1, 3, 4, 5, 6]),
+          ["Feature", "Stories", "Key", "Cost", ...SPLIT_HEAD, "Agent", "Wait"],
+          r.features.map((f) => [`feature:${f.feature}`, String(f.shares.length), f.key, usd(f.sum.costUsd), ...splitCells(f.sum.tokens), duration(f.sum.agentMs), duration(f.sum.userWaitMs)]),
+          new Set([1, 3, 4, 5, 6, 7]),
         ),
         "",
       );
@@ -385,12 +415,12 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
         "Work of a session that no story's phase covers – talking to the user, planning, bookkeeping between two stories. It counts for no story.",
         "",
         table(
-          ["Session", "Harness", "From", "To", "Cost", "Tokens", "Agent", "Wait"],
+          ["Session", "Harness", "From", "To", "Cost", ...SPLIT_HEAD, "Agent", "Wait"],
           [
-            ...r.pots.map((p) => [p.run, p.harness, p.start.slice(0, 16).replace("T", " "), p.end.slice(0, 16).replace("T", " "), usd(p.sum.costUsd), n(totalTokens(p.sum.tokens)), duration(p.sum.agentMs), duration(p.sum.userWaitMs)]),
-            ...(r.pots.length > 1 ? [["total", "", "", "", usd(r.orphan.costUsd), n(totalTokens(r.orphan.tokens)), duration(r.orphan.agentMs), duration(r.orphan.userWaitMs)]] : []),
+            ...r.pots.map((p) => [p.run, p.harness, p.start.slice(0, 16).replace("T", " "), p.end.slice(0, 16).replace("T", " "), usd(p.sum.costUsd), ...splitCells(p.sum.tokens), duration(p.sum.agentMs), duration(p.sum.userWaitMs)]),
+            ...(r.pots.length > 1 ? [["total", "", "", "", usd(r.orphan.costUsd), ...splitCells(r.orphan.tokens), duration(r.orphan.agentMs), duration(r.orphan.userWaitMs)]] : []),
           ],
-          new Set([4, 5, 6, 7]),
+          new Set([4, 5, 6, 7, 8]),
         ),
         "",
       );
@@ -399,14 +429,25 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
       out.push("## Size vs. actual", "");
       out.push(
         table(
-          ["Size", "Stories", "Ø cost", "Median cost", "Ø tokens", "Ø agent time"],
-          r.sizes.map((s) => [s.size, String(s.stories), usd(s.meanCost), usd(s.medianCost), n(s.meanTokens), duration(s.meanAgentMs)]),
-          new Set([1, 2, 3, 4, 5]),
+          ["Size", "Stories", "Ø cost", "Median cost", "Ø uncached", "Ø cached", "Ø agent time"],
+          r.sizes.map((s) => [s.size, String(s.stories), usd(s.meanCost), usd(s.medianCost), n(s.meanUncached), n(s.meanCached), duration(s.meanAgentMs)]),
+          new Set([1, 2, 3, 4, 5, 6]),
         ),
         "",
       );
     }
     if (!r.stories.length && !r.features.length && !r.orphan.entries) out.push("No metrics yet – `docs/stories/metrics/` is empty.", "");
+    else out.push(tokenLegend(r), "");
+  }
+  if (!opts.story && !opts.feature && r.flaky.length) {
+    out.push(
+      "## Flaky tests",
+      "",
+      "Failed in a `verify.ts` run and were green on their own. Each one costs every run a retry – and hides a real failure the day it is one.",
+      "",
+      table(["Test file", "Times", "Last"], r.flaky.map((x) => [x.file, String(x.times), x.last.slice(0, 10)]), new Set([1])),
+      "",
+    );
   }
   if (r.warnings.length) out.push("## Warnings", "", ...r.warnings.map((w) => `- ${w}`), "");
   return out.join("\n");

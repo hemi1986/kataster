@@ -5,12 +5,13 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { marathonStateErrors } from "../.claude/lib/engineering.ts";
+import { marathonStateErrors, planBatch } from "../.claude/lib/engineering.ts";
 import {
   acquireLock, applyClaim, applyContinue, applyEscalate, applyFailed, applyFinish, applyMerged, applyRelease, applyResume, applyReview, claimFacts,
   MarathonError, mergeErrors, mergeSuspects, newRun, nextStep, orphanAction, parseDetails, renderSummary, reviewNext, runCounts, runName, stopReason,
-  withStateLock, writeMarathonState,
+  withStateLock, withWorkerBooks, workerBooks, writeMarathonState,
 } from "../.claude/lib/marathon.ts";
+import { carryReports } from "../.claude/lib/lease.ts";
 import { parseJsonc } from "../src/util.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,6 +22,7 @@ const yamlSource = resolve(root, ".claude", "node_modules", "yaml");
 const T0 = "2026-11-26T12:00:00.000Z";
 const T1 = "2026-11-26T12:30:00.000Z";
 const T2 = "2026-11-26T13:00:00.000Z";
+const T3 = "2026-11-26T13:30:00.000Z";
 const BRANCH = "marathon/2026-11-26";
 
 // --------------------------------------------------------------------------
@@ -35,7 +37,7 @@ const review = (agent, verdict, counts = {}) => ({ agent, verdict, blocker: 0, m
 test("newRun: a valid state with the default limits", () => {
   const state = run();
   assert.deepEqual(marathonStateErrors(state), []);
-  assert.deepEqual(state.limits, { maxStories: 6, maxFailures: 3, gateFoundation: true, budgetTokens: null, budgetUsd: null });
+  assert.deepEqual(state.limits, { maxStories: 6, maxFailures: 3, gateFoundation: true, budgetTokens: null, budgetUsd: null, maxBatch: 4 });
   assert.equal(state.status, "running");
 });
 
@@ -160,12 +162,12 @@ test("nextStep: the story in hand comes before every limit", () => {
 test("reviews: blockers send the worker back; the acceptance stands, so the merge follows the fixes", () => {
   let state = claimed(run());
   let r = applyReview(state, "ST-001", review("code-reviewer", "fix-blockers-first", { blocker: 1, minor: 2 }), T1);
-  assert.deepEqual(r.next, { action: "fixes", then: "merge", fix: "findings", again: [], reason: null, notAccepted: 0, round: { blocker: 1, major: 0, minor: 2, question: 0, mergeBlocker: 0, skip: 0 } });
+  assert.deepEqual(r.next, { action: "fixes", then: "merge", fix: "findings", again: [], reason: null, stillOpen: 0, fixPasses: 0, round: { blocker: 1, major: 0, minor: 2, question: 0, mergeBlocker: 0, fixNow: 0 } });
   r = applyReview(r.state, "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1 }), T1);
   assert.equal(r.next.action, "fixes", "the round is judged as a whole – the code review still needs fixes");
   assert.equal(r.next.then, "merge");
   assert.equal(r.state.claims["ST-001"].phase, "review");
-  assert.deepEqual(r.next.round, { blocker: 1, major: 0, minor: 3, question: 0, mergeBlocker: 0, skip: 0 });
+  assert.deepEqual(r.next.round, { blocker: 1, major: 0, minor: 3, question: 0, mergeBlocker: 0, fixNow: 0 });
 
   // The fixes pass starts a new round: with nothing recorded in it, nothing is left to fix.
   state = applyContinue(r.state, "ST-001", T2);
@@ -174,19 +176,42 @@ test("reviews: blockers send the worker back; the acceptance stands, so the merg
   assert.equal(state.claims["ST-001"].reviews.length, 2, "earlier rounds stay on the claim");
 });
 
-test("reviews: 'not accepted' is fixed once and re-reviewed; the second one escalates", () => {
+test("escalation: the same finding surviving its fix pass escalates; a new one gets one more pass – two fix passes at most", () => {
   let r = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "not-accepted", { blocker: 2 }), T1);
-  assert.deepEqual([r.next.action, r.next.then, r.next.notAccepted], ["fixes", "acceptance", 1]);
+  assert.deepEqual([r.next.action, r.next.then, r.next.fixPasses], ["fixes", "acceptance", 0]);
 
   const second = applyContinue(r.state, "ST-001", T2);
+  assert.equal(second.claims["ST-001"].fixPasses, 1);
   const accepted = applyReview(second, "ST-001", review("acceptance-tester", "accepted"), T2);
   assert.equal(accepted.next.action, "merge");
   assert.equal(accepted.state.claims["ST-001"].phase, "merge");
 
-  r = applyReview(second, "ST-001", review("acceptance-tester", "not-accepted", { blocker: 1 }), T2);
-  assert.deepEqual([r.next.action, r.next.notAccepted], ["escalate", 2]);
-  const escalated = applyEscalate(r.state, "ST-001", "not accepted twice: the reminder is never sent", none, T2);
+  // The re-review marks a finding `still open`: the fix pass did not fix it → the user decides.
+  r = applyReview(second, "ST-001", review("acceptance-tester", "not-accepted", { blocker: 1, stillOpen: 1 }), T2);
+  assert.deepEqual([r.next.action, r.next.reason, r.next.stillOpen], ["escalate", "still-open", 1]);
+  assert.throws(() => applyContinue(r.state, "ST-001", T3), /ST-001 gets no further fix pass – 1 finding\(s\) are still open after the fix pass that was to fix them: escalate ST-001/);
+  const escalated = applyEscalate(r.state, "ST-001", "still open: the reminder is never sent", none, T2);
   assert.equal(escalated.escalations[0].reviews.length, 2, "the reviews travel with the escalation");
+
+  // The re-review finds something new: one more pass – the second and last.
+  r = applyReview(second, "ST-001", review("acceptance-tester", "not-accepted", { blocker: 1 }), T2);
+  assert.deepEqual([r.next.action, r.next.then, r.next.fixPasses], ["fixes", "acceptance", 1]);
+  const third = applyContinue(r.state, "ST-001", T3);
+  assert.equal(third.claims["ST-001"].fixPasses, 2);
+  assert.equal(applyReview(third, "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1, fixNow: 1 }), T3).next.action, "merge", "no third pass for a minor either");
+  r = applyReview(third, "ST-001", review("acceptance-tester", "not-accepted", { major: 1 }), T3);
+  assert.deepEqual([r.next.action, r.next.reason], ["escalate", "fix-passes"]);
+  assert.match(mergeErrors(r.state, "ST-001", r.state.claims["ST-001"], {
+    current: BRANCH, dirty: [], storyStatus: "done", branchExists: true, branchMerged: true,
+    verify: { branch: BRANCH, ok: true, commit: "abc", dirty: false, failed: [] }, verifyCoversMerge: true, changedSinceVerify: [],
+  }, none).join("\n"), /the story has had its 2 fix passes and the reviews still leave findings for a worker – the story is escalated, not merged/);
+  assert.deepEqual(marathonStateErrors(third), []);
+  assert.match(marathonStateErrors({ ...third, claims: { "ST-001": { ...third.claims["ST-001"], fixPasses: -1 } } }).join("\n"), /fixPasses must be a whole number/);
+
+  // `still open` in a first review means nothing: nobody had a pass to fix it yet. A pass that only went on with a
+  // cut-off one is no fix pass.
+  assert.equal(applyReview(claimed(run()), "ST-001", review("code-reviewer", "fix-blockers-first", { blocker: 1, stillOpen: 1 }), T1).next.action, "fixes");
+  assert.equal(applyContinue(claimed(run()), "ST-001", T1).claims["ST-001"].fixPasses, undefined);
 });
 
 test("reviews: a clean round goes to the merge", () => {
@@ -196,9 +221,14 @@ test("reviews: a clean round goes to the merge", () => {
   assert.throws(() => applyReview(claimed(run()), "ST-001", review("acceptance-tester", "fine"), T1), /'fine' is not a verdict/);
 });
 
-test("reviews: a minors-only round gets one fix pass, then the merge without a second review", () => {
-  let r = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("code-reviewer", "ready-to-merge", { minor: 2 }), T1);
-  assert.deepEqual([r.next.action, r.next.then, r.next.fix, r.next.again], ["fixes", "merge", "minor", []]);
+test("triage: a minor starts no pass – only one the reviewer marked `fix now` does, once, without a second review", () => {
+  // Minors without the mark are noted for the user: the round goes to the merge.
+  const plain = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("code-reviewer", "ready-to-merge", { minor: 3 }), T1);
+  assert.deepEqual([plain.next.action, plain.next.fix, plain.next.round.fixNow], ["merge", null, 0]);
+  assert.equal(plain.state.claims["ST-001"].phase, "merge");
+
+  let r = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("code-reviewer", "ready-to-merge", { minor: 3, fixNow: 1 }), T1);
+  assert.deepEqual([r.next.action, r.next.then, r.next.fix, r.next.again, r.next.round.fixNow], ["fixes", "merge", "minor", [], 1]);
   r = applyReview(r.state, "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1 }), T1);
   assert.deepEqual([r.next.action, r.next.then, r.next.fix], ["fixes", "merge", "minor"]);
   assert.equal(r.state.claims["ST-001"].phase, "review");
@@ -207,68 +237,73 @@ test("reviews: a minors-only round gets one fix pass, then the merge without a s
   const fixed = applyContinue(r.state, "ST-001", T2);
   assert.equal(fixed.claims["ST-001"].minorPass, true);
   assert.equal(reviewNext(fixed.claims["ST-001"]).action, "merge");
-  // A review nobody asked for that finds minors again does not start a second pass – the merge follows.
-  const extra = applyReview(fixed, "ST-001", review("code-reviewer", "ready-to-merge", { minor: 1 }), T2);
+  // A review nobody asked for that marks a minor again does not start a second pass – the merge follows.
+  const extra = applyReview(fixed, "ST-001", review("code-reviewer", "ready-to-merge", { minor: 1, fixNow: 1 }), T2);
   assert.equal(extra.next.action, "merge");
-  // A blocker still sends the worker back, minor pass or not.
-  assert.equal(applyReview(fixed, "ST-001", review("code-reviewer", "fix-blockers-first", { blocker: 1 }), T2).next.action, "fixes");
+  // A blocker still sends the worker back, minor pass or not; the round's `fix now` minors ride along.
+  const blocker = applyReview(fixed, "ST-001", review("code-reviewer", "fix-blockers-first", { blocker: 1, minor: 2, fixNow: 2 }), T2);
+  assert.deepEqual([blocker.next.action, blocker.next.fix, blocker.next.round.fixNow], ["fixes", "findings", 2]);
+  // More marked than reported cannot be: the mark counts at most the review's minors.
+  assert.equal(applyReview(claimed(run()), "ST-001", review("code-reviewer", "ready-to-merge", { minor: 1, fixNow: 4 }), T1).next.round.fixNow, 1);
 });
 
-test("reviews: a questions-only round gets the fix pass; skipped minors and product questions do not", () => {
-  const q = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "accepted-with-remarks", { question: 2 }), T1);
-  assert.deepEqual([q.next.action, q.next.then, q.next.fix], ["fixes", "merge", "minor"]);
-
-  // One question decided, one a real product decision: the decided one still needs its pass.
-  const one = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "accepted-with-remarks", { question: 2, skip: 1 }), T1);
-  assert.deepEqual([one.next.action, one.next.round.skip], ["fixes", 1]);
-  // Everything skipped: nothing left for a worker.
-  const all = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1, question: 1, skip: 2 }), T1);
-  assert.deepEqual([all.next.action, all.next.round.skip], ["merge", 2]);
-  assert.deepEqual(marathonStateErrors(all.state), []);
+test("triage: a question starts no pass, and a state from before the triage (with `skip`) is still read", () => {
+  const q = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "accepted-with-remarks", { question: 2, minor: 1 }), T1);
+  assert.deepEqual([q.next.action, q.next.fix], ["merge", null]);
+  const old = applyReview(claimed(run()), "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1, question: 1, skip: 2 }), T1);
+  assert.equal(old.next.action, "merge");
+  assert.deepEqual(marathonStateErrors(old.state), []);
+  const noted = applyReview(claimed(run()), "ST-001", review("code-reviewer", "ready-to-merge", { minor: 2, fixNow: 1, noted: ["src/a.ts:3 · a helper named `tmp`"] }), T1);
+  assert.deepEqual(marathonStateErrors(noted.state), []);
+  assert.match(marathonStateErrors({ ...noted.state, claims: { "ST-001": { ...noted.state.claims["ST-001"], reviews: [{ ...noted.state.claims["ST-001"].reviews[0], noted: [3] }] } } }).join("\n"), /every review needs/);
 });
 
-test("merge gate: a round waiting for its fix pass, a skipped minor without a reason, a technical open question", () => {
+test("merge gate: a round waiting for its fix pass, a technical open question; noted minors are in the summary", () => {
   const green = {
     current: BRANCH, dirty: [], storyStatus: "done", branchExists: true, branchMerged: true,
     verify: { branch: BRANCH, ok: true, commit: "abc", dirty: false, failed: [] }, verifyCoversMerge: true, changedSinceVerify: [],
   };
-  const pending = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 1 }), T1).state;
-  assert.match(mergeErrors(pending, "ST-001", pending.claims["ST-001"], green, none).join("\n"), /one fix pass with all of them first: claim ST-001 --continue/);
+  const pending = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("acceptance-tester", "accepted-with-remarks", { minor: 2, fixNow: 1, noted: ["the empty list has no hint text"] }), T1).state;
+  assert.match(mergeErrors(pending, "ST-001", pending.claims["ST-001"], green, none).join("\n"), /their fix pass first: claim ST-001 --continue/);
   const fixed = applyContinue(pending, "ST-001", T2);
   assert.deepEqual(mergeErrors(fixed, "ST-001", fixed.claims["ST-001"], green, none), []);
 
-  const bad = { ...none, notes: ["minor skipped: cosmetic"], openQuestions: [{ question: "Which status for a null body?", kind: "technical" }] };
+  const bad = { ...none, openQuestions: [{ question: "Which status for a null body?", kind: "technical" }] };
   const errs = mergeErrors(fixed, "ST-001", fixed.claims["ST-001"], green, bad);
-  assert.equal(errs.length, 2, errs.join("\n"));
-  assert.match(errs[0], /^notes\[0\] skips a minor without its reason/);
-  assert.match(errs[1], /^openQuestions\[0\] is a technical question – only a product or domain decision stays open/);
+  assert.equal(errs.length, 1, errs.join("\n"));
+  assert.match(errs[0], /^openQuestions\[0\] is a technical question – only a product or domain decision stays open for the user: write it as a `notes` line/);
   const good = {
     ...none,
-    notes: ["minor skipped: the helper name – the reviewer marks it cosmetic"],
+    notes: ["question noted: which status for a null body? – the reviewer recommends the existing invalid path"],
     openQuestions: [{ question: "May a member hold two reservations?", kind: "product" }],
     decisions: [{ question: "Warn or fail on an unknown field?", decision: "warn in QA, naming the field", why: "the reviewer's recommendation; cheap to change", by: "orchestrator" }],
   };
   assert.deepEqual(mergeErrors(fixed, "ST-001", fixed.claims["ST-001"], green, good), []);
   const summary = renderSummary(applyMerged(fixed, "ST-001", good, T2), new Map(), "");
   assert.match(summary, /## Open questions – your decision\n\n- \*\*ST-001\*\* \(product\): May a member hold two reservations\?/);
+  assert.match(summary, /### Minors noted, not fixed\n\n- ST-001: acceptance-tester: the empty list has no hint text\n/);
+  assert.match(summary, /acceptance-tester: accepted with remarks \(0B 0M 2m 0Q, 1 fix now\)/);
   assert.match(summary, /- \*\*ST-001\*\*: Warn or fail on an unknown field\? → \*\*warn in QA, naming the field\*\* – .* \(decided by the orchestrator, on the reviewer's recommendation\)/);
   assert.match(parseDetails({ decisions: [{ question: "q", decision: "d", why: "w", by: "user" }] }).errors[0], /decisions\[0\]\.by must be worker or orchestrator/);
 });
 
-test("merge blockers: a fix pass, the reviewer who found it again, and escalation when it survives", () => {
+test("merge blockers: a fix pass, the reviewer who found it again; the same one surviving escalates, a new one gets its pass", () => {
   // Even with an accepting verdict and no other finding, a merge blocker is fixed before the merge.
   let r = applyReview(claimed(run(), "ST-001", "domain"), "ST-001", review("acceptance-tester", "accepted-with-remarks", { question: 1, mergeBlocker: 1 }), T1);
   assert.deepEqual([r.next.action, r.next.then, r.next.again, r.next.round.mergeBlocker], ["fixes", "acceptance", ["acceptance-tester"], 1]);
   r = applyReview(r.state, "ST-001", review("code-reviewer", "fix-blockers-first", { blocker: 1, mergeBlocker: 1 }), T1);
   assert.deepEqual([r.next.action, r.next.then, r.next.again], ["fixes", "review", ["acceptance-tester", "code-reviewer"]]);
 
-  // The fix pass: the blocker is gone in the next round → merge; still there → escalate.
+  // The fix pass: the blocker is gone in the next round → merge; marked `still open` → escalate; a new one → one more pass.
   const fixed = applyContinue(r.state, "ST-001", T2);
   const clean = applyReview(fixed, "ST-001", review("code-reviewer", "ready-to-merge"), T2);
   const accepted = applyReview(clean.state, "ST-001", review("acceptance-tester", "accepted"), T2);
   assert.equal(accepted.next.action, "merge");
-  const again = applyReview(fixed, "ST-001", review("code-reviewer", "ready-to-merge", { mergeBlocker: 1 }), T2);
-  assert.deepEqual([again.next.action, again.next.reason], ["escalate", "merge-blocker"]);
+  const again = applyReview(fixed, "ST-001", review("code-reviewer", "ready-to-merge", { mergeBlocker: 1, stillOpen: 1 }), T2);
+  assert.deepEqual([again.next.action, again.next.reason], ["escalate", "still-open"]);
+  // The case of the real run: the re-review finds a merge blocker of the same kind that is new (realpath, not resolve).
+  const fresh = applyReview(fixed, "ST-001", review("code-reviewer", "fix-blockers-first", { blocker: 1, mergeBlocker: 1 }), T2);
+  assert.deepEqual([fresh.next.action, fresh.next.again, fresh.next.fixPasses], ["fixes", ["code-reviewer"], 1]);
 
   // A merge blocker found for the first time in a later round still gets its fix pass.
   const late = applyReview(applyContinue(accepted.state, "ST-001", "2026-11-26T14:00:00.000Z"), "ST-001", review("acceptance-tester", "accepted", { mergeBlocker: 2 }), "2026-11-26T14:00:00.000Z");
@@ -414,7 +449,7 @@ test("renderSummary: merged stories, escalations with their reasons, open questi
   assert.match(text, /^# Marathon 2026-11-26$/m);
   assert.match(text, /`marathon\/2026-11-26` → `main` .* \*\*1 merged\*\*, 1 escalated, 1 failed/);
   assert.match(text, /\*\*Why the run ended:\*\* no story is ready/);
-  assert.match(text, /\| ST-001 \| Set up CI \| tech-task \| 1 \| acceptance-tester: accepted with remarks \(0B 0M 1m 0Q\) \|/);
+  assert.match(text, /\| ST-001 \| Set up CI \| tech-task \| – \| 1 \| acceptance-tester: accepted with remarks \(0B 0M 1m 0Q\) \|/);
   assert.match(text, /- ST-001: ADR 0007 proposed: queue/);
   assert.match(text, /- \*\*ST-002 – Send the reminder\*\* – blocked: no seam for the mailer\n {2}- branch `st-002-demo` \(local, not merged\) · 1 pass\(es\)/);
   assert.match(text, /## Failed passes\n\n- \*\*ST-003\*\* – the worker returned no report/);
@@ -506,8 +541,8 @@ function write(dir, path, content) {
   writeFileSync(join(dir, path), content, "utf8");
 }
 
-const storyText = (id, status, { type = "chore", extra = "" } = {}) =>
-  `---\nid: ${id}\ntitle: Demo ${id}\ntype: ${type}\nstatus: ${status}\npriority: should\nsize: S\n${extra}---\n\n## Task\nTidy up.\n\n## Acceptance Criteria\n\n- [x] Tidied\n`;
+const storyText = (id, status, { type = "chore", extra = "", risk = "low" } = {}) =>
+  `---\nid: ${id}\ntitle: Demo ${id}\ntype: ${type}\nstatus: ${status}\npriority: should\nsize: S\n${risk ? `risk: ${risk}\n` : ""}${extra}---\n\n## Task\nTidy up.\n\n## Acceptance Criteria\n\n- [x] Tidied\n`;
 const storyPath = (id) => `docs/stories/${id}-demo.md`;
 
 /** An installed project on `main` with ST-001 … ST-003 `ready` and committed. */
@@ -578,7 +613,7 @@ test("start-run: cuts marathon/<date> from the default branch, writes the state 
   const dir = repo();
   const r = ok(ms(dir, ["start-run", "--max-stories", "4", "--budget-tokens", "2.5M"]));
   assert.match(r.out, /RUN {10}2026-11-26 → marathon\/2026-11-26 \(from main\)/);
-  assert.match(r.out, /LIMITS {7}4 stories, 3 failures in a row, foundation gate on, 2500000 tokens/);
+  assert.match(r.out, /LIMITS {7}4 stories, 3 failures in a row, foundation gate on, batches of up to 4, 2500000 tokens/);
   assert.match(r.out, /NEXT {9}ST-001 – Demo ST-001/);
   assert.equal(branch(dir), BRANCH);
   assert.equal(git(dir, "rev-parse", "HEAD"), git(dir, "rev-parse", "main"));
@@ -586,7 +621,7 @@ test("start-run: cuts marathon/<date> from the default branch, writes the state 
   assert.deepEqual(marathonStateErrors(state), []);
   assert.deepEqual(
     { run: state.run, integrationBranch: state.integrationBranch, base: state.base, status: state.status, startedAt: state.startedAt, limits: state.limits },
-    { run: "2026-11-26", integrationBranch: BRANCH, base: "main", status: "running", startedAt: T0, limits: { maxStories: 4, maxFailures: 3, gateFoundation: true, budgetTokens: 2_500_000, budgetUsd: null } },
+    { run: "2026-11-26", integrationBranch: BRANCH, base: "main", status: "running", startedAt: T0, limits: { maxStories: 4, maxFailures: 3, gateFoundation: true, budgetTokens: 2_500_000, budgetUsd: null, maxBatch: 4 } },
   );
   assert.equal(existsSync(`${stateFile(dir)}.lock`), false);
 
@@ -648,7 +683,7 @@ test("claim: the planned story only, on the integration branch, one at a time", 
 
   const r = ok(ms(dir, ["claim", "st-001"]));
   assert.match(r.out, /CLAIMED {6}ST-001 on st-001-demo – pass 1/);
-  assert.deepEqual(readState(dir).claims["ST-001"], { branch: "st-001-demo", start: T0, attempts: 1, type: "chore", phase: "worker", passStart: T0, reviews: [] });
+  assert.deepEqual(readState(dir).claims["ST-001"], { branch: "st-001-demo", start: T0, attempts: 1, type: "chore", lane: "fast", phase: "worker", passStart: T0, reviews: [] });
 
   const serial = ms(dir, ["claim", "ST-002"]);
   assert.equal(serial.code, 1);
@@ -718,8 +753,8 @@ test("review counts the tagged merge blockers of the review file and warns about
   );
   const r = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--question", "1"], { now: T1 }));
   assert.match(r.out, /REVIEW {7}ST-001 code-reviewer: ready to merge – 0 blocker, 0 major, 0 minor, 1 question, 1 merge blocker/);
-  assert.match(r.out, /NEXT {9}fixes – one worker pass with every finding \(0 blocker, 0 major, 0 minor, 1 question, 1 merge blocker this round; each question with the default you decided\)/);
-  assert.match(r.out, /THEN {9}code-reviewer again – a merge blocker is merged only after the reviewer who found it saw the fix/);
+  assert.match(r.out, /NEXT {9}fixes – fix pass 1 of 2 with 1 merge blocker of this round, nothing else: /);
+  assert.match(r.out, /THEN {9}code-reviewer again, as a re-review – a merge blocker is merged only after the reviewer who found it saw the fix/);
   assert.match(r.out, /WARN {9}untagged finding that looks like a merge blocker \(privacy\): 2 · minor · logging · .*names of members are logged/);
   assert.equal(readState(dir).claims["ST-001"].reviews[0].mergeBlocker, 1, "only the tagged row counts");
   assert.equal(readState(dir).claims["ST-001"].reviews[0].possible.length, 1);
@@ -749,6 +784,96 @@ test("review counts the tagged merge blockers of the review file and warns about
   assert.match(refusedTagged.out, /openQuestions\[0\] \(server-error\)/);
 });
 
+test("lanes: the claim keeps the story's lane, the merge gate asks for its reviewers, a risk the worker found raises it", () => {
+  const domain = (status) =>
+    `---\nid: ST-002\ntitle: Demo ST-002\ntype: domain\nstatus: ${status}\npriority: should\nsize: S\nrisk: low\n---\n\n## Acceptance Criteria\n\nScenario: Order is placed\n  Given a cart\n  When I order\n  Then it is placed\n`;
+  const dir = mkdtempSync(join(tmpdir(), "kataster-marathon-lane-"));
+  write(dir, "package.json", JSON.stringify({ name: "shop" }));
+  write(dir, storyPath("ST-001"), storyText("ST-001", "ready", { risk: "" }));
+  write(dir, storyPath("ST-002"), domain("ready"));
+  ok({ code: spawnSync(process.execPath, [cli, "init", dir, "--yes", "--no-install"], { cwd: dir, encoding: "utf8" }).status, out: "init" });
+  mkdirSync(join(dir, ".claude", "node_modules"), { recursive: true });
+  cpSync(yamlSource, join(dir, ".claude", "node_modules", "yaml"), { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "base");
+  ok(ms(dir, ["start-run"]));
+  assert.match(planner(dir).out, /NEXT {9}ST-001 – Demo ST-001 \[chore, S, light lane\]/);
+
+  // A chore without a risk is not fast: the code reviewer looks at it.
+  let r = ok(ms(dir, ["claim", "ST-001"]));
+  assert.match(r.out, /LANE {9}light – code-reviewer \(type chore, no risk set – counts as medium\)/);
+  assert.equal(readState(dir).claims["ST-001"].lane, "light");
+  git(dir, "switch", "-q", "-c", "st-001-demo");
+  write(dir, storyPath("ST-001"), storyText("ST-001", "in-progress", { risk: "" }));
+  git(dir, "commit", "-q", "-am", "ST-001: tidy up");
+  r = ok(ms(dir, ["lane", "ST-001"]));
+  assert.match(r.out, /LANE {9}ST-001 light\n/);
+  assert.match(r.out, /REVIEWERS {4}code-reviewer – start it; no acceptance-tester: merge-check checks the scenario ↔ test traceability/);
+  let refused = ms(dir, ["merge-check", "ST-001"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /the light lane needs the code-reviewer – no review of it is recorded/);
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge"], { now: T1 }));
+  assert.match(ok(ms(dir, ["merge-check", "ST-001"])).out, /MERGE-CHECK/);
+  assert.match(ok(ms(dir, ["lane", "ST-001"])).out, /REVIEWERS {4}none left to start – follow the NEXT of the last review/);
+
+  // The worker's report names a risk the story does not: the lane is raised, and the gate asks for the acceptance tester.
+  write(dir, ".claude/state/marathon-reports/ST-001.json", JSON.stringify({ run: "2026-11-26", story: "ST-001", pass: 1, caller: null, at: T1, head: "abc", result: "ready-for-review", report: { riskFound: "the change touches the session check" } }));
+  refused = ms(dir, ["merge-check", "ST-001"]);
+  assert.match(refused.out, /the worker found a risk the story's lane \(light\) does not cover – the change touches the session check: raise it with `lane ST-001`/);
+  r = ok(ms(dir, ["lane", "ST-001"]));
+  assert.match(r.out, /LANE {9}ST-001 full – raised: the change touches the session check/);
+  assert.match(r.out, /RAISED {7}from light – the change touches the session check/);
+  assert.match(r.out, /REVIEWERS {4}acceptance-tester – start it/);
+  assert.equal(readState(dir).claims["ST-001"].phase, "review", "the merge waits for the missing reviewer");
+  assert.match(ms(dir, ["merge-check", "ST-001"]).out, /a story in the full lane \(chore\) is merged only after the acceptance-tester accepted it/);
+  assert.match(ok(ms(dir, ["status"])).out, /CLAIMED {6}ST-001 on st-001-demo – pass 1, review, full lane, 1 review\(s\)/);
+  // A lane is never lowered, and raising it twice changes nothing.
+  assert.doesNotMatch(ok(ms(dir, ["lane", "ST-001", "--raise", "again"])).out, /RAISED/);
+  ok(ms(dir, ["release", "ST-001"]));
+
+  // A low-risk domain story: the code reviewer alone – its scenario without a test stops the merge instead of an acceptance tester.
+  git(dir, "switch", "-q", BRANCH);
+  write(dir, storyPath("ST-001"), storyText("ST-001", "done", { risk: "" }));
+  git(dir, "commit", "-q", "-am", "ST-001 out of the way");
+  r = ok(ms(dir, ["claim", "ST-002"]));
+  assert.match(r.out, /LANE {9}light – code-reviewer \(type domain, risk low\)/);
+  git(dir, "switch", "-q", "-c", "st-002-demo");
+  write(dir, storyPath("ST-002"), domain("in-progress"));
+  git(dir, "commit", "-q", "-am", "ST-002: start");
+  ok(ms(dir, ["review", "ST-002", "code-reviewer", "--verdict", "ready-to-merge"], { now: T1 }));
+  refused = ms(dir, ["merge-check", "ST-002"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /scenarios without their test \(check-scenarios\.ts ST-002\): "Order is placed" – in the light lane this check is the acceptance/);
+  write(dir, "src/order.test.ts", 'test("ST-002: Order is placed", () => {});\n');
+  assert.match(ok(ms(dir, ["merge-check", "ST-002"])).out, /MERGE-CHECK/);
+});
+
+test("re-review on the command line: a new merge blocker gets the second pass, one marked `still open` escalates", () => {
+  const dir = repo();
+  ok(ms(dir, ["start-run"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  workerPass(dir, "ST-001");
+  write(dir, "docs/reviews/ST-001-code-review.md", "| 1 | blocker | merge-blocker: server-error | src/st-001.ts:1 | `null` body → 500 |\n");
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "fix-blockers-first", "--blocker", "1"], { now: T1 }));
+
+  // The re-review after the fix pass finds a new merge blocker of the same kind: one more pass, the last.
+  ok(ms(dir, ["claim", "ST-001", "--continue"], { now: T2 }));
+  write(dir, "docs/reviews/ST-001-code-review.md", "| 1 | blocker | merge-blocker: server-error | src/st-001.ts:7 | a symlinked path is resolved, not realpath'd |\n");
+  let again = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "fix-blockers-first", "--blocker", "1"], { now: T2 }));
+  assert.match(again.out, /NEXT {9}fixes – fix pass 2 of 2 with 1 blocker, 1 merge blocker of this round, nothing else: /);
+  // The same one marked `still open` instead: the story is escalated, and no further pass can be claimed.
+  write(dir, "docs/reviews/ST-001-code-review.md", "| 1 | blocker · still open | merge-blocker: server-error | src/st-001.ts:1 | `null` body → 500 |\n| 2 | minor | Naming | a.ts:1 | still open from last time |\n");
+  again = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "fix-blockers-first", "--blocker", "1"], { now: T2 }));
+  assert.match(again.out, /REVIEW {7}ST-001 code-reviewer: fix blockers first – 1 blocker, 0 major, 0 minor, 0 question, 1 merge blocker, 1 marked still open/);
+  assert.match(again.out, /NEXT {9}escalate – 1 finding\(s\) are still open after the fix pass that was to fix them: .*escalate ST-001 --reason/);
+  const noPass = ms(dir, ["claim", "ST-001", "--continue"], { now: T2 });
+  assert.equal(noPass.code, 1);
+  assert.match(noPass.out, /ST-001 gets no further fix pass/);
+
+  assert.match(ms(dir, ["merge-check", "ST-001"]).out, /1 merge blocker\(s\) – they are never merged: 1 finding\(s\) are still open after the fix pass that was to fix them – escalate ST-001/);
+});
+
 test("a story's way through the run: claim, reviews, a fixes pass, the merge gate, the result", () => {
   const dir = repo();
   ok(ms(dir, ["start-run"]));
@@ -758,11 +883,12 @@ test("a story's way through the run: claim, reviews, a fixes pass, the merge gat
   // Round 1: the code reviewer wants a blocker fixed, the acceptance tester accepts.
   let r = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "fix-blockers-first", "--blocker", "1", "--minor", "2"], { now: T1 }));
   assert.match(r.out, /REVIEW {7}ST-001 code-reviewer: fix blockers first – 1 blocker, 0 major, 2 minor, 0 question/);
-  assert.match(r.out, /NEXT {9}fixes – one worker pass with every finding \(1 blocker, 0 major, 2 minor, 0 question this round; .*\): .*claim ST-001 --continue/);
+  assert.match(r.out, /NEXT {9}fixes – fix pass 1 of 2 with 1 blocker of this round, nothing else: .*claim ST-001 --continue/);
   assert.match(r.out, /THEN {9}the merge – the acceptance stands, no second review/);
+  assert.match(r.out, /NOTED {8}2 minor noted for the user – the summary lists them, nobody fixes them/);
   r = ok(ms(dir, ["review", "ST-001", "acceptance-tester", "--verdict", "accepted", "--json"], { now: T1 }));
   assert.deepEqual(JSON.parse(r.stdout).next, {
-    action: "fixes", then: "merge", fix: "findings", again: [], reason: null, notAccepted: 0, round: { blocker: 1, major: 0, minor: 2, question: 0, mergeBlocker: 0, skip: 0 },
+    action: "fixes", then: "merge", fix: "findings", again: [], reason: null, stillOpen: 0, fixPasses: 0, round: { blocker: 1, major: 0, minor: 2, question: 0, mergeBlocker: 0, fixNow: 0 },
   });
   assert.equal(ms(dir, ["review", "ST-001", "acceptance-tester", "--verdict", "fine"]).code, 2);
   assert.equal(ms(dir, ["review", "ST-001", "--verdict", "accepted"]).code, 2);
@@ -810,36 +936,48 @@ test("a story's way through the run: claim, reviews, a fixes pass, the merge gat
   assert.match(ok(ms(dir, ["status"])).out, /STORIES {6}1 of 6 started: 1 merged, 0 escalated, 0 failed[\s\S]*NEXT {9}ST-002 – claim it/);
 });
 
-test("review on the command line: minors and questions get one fix pass, then the merge without a second review", () => {
+test("review on the command line: the review file's `fix now` minors get one pass, every other minor is noted", () => {
   const dir = repo();
   ok(ms(dir, ["start-run"]));
   ok(ms(dir, ["claim", "ST-001"]));
   workerPass(dir, "ST-001");
+  const file = (rows) => write(dir, "docs/reviews/ST-001-code-review.md", ["# Code review – ST-001", "", "| # | Severity | Area | File:line | Finding | Source | Suggested direction |", "|---|---|---|---|---|---|---|", ...rows, ""].join("\n"));
 
-  let r = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--minor", "2", "--question", "1", "--skip", "1"], { now: T1 }));
-  assert.match(r.out, /REVIEW {7}ST-001 code-reviewer: ready to merge – 0 blocker, 0 major, 2 minor, 1 question, 1 skipped/);
-  assert.match(r.out, /NEXT {9}fixes – one worker pass with every finding \(0 blocker, 0 major, 2 minor, 1 question, 1 skipped this round; each question with the default you decided\)/);
-  assert.match(r.out, /THEN {9}the merge – no second review: minors and decided questions are not reviewed again/);
-  assert.equal(readState(dir).claims["ST-001"].reviews[0].skip, 1);
-  assert.equal(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--minor", "1", "--skip", "2"]).code, 2, "more skipped than reported");
+  // Minors without the mark, and a question: nothing for a worker.
+  file(["| 1 | minor | Naming | src/a.ts:3 | the helper is called `tmp` | smell | rename it |", "| 2 | question | Scope | – | may a member hold two? | story | ask |"]);
+  let r = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--minor", "1", "--question", "1"], { now: T1 }));
+  assert.match(r.out, /REVIEW {7}ST-001 code-reviewer: ready to merge – 0 blocker, 0 major, 1 minor, 1 question/);
+  assert.match(r.out, /NEXT {9}merge – nothing left for a worker/);
+  assert.match(r.out, /NOTED {8}1 minor noted for the user – the summary lists them, nobody fixes them; 1 question: an open question when it is a product or domain decision, else a note/);
+  assert.deepEqual(readState(dir).claims["ST-001"].reviews[0].noted, ["Naming · src/a.ts:3 · the helper is called `tmp` · smell · rename it"]);
+  assert.match(ok(ms(dir, ["merge-check", "ST-001"])).out, /MERGE-CHECK {2}ST-001 – no merge blocker and no open finding/);
+  assert.equal(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--skip", "1"]).code, 2, "--skip is gone: the mark is the reviewer's");
+
+  // The reviewer marks one of two minors `fix now`: that one gets the pass, the other is noted.
+  file(["| 1 | minor · fix now | Texts | src/a.ts:9 | the error text names the wrong field | catalog | use `title` |", "| 2 | minor | Naming | src/a.ts:3 | the helper is called `tmp` | smell | rename it |"]);
+  r = ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--minor", "2"], { now: T1 }));
+  assert.match(r.out, /REVIEW {7}ST-001 code-reviewer: ready to merge – 0 blocker, 0 major, 2 minor \(1 fix now\), 0 question/);
+  assert.match(r.out, /NEXT {9}fixes – fix pass 1 of 2 with 1 minor marked fix now of this round, nothing else: .*claim ST-001 --continue/);
+  assert.match(r.out, /THEN {9}the merge – no second review: a pass for `fix now` minors is not reviewed again/);
+  const recorded = readState(dir).claims["ST-001"].reviews.at(-1);
+  assert.deepEqual([recorded.fixNow, recorded.noted.length], [1, 1]);
 
   // Before the fix pass, the merge gate names it.
   const refused = ms(dir, ["merge-check", "ST-001"]);
   assert.equal(refused.code, 1);
-  assert.match(refused.out, /one fix pass with all of them first: claim ST-001 --continue/);
+  assert.match(refused.out, /their fix pass first: claim ST-001 --continue/);
   ok(ms(dir, ["claim", "ST-001", "--continue"], { now: T2 }));
   assert.equal(readState(dir).claims["ST-001"].minorPass, true);
   assert.match(ok(ms(dir, ["merge-check", "ST-001"])).out, /MERGE-CHECK {2}ST-001 – no merge blocker and no open finding/);
 
-  // A questions-only round of another story still gets its pass; with every question skipped it merges.
+  // The file is the record: a marked minor counts even when the reply's numbers left it out.
   const other = repo();
   ok(ms(other, ["start-run"]));
   ok(ms(other, ["claim", "ST-001"]));
   workerPass(other, "ST-001");
-  r = ok(ms(other, ["review", "ST-001", "acceptance-tester", "--verdict", "accepted-with-remarks", "--question", "2", "--skip", "2"], { now: T1 }));
-  assert.match(r.out, /NEXT {9}merge – nothing left for a worker \(2 skipped: a note with the reason for each minor, an open question for each product decision\)/);
-  r = ok(ms(other, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--question", "1"], { now: T1 }));
-  assert.match(r.out, /NEXT {9}fixes – one worker pass with every finding \(0 blocker, 0 major, 0 minor, 3 question, 2 skipped this round/);
+  write(other, "docs/reviews/ST-001-code-review.md", "| 1 | **minor** (fix now) | Texts | a.ts:1 | wrong text | catalog | fix |\n");
+  r = ok(ms(other, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge", "--json"], { now: T1 }));
+  assert.deepEqual([JSON.parse(r.stdout).review.minor, JSON.parse(r.stdout).next.fix], [1, "minor"]);
 });
 
 test("code that changes after the green verify makes it stale – bookkeeping does not", () => {
@@ -948,7 +1086,9 @@ test("the budget is read from the story metrics – also from a story branch tha
   assert.match(summary, /- \*\*ST-001 – Demo ST-001\*\* – blocked: a decision is missing\n {2}- branch `st-001-demo` \(local, not merged\)/);
   assert.match(summary, /## Metrics\n\n\| Story +\| Size/);
   assert.match(summary, /\| ST-001 +\| S /);
-  assert.match(summary, /\*\*Run:\*\* 12000 tokens · cost unknown/);
+  assert.match(summary, /\| Total \| Uncached \| Cached \|/);
+  assert.match(summary, /\*\*Run:\*\* 6000 uncached \+ 6000 cached tokens · cost unknown/);
+  assert.match(summary, /Tokens: \*\*Uncached\*\* = input, cache writes and output; \*\*Cached\*\* = read from the prompt cache\./);
   const out = ok(ms(dir, ["summary", "--out", ".claude/state/marathon-pr.md"]));
   assert.match(out.out, /WRITTEN {6}\.claude\/state\/marathon-pr\.md/);
   assert.equal(readFileSync(join(dir, ".claude/state/marathon-pr.md"), "utf8").trim(), summary.trim());
@@ -998,10 +1138,12 @@ test("the foundation gate ends the run between the foundation tasks and the firs
   verified(dir);
   write(dir, storyPath("ST-001"), storyText("ST-001", "done", { type: "tech-task" }));
   git(dir, "commit", "-q", "-am", "ST-001: done");
-  // A tech task takes the full lane: no merge without the acceptance tester.
+  // A tech task takes the full lane whatever its risk: no merge without both reviewers.
   const unreviewed = ms(dir, ["result", "ST-001", "merged"]);
   assert.equal(unreviewed.code, 1);
-  assert.match(unreviewed.out, /a tech-task story is merged only after the acceptance-tester accepted it/);
+  assert.match(unreviewed.out, /the full lane needs the code-reviewer/);
+  assert.match(unreviewed.out, /a story in the full lane \(tech-task\) is merged only after the acceptance-tester accepted it/);
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge"]));
   ok(ms(dir, ["review", "ST-001", "acceptance-tester", "--verdict", "accepted"]));
   ok(ms(dir, ["result", "ST-001", "merged"]));
   const gate = ms(dir, ["claim", "ST-002"]);
@@ -1316,4 +1458,270 @@ test("resume: a pass that ended with a report is read, not run again; a pass cut
   assert.equal(readState(dir).consecutiveFailures, 0, "a cut-off is no failure of the story");
   ok(ms(dir, ["escalate", "ST-001", "--reason", "a decision is missing"]));
   assert.match(ok(ms(dir, ["summary"])).stdout, /branch `st-001-demo` \(local, not merged\) · 2 \(1 after a cut-off\) pass\(es\)/);
+});
+
+// --------------------------------------------------------------------------
+// Batches
+// --------------------------------------------------------------------------
+const chain = (id, status, { dep = null, type = "chore", risk = "low" } = {}) => storyText(id, status, { type, risk, extra: dep ? `depends_on: [${dep}]\n` : "" });
+/** ST-001 ← ST-002 ← ST-003 (no risk: light) ← ST-004 (domain, medium: full); ST-005 stands alone. */
+const CHAIN = {
+  "ST-001": {},
+  "ST-002": { dep: "ST-001" },
+  "ST-003": { dep: "ST-002", risk: "" },
+  "ST-004": { dep: "ST-003", type: "tech-task", risk: "medium" },
+  "ST-005": {},
+};
+function chainRepo() {
+  const dir = mkdtempSync(join(tmpdir(), "kataster-marathon-batch-"));
+  write(dir, "package.json", JSON.stringify({ name: "shop" }));
+  for (const [id, o] of Object.entries(CHAIN)) write(dir, storyPath(id), chain(id, "ready", o));
+  ok({ code: spawnSync(process.execPath, [cli, "init", dir, "--yes", "--no-install"], { cwd: dir, encoding: "utf8" }).status, out: "init" });
+  mkdirSync(join(dir, ".claude", "node_modules"), { recursive: true });
+  cpSync(yamlSource, join(dir, ".claude", "node_modules", "yaml"), { recursive: true });
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "base");
+  return dir;
+}
+const status = (dir, id, to) => script(dir, ["implement", "scripts", "story-status.ts"], [id, to]);
+
+test("planBatch: a chain of fast- and light-lane stories behind the lead, never a full-lane story, never more than the limit", () => {
+  const story = (id, o = {}) => ({ path: `/x/${id}.md`, meta: { id, status: "ready", type: o.type ?? "chore", risk: o.risk ?? "low", depends_on: o.dep ? [o.dep].flat() : [] }, body: "" });
+  const stories = new Map(Object.entries(CHAIN).map(([id, o]) => [id, story(id, { ...o, risk: o.risk === "" ? undefined : o.risk })]));
+  stories.get("ST-003").meta.risk = null;
+  const ids = (lead, max, state = null) => planBatch(stories, stories.get(lead), state, max).map((s) => s.meta.id);
+  assert.deepEqual(ids("ST-001", 4), ["ST-001", "ST-002", "ST-003"], "ST-004 is in the full lane, ST-005 depends on nothing in the batch");
+  assert.deepEqual(ids("ST-001", 2), ["ST-001", "ST-002"]);
+  assert.deepEqual(ids("ST-001", 1), ["ST-001"]);
+  assert.deepEqual(ids("ST-005", 4), ["ST-005"]);
+  // A full-lane lead is built alone.
+  stories.get("ST-001").meta.type = "domain";
+  stories.get("ST-001").meta.risk = "medium";
+  assert.deepEqual(ids("ST-001", 4), ["ST-001"]);
+  stories.get("ST-001").meta.type = "chore";
+  stories.get("ST-001").meta.risk = "low";
+  // A story with a second dependency outside the batch waits.
+  stories.get("ST-002").meta.depends_on = ["ST-001", "ST-005"];
+  assert.deepEqual(ids("ST-001", 4), ["ST-001"]);
+  stories.get("ST-005").meta.status = "done";
+  assert.deepEqual(ids("ST-001", 4), ["ST-001", "ST-002", "ST-003"]);
+  // What the run escalated is not taken along.
+  const state = { ...run(), escalations: [{ story: "ST-003", reason: "x", at: T0 }] };
+  assert.deepEqual(ids("ST-001", 4, state), ["ST-001", "ST-002"]);
+});
+
+test("batch: one claim, one worker, one review and one merge for a chain of low-risk stories", () => {
+  const dir = chainRepo();
+  ok(ms(dir, ["start-run", "--max-stories", "5"]));
+  let r = planner(dir);
+  assert.match(r.out, /NEXT {9}ST-001 – Demo ST-001 \[chore, S, fast lane\]/);
+  assert.match(r.out, /BATCH {8}with ST-002, ST-003 – /);
+
+  r = ok(ms(dir, ["claim", "ST-001"]));
+  assert.match(r.out, /LANE {9}light – for the batch; ST-001: fast – no review \(type chore, risk low\)/);
+  assert.match(r.out, /BATCH {8}ST-001, ST-002, ST-003 – one worker builds them in this order on st-001-demo: the worker's task gets --batch ST-002,ST-003/);
+  assert.deepEqual(readState(dir).claims["ST-001"].batch, ["ST-002", "ST-003"]);
+  assert.equal(readState(dir).claims["ST-001"].lane, "light", "one story of the batch is reviewed, so the batch is");
+  assert.match(ok(ms(dir, ["status"])).out, /CLAIMED {6}ST-001 on st-001-demo – pass 1, worker, light lane, 0 review\(s\), batch with ST-002, ST-003/);
+
+  // The worker takes the batch as the claim holds it.
+  const base = ["--base", BRANCH];
+  let refused = wk(dir, ["start", "ST-001", ...base]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /the claim of ST-001 holds the batch ST-002, ST-003 – start with --batch ST-002,ST-003/);
+  r = ok(wk(dir, ["start", "ST-001", ...base, "--batch", "ST-002,ST-003"]));
+  assert.match(r.out, /BATCH {8}then ST-002 – Demo ST-002 \[ready\]/);
+  assert.equal(branch(dir), "st-001-demo");
+
+  // A story of the batch starts once the one before it is built – not before.
+  ok(status(dir, "ST-001", "in-progress"));
+  refused = status(dir, "ST-003", "in-progress");
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.out, /depends on stories that are not done yet: ST-002/);
+  // … and "built" means nothing is left: an unticked item of ST-001 keeps ST-002 waiting.
+  const lead = readFileSync(join(dir, storyPath("ST-001")), "utf8");
+  write(dir, storyPath("ST-001"), lead.replace("- [x] Tidied", "- [ ] Tidied"));
+  refused = status(dir, "ST-002", "in-progress");
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.out, /depends on stories that are not done yet: ST-001/);
+  write(dir, storyPath("ST-001"), lead);
+  ok(status(dir, "ST-002", "in-progress"));
+  ok(status(dir, "ST-003", "in-progress"));
+  for (const id of ["ST-001", "ST-002", "ST-003"]) write(dir, `src/${id.toLowerCase()}.ts`, `export const done = "${id}";\n`);
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-001, ST-002, ST-003: tidy up");
+  verified(dir);
+
+  // The report names what was built; fewer stories need a reason and an untouched story.
+  refused = wk(dir, ["report", "ST-001", ...base, "--result", "ready-for-review", "--batch", "ST-002"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /ST-003 is left out of the batch but is 'in-progress' on this branch/);
+  assert.match(refused.out, /ST-003 is left out of the batch – say why in `left`/);
+  r = ok(wk(dir, ["report", "ST-001", ...base, "--result", "ready-for-review", "--batch", "ST-002,ST-003"]));
+  assert.deepEqual(JSON.parse(r.stdout.replace(/^```json\n/, "").replace(/\n```\n?$/, "")).batch, ["ST-001", "ST-002", "ST-003"]);
+
+  r = ok(ms(dir, ["lane", "ST-001"]));
+  assert.match(r.out, /BATCH {8}ST-001, ST-002, ST-003 – one review for all of them/);
+  assert.match(r.out, /REVIEWERS {4}code-reviewer/);
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge"], { now: T1 }));
+  assert.match(ok(ms(dir, ["merge-check", "ST-001"])).out, /MERGE-CHECK/);
+
+  // One merge; every story of the batch is `done` before it is recorded.
+  git(dir, "switch", "-q", BRANCH);
+  git(dir, "merge", "-q", "--no-ff", "st-001-demo", "-m", "Merge ST-001, ST-002, ST-003");
+  verified(dir);
+  ok(status(dir, "ST-001", "done"));
+  ok(status(dir, "ST-002", "done"));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-001, ST-002: done");
+  refused = ms(dir, ["result", "ST-001", "merged"], { now: T2 });
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /ST-003 of the batch is 'in-progress', not 'done' – after ST-001, in the batch's order: story-status\.ts ST-003 done/);
+  ok(status(dir, "ST-003", "done"));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-003: done");
+  r = ok(ms(dir, ["result", "ST-001", "merged"], { now: T2 }));
+  assert.match(r.out, /ST-001, ST-002, ST-003 merged into marathon\/2026-11-26/);
+  const state = readState(dir);
+  assert.deepEqual(Object.keys(state.results).sort(), ["ST-001", "ST-002", "ST-003"]);
+  assert.equal(state.results["ST-003"].batchOf, "ST-001");
+  assert.deepEqual(marathonStateErrors(state), []);
+  // The run goes on behind the batch, and the summary names every story.
+  assert.match(planner(dir).out, /NEXT {9}ST-004 – /);
+  const summary = ok(ms(dir, ["summary"])).out;
+  assert.match(summary, /\| ST-003 \| Demo ST-003 \| chore \| light \| – \| in the batch of ST-001 \|/);
+});
+
+test("batch: the worker leaves the last story out – the claim shrinks to what was built, the rest goes back into the plan", () => {
+  const dir = chainRepo();
+  ok(ms(dir, ["start-run", "--max-batch", "3"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  const base = ["--base", BRANCH];
+  ok(wk(dir, ["start", "ST-001", ...base, "--batch", "ST-002,ST-003"]));
+  ok(status(dir, "ST-001", "in-progress"));
+  ok(status(dir, "ST-002", "in-progress"));
+  write(dir, "src/st-001.ts", "export const done = 1;\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-001, ST-002: tidy up");
+  verified(dir);
+  const left = { left: [{ story: "ST-003", reason: "the diff of the first two is already 600 lines" }] };
+  const r = ok(wk(dir, ["report", "ST-001", ...base, "--result", "ready-for-review", "--batch", "ST-002", "--details", "-"], { input: JSON.stringify(left) }));
+  assert.match(r.stdout, /"batch": \[\s*"ST-001",\s*"ST-002"\s*\]/);
+
+  // The merge gate does not take the batch as claimed: the lane command sizes it first.
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge"], { now: T1 }));
+  const refused = ms(dir, ["merge-check", "ST-001"]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.out, /the worker built ST-001, ST-002 of the batch ST-001, ST-002, ST-003 – `lane ST-001` first/);
+  const lane = ok(ms(dir, ["lane", "ST-001"]));
+  assert.match(lane.out, /BATCH {8}ST-001, ST-002 – /);
+  assert.match(lane.out, /LEFT {9}ST-003 – not built in this batch/);
+  assert.deepEqual(readState(dir).claims["ST-001"].batch, ["ST-002"]);
+  assert.match(ok(ms(dir, ["merge-check", "ST-001"])).out, /MERGE-CHECK/);
+});
+
+test("batch: --max-batch 1 turns batches off, and the story limit cuts a batch", () => {
+  let dir = chainRepo();
+  ok(ms(dir, ["start-run", "--max-batch", "1"]));
+  assert.doesNotMatch(planner(dir).out, /BATCH/);
+  assert.equal(readState(dir).limits.maxBatch, 1);
+  ok(ms(dir, ["claim", "ST-001"]));
+  assert.equal(readState(dir).claims["ST-001"].batch, undefined);
+  assert.equal(readState(dir).claims["ST-001"].lane, "fast");
+
+  dir = chainRepo();
+  ok(ms(dir, ["start-run", "--max-stories", "2"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  assert.deepEqual(readState(dir).claims["ST-001"].batch, ["ST-002"], "the run starts two stories, so the batch holds two");
+});
+
+// --------------------------------------------------------------------------
+// The worker's report is the source of its decisions
+// --------------------------------------------------------------------------
+const D1 = { question: "status of an unknown id", decision: "404 through the existing not-found path", why: "the convention for a missing resource" };
+const D2 = { question: "time zone of the due date", decision: "UTC", why: "the clock port returns UTC" };
+const OWN = { question: "empty name", decision: "reject with the existing invalid path", why: "rejects rather than accepts", by: "orchestrator" };
+
+test("workerBooks: the decisions of every pass, each once; another run's report counts as none", () => {
+  const first = { run: "r1", story: "ST-001", pass: 1, caller: null, at: T0, head: "a", result: "ready-for-review", report: { decisions: [D1], newTerms: [{ term: "Due date", meaning: "when a loan ends" }] } };
+  assert.deepEqual(carryReports(null, "r1", 1), []);
+  assert.deepEqual(carryReports(first, "r2", 2), [], "a report of another run is not carried");
+  assert.deepEqual(carryReports(first, "r1", 1), [], "a second report of the same pass replaces the first");
+  const earlier = carryReports(first, "r1", 2);
+  assert.deepEqual(earlier, [{ pass: 1, decisions: [D1], newTerms: [{ term: "Due date", meaning: "when a loan ends" }], adrProposals: [] }]);
+  const second = { ...first, pass: 2, report: { decisions: [D2, { ...D1, why: "repeated" }], openQuestions: [{ question: "How long does a loan run?", kind: "domain" }], adrProposals: [{ title: "Clock port", why: "tests need a fixed time" }] }, earlier };
+  assert.deepEqual(carryReports(second, "r1", 3).map((x) => x.pass), [1, 2]);
+
+  const books = workerBooks(second, "r1");
+  assert.deepEqual(books.decisions, [D1, D2]);
+  assert.deepEqual(books.passes, [1, 2]);
+  assert.deepEqual(books.newTerms, [{ term: "Due date", meaning: "when a loan ends" }]);
+  assert.deepEqual(books.adrProposals, [{ title: "Clock port", why: "tests need a fixed time" }]);
+  assert.deepEqual(books.openQuestions, [{ question: "How long does a loan run?", kind: "domain" }]);
+  assert.deepEqual(workerBooks(second, "r2"), { decisions: [], openQuestions: [], newTerms: [], adrProposals: [], passes: [] });
+  assert.deepEqual(workerBooks(null, "r1").passes, []);
+
+  // The orchestrator adds its own; what it repeats of the worker's is taken once, and questions only when asked for.
+  const own = { decisions: [OWN, D1], openQuestions: [{ question: "Which plan includes loans?", kind: "product" }], notes: ["new term: Due date"] };
+  const merged = withWorkerBooks(own, books, false);
+  assert.deepEqual(merged.decisions, [D1, D2, OWN]);
+  assert.deepEqual(merged.openQuestions, own.openQuestions);
+  assert.deepEqual(merged.notes, own.notes);
+  assert.deepEqual(withWorkerBooks(own, books, true).openQuestions.map((q) => q.kind), ["domain", "product"]);
+});
+
+test("details: merge-check and result take the worker's decisions of every pass from its kept reports – the file holds the orchestrator's own", () => {
+  const dir = repo();
+  ok(ms(dir, ["start-run"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  const base = ["--base", BRANCH];
+  const say = (details) => wk(dir, ["report", "ST-001", ...base, "--result", "ready-for-review", "--details", "-"], { input: JSON.stringify(details) });
+  ok(wk(dir, ["start", "ST-001", ...base]));
+  build(dir, "ST-001");
+  ok(say({ reason: "built", decisions: [D1], newTerms: [{ term: "Due date", meaning: "when a loan ends" }] }));
+  write(dir, "docs/reviews/ST-001-code-review.md", "| 1 | major | src/st-001.ts:1 | the due date ignores the clock port |\n");
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "fix-blockers-first", "--major", "1"], { now: T1 }));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-001: review round 1");
+  ok(ms(dir, ["claim", "ST-001", "--continue"], { now: T2 }));
+  ok(wk(dir, ["start", "ST-001", ...base]));
+  build(dir, "ST-001", "2");
+  ok(say({ reason: "fixed", decisions: [D2], findings: [{ finding: "the due date ignores the clock port", action: "fixed" }] }));
+  const kept = JSON.parse(readFileSync(join(dir, ".claude", "state", "marathon-reports", "ST-001.json"), "utf8"));
+  assert.equal(kept.pass, 2);
+  assert.deepEqual(kept.earlier.map((x) => x.pass), [1], "the first pass's decisions stay with the report");
+  write(dir, "docs/reviews/ST-001-code-review.md", "No findings.\n");
+  ok(ms(dir, ["review", "ST-001", "code-reviewer", "--verdict", "ready-to-merge"], { now: T3 }));
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "ST-001: review round 2");
+
+  // The orchestrator's file names its own decision only.
+  write(dir, ".kataster/details/ST-001-merged.json", JSON.stringify({ decisions: [OWN], notes: ["new term: Due date"] }));
+  const details = ["--details", ".kataster/details/ST-001-merged.json"];
+  let r = ok(ms(dir, ["merge-check", "ST-001", ...details]));
+  assert.match(r.out, /WORKER {7}2 decision\(s\) taken from the report\(s\) of ST-001 \(pass 1, 2\) – 1 decision\(s\) added by the details file/);
+  assert.match(r.out, /NEW-TERM {5}Due date – when a loan ends/);
+  integrate(dir, "ST-001");
+  r = ok(ms(dir, ["result", "ST-001", "merged", ...details], { now: T3 }));
+  assert.match(r.out, /WORKER {7}2 decision\(s\) taken/);
+  const result = readState(dir).results["ST-001"];
+  assert.deepEqual(result.decisions, [D1, D2, OWN]);
+  assert.deepEqual(result.notes, ["new term: Due date"]);
+  assert.match(ok(ms(dir, ["summary"])).out, /404 through the existing not-found path[\s\S]*UTC[\s\S]*reject with the existing invalid path/);
+});
+
+test("details: an escalation takes the worker's open questions and decisions from its report, without a details file", () => {
+  const dir = repo();
+  ok(ms(dir, ["start-run"]));
+  ok(ms(dir, ["claim", "ST-001"]));
+  const base = ["--base", BRANCH];
+  ok(wk(dir, ["start", "ST-001", ...base]));
+  const blocked = { reason: "the story names no loan period", decisions: [D1], openQuestions: [{ question: "How long does a loan run – 14 or 28 days?", kind: "domain" }] };
+  ok(wk(dir, ["report", "ST-001", ...base, "--result", "blocked", "--details", "-"], { input: JSON.stringify(blocked) }));
+  const r = ok(ms(dir, ["escalate", "ST-001", "--reason", "the story names no loan period"], { now: T1 }));
+  assert.match(r.out, /WORKER {7}1 decision\(s\) and 1 open question\(s\) taken from the report\(s\) of ST-001 \(pass 1\)/);
+  const x = readState(dir).escalations[0];
+  assert.deepEqual(x.openQuestions, [{ question: "How long does a loan run – 14 or 28 days?", kind: "domain" }]);
+  assert.deepEqual(x.decisions, [D1]);
 });

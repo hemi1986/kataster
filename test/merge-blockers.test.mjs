@@ -14,6 +14,7 @@ test("suspectedKind: the net names the problem, not the area", () => {
       "duplicate inventory numbers with trailing spaces",
       "a retired tool can be lent – the invariant is not enforced",
       "the check is bypassed through the HTTP route",
+      "the matcher is looser than the invariant: a word that contains a token passes",
     ],
   };
   for (const [kind, texts] of Object.entries(blockers)) {
@@ -81,4 +82,16 @@ test("taggedHits block, suspectHits only point – both say where", () => {
   assert.deepEqual(taggedHits(lists).map((h) => [h.where, h.kind]), [["decisions[2]", "server-error"]]);
   assert.deepEqual(suspectHits(lists).map((h) => [h.where, h.kind]), [["decisions[1]", "server-error"], ["openQuestions[0]", "authorization"]]);
   for (const kind of MERGE_BLOCKER_KINDS) assert.ok(MERGE_BLOCKER_MEANING[kind]);
+});
+
+test("untaggedFindings: a remark row that names a merge-blocker problem is shown for a look", () => {
+  const review = [
+    "| Case | Expected | Recommendation |",
+    "|---|---|---|",
+    "| R2. `POST /down` without a key answers 500 | Not a merge blocker | Remark. Existing error mapping. |",
+    "| R1. The flag has no test of its own | Criterion 4 | Remark. Not fixed here. |",
+  ].join("\n");
+  const found = untaggedFindings(review);
+  assert.equal(found.length, 1);
+  assert.equal(found[0].kind, "server-error");
 });

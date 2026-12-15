@@ -65,8 +65,10 @@ in-progress → done` (plus `superseded`).
 - **Discovery ends at `ready`.** Engineering moves `ready → in-progress → done`.
 - **1-command rule.** One domain story = one command + its events on one aggregate, at most 4 scenarios. A second
   command is a second story.
-- **Fast lane.** `type: chore`/`task` for UI tweaks, refactors, dependencies and setup – no Gherkin matching, no
-  formal reviews.
+- **Chores and tasks.** `type: chore`/`task` for UI tweaks, refactors, dependencies and setup – a checklist, no
+  Gherkin matching.
+- **`risk` is part of the spec.** `low`, `medium` or `high`, set when the story is written and approved with it. It
+  decides the review lane (below); `high` also asks for a research source.
 - **A story that turns out wrong goes back to `review`** with an `[OPEN]` and a row in `OPEN_QUESTIONS.md` – never
   guessed into shape during implementation.
 - **`done` is final.** A change to finished behaviour is a new story.
@@ -124,12 +126,23 @@ which kind of code is tested at which seam – pure rule, command, read model, p
 
 ## Review lanes
 
-Review effort follows the risk of the diff, not a fixed checklist:
+Who reviews is read from the story – its `type` and `risk` – by one function (`lib/lane.ts`). Nobody picks a lane
+while building, and a marathon reads it the same way:
 
-- **Light lane** – small, no domain events, no command, no migration, no input handling, no new dependency:
-  acceptance tester only.
-- **Normal lane** – code reviewer and acceptance tester in parallel, plus a bug-focused or security-focused pass when
-  the diff touches shared platform code or input/auth/uploads.
+- **Fast lane** – `chore` or `task` with `risk: low`: no review. The gate is `verify.ts` and your merge.
+- **Light lane** – `chore` or `task` otherwise, and a `domain` story with `risk: low`: the code reviewer alone;
+  `check-scenarios.ts` stands in for the acceptance tester.
+- **Full lane** – everything else: code reviewer and acceptance tester in parallel, plus a bug-focused or
+  security-focused pass when the diff touches shared platform code or input/auth/uploads.
+
+A missing `risk` counts as `medium`. A lane only goes up: a worker that finds its change touching authorization,
+input handling, a migration or security headers says so in its report, and the story gets the full lane. A merge
+without the reviews of its lane is refused.
+
+**Triage.** A fix pass is for blockers, majors, tagged merge blockers and the minors a reviewer marks `fix now`.
+Every other minor is noted for you and the code stays as it is; a question is an open question or a note. A story
+has at most two fix passes, and it is escalated only when a re-review marks the same finding `still open` or a
+third round would be needed – a finding that is new in the re-review gets the second pass.
 
 ## The acceptance verdict
 
@@ -144,12 +157,16 @@ the main session becomes an **orchestrator** that only coordinates. It claims th
 reviews as `/implement`, and merges the story into an **integration branch** `marathon/<date>` where the full gate
 runs again. At the end there is one pull request for the whole run.
 
-Review findings are handled as in `/implement`: every one is fixed in its story, in one fix pass. The orchestrator
-decides a reviewer question that has a sensible conservative default and hands the default to the worker; only a
-real product or domain decision is left for you. A run never turns leftovers into new stories.
+Review findings are triaged as in `/implement` (*Review lanes*): what must be fixed goes back to the worker, every
+other minor is noted in the summary, and only a real product or domain decision is left for you. A run never turns
+leftovers into new stories.
+
+A story in the fast or light lane takes the `ready` low-risk stories that depend on it in a chain along – a
+**batch** of at most four (`--max-batch`): one worker, one branch, one review, one verify and one merge, with test
+titles and commits still per story. A full-lane story is always built alone.
 
 What the orchestrator would have to ask becomes an **escalation**: the story is set aside with its reason – a
-`blocked` report, a story sent back to review, a second `not accepted` – and the run goes on with the next one. A
+`blocked` report, a story sent back to review, a finding that survived its fix pass – and the run goes on with the next one. A
 red `verify.ts` on the integration branch is different: the run stops at once, because every later story would
 build on a broken base.
 
@@ -174,7 +191,8 @@ session's own pot (`unassigned.json`, never on another story) that the report sh
 
 Spec work happens before story ids exist, so `/shape` and `/feature` mark the feature; the stories point back with
 `feature: <slug>`. The report splits the feature's cost by scenarios (or checklist items) and prices tokens with
-`metrics.prices` from the project profile. Nothing derived is stored, so the key and the prices can change later.
+`metrics.prices` from the project profile, else – for the Claude models – with a built-in list of API list prices.
+It shows uncached and cached tokens apart. Nothing derived is stored, so the key and the prices can change later.
 Details: `.claude/skills/metrics/SKILL.md`.
 
 The same sources also give one session as a file: `kataster export-run --session <id> --out run.json` writes its

@@ -108,20 +108,20 @@ test("resume: a pass that handed in its report is read, not run again – only a
   assert.deepEqual([cont.state.claims["ST-001"].attempts, cont.state.claims["ST-001"].resumed], [2, 1]);
 });
 
-test("merge: a domain story, a tech task or a spike needs an accepting acceptance tester – a chore or a task does not", () => {
+test("merge: a claim from before lanes is judged by its type – domain, tech task and spike need an accepting acceptance tester", () => {
   const facts = {
     current: `marathon/${RUN}`, dirty: [], storyStatus: "done", branchExists: true, branchMerged: true,
     verify: { branch: `marathon/${RUN}`, ok: true, commit: "abc1234", dirty: false, failed: [] }, verifyCoversMerge: true, changedSinceVerify: [], repoMapStale: false,
   };
   for (const type of ["domain", "tech-task", "spike"]) {
     const state = claim(type);
-    assert.match(mergeErrors(state, "ST-001", state.claims["ST-001"], facts).join("\n"), new RegExp(`a ${type} story is merged only after the acceptance-tester accepted it`));
+    assert.match(mergeErrors(state, "ST-001", state.claims["ST-001"], facts).join("\n"), new RegExp(`a story in the full lane \\(${type}\\) is merged only after the acceptance-tester accepted it`));
     const reviewed = applyReview(state, "ST-001", { agent: "acceptance-tester", verdict: "accepted-with-remarks", blocker: 0, major: 0, minor: 0, question: 0 }, T1).state;
     assert.deepEqual(mergeErrors(reviewed, "ST-001", reviewed.claims["ST-001"], facts), [], type);
     const refused = applyReview(state, "ST-001", { agent: "acceptance-tester", verdict: "not-accepted", blocker: 1, major: 0, minor: 0, question: 0 }, T1).state;
     assert.deepEqual(
       mergeErrors(refused, "ST-001", refused.claims["ST-001"], facts).map((x) => x.split(" – ")[0]),
-      [`a ${type} story is merged only after the acceptance-tester accepted it`, "the last review round left findings for a worker"],
+      [`a story in the full lane (${type}) is merged only after the acceptance-tester accepted it`, "the last review round left findings for a worker"],
       `${type}: not accepted`,
     );
   }
@@ -139,7 +139,7 @@ test("summary: passes after a cut-off are named, and decisions taken with a defa
   state.results["ST-001"] = { outcome: "merged", at: T1, attempts: 2, resumed: 1, type: "chore", decisions: [decision] };
   delete state.claims["ST-001"];
   const text = renderSummary(state, new Map([["ST-001", "Foundation"]]), "–");
-  assert.match(text, /\| ST-001 \| Foundation \| chore \| 2 \(1 after a cut-off\) \|/);
+  assert.match(text, /\| ST-001 \| Foundation \| chore \| – \| 2 \(1 after a cut-off\) \|/);
   assert.match(text, /## Decided with a default – confirm or change\n\n- \*\*ST-001\*\*: Which time zone is 'today'\? → \*\*the process's local time zone\*\* – the conventions name days/);
 });
 

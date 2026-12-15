@@ -52,7 +52,7 @@ export interface WorkerFacts {
   changedFiles: string[];
   /** Uncommitted paths in the checkout. */
   uncommitted: string[];
-  verify: { status: VerifyStatus; at: string | null; commit: string | null; failed: string[] };
+  verify: { status: VerifyStatus; at: string | null; commit: string | null; failed: string[]; flaky?: string[] };
   /** Review files of the story that exist in the checkout. */
   reviews: string[];
   /** The tracker the story must be linked to and is not; null when there is nothing to complain about. */
@@ -61,6 +61,17 @@ export interface WorkerFacts {
    * What would stop `story-status.ts ST-NNN done` in this checkout: a scenario without its test, an unticked
    * checklist item. The orchestrator sets `done` after the merge – it must not find out there.
    */
+  doneBlockers: string[];
+  /** In a batch: the stories built after this one on the same branch, in build order. Empty otherwise. */
+  batch: BatchMember[];
+}
+
+/** A story of a batch behind its lead – what `start` and `report` check about it. */
+export interface BatchMember {
+  story: string;
+  title: string | null;
+  storyStatus: string | null;
+  baseStatus: string | null;
   doneBlockers: string[];
 }
 
@@ -111,23 +122,32 @@ function verifyFacts(branch: string | null, head: string | null, uncommitted: st
     since !== null &&
     lines(since).every(isMetricsPath) &&
     uncommitted.every(isMetricsPath);
-  return { status: !current ? "stale" : v.ok ? "green" : "red", at: v.at ?? null, commit: v.commit ?? null, failed };
+  return { status: !current ? "stale" : v.ok ? "green" : "red", at: v.at ?? null, commit: v.commit ?? null, failed, ...(v.flaky?.length ? { flaky: v.flaky } : {}) };
 }
 
-/** What keeps the story in the checkout from `done`. Empty while it is not `in-progress` there, or cannot be parsed. */
-function doneBlockers(story: string, onBranch: boolean): string[] {
+/**
+ * What keeps the story in the checkout from `done`. Empty while it is not `in-progress` there, or cannot be parsed.
+ * The other stories of its batch count as done: the orchestrator sets them `done` in order, after the merge.
+ */
+function doneBlockers(story: string, onBranch: boolean, batch: string[] = []): string[] {
   if (!onBranch) return [];
   try {
     const stories = e.storiesById();
     const s = stories.get(story);
-    return s && s.meta.status === "in-progress" ? e.transitionErrors(s, "in-progress", "done", stories) : [];
+    if (!s || s.meta.status !== "in-progress") return [];
+    const others = new Map(stories);
+    for (const id of batch) {
+      const other = stories.get(id);
+      if (other && id !== story) others.set(id, { ...other, meta: { ...other.meta, status: "done" } });
+    }
+    return e.transitionErrors(s, "in-progress", "done", others);
   } catch {
     return []; // an unreadable backlog is verify.ts's to report
   }
 }
 
-/** Everything about a worker pass that can be read instead of remembered. */
-export function workerFacts(id: string, base: string): WorkerFacts {
+/** Everything about a worker pass that can be read instead of remembered. `batch`: the stories built after `id`. */
+export function workerFacts(id: string, base: string, batch: string[] = []): WorkerFacts {
   const story = id.toUpperCase();
   const baseCommit = git("rev-parse", "--verify", "--quiet", "--short", `${base}^{commit}`) || null;
   const located = locateStory(story, baseCommit ? base : null);
@@ -171,7 +191,19 @@ export function workerFacts(id: string, base: string): WorkerFacts {
     verify: onBranch ? verifyFacts(branch, head, uncommitted) : { status: "not-run", at: null, commit: null, failed: [] },
     reviews,
     unlinked: located && provider !== "local" && !hasExternalKey(located.text) ? provider : null,
-    doneBlockers: doneBlockers(story, onBranch),
+    doneBlockers: doneBlockers(story, onBranch, [story, ...batch]),
+    batch: batch.map((raw) => {
+      const member = raw.toUpperCase();
+      const file = locateStory(member, baseCommit ? base : null);
+      const onBaseText = file && baseCommit ? gitRaw(d.ROOT, ["show", `${base}:${file.path}`]) : null;
+      return {
+        story: member,
+        title: file ? frontValue(file.text, "title") : null,
+        storyStatus: file ? frontValue(file.text, "status") : null,
+        baseStatus: onBaseText === null ? null : frontValue(onBaseText, "status"),
+        doneBlockers: doneBlockers(member, onBranch, [story, ...batch.map((x) => x.toUpperCase())]),
+      };
+    }),
   };
 }
 
@@ -212,6 +244,11 @@ export function planStart(f: WorkerFacts): WorkerStart {
   if (f.branch && pass === "continuation" && f.current === f.branch && f.storyStatus !== "ready" && f.storyStatus !== "in-progress") {
     problems.push(`the story is '${f.storyStatus ?? "?"}' on ${f.branch} – it has to be revised and approved before a worker continues`);
   }
+  for (const m of f.batch) {
+    if (pass === "first" && m.baseStatus !== "ready") {
+      problems.push(m.baseStatus === null ? `${m.story} of the batch is not on '${f.base}'` : `${m.story} of the batch is '${m.baseStatus}' on '${f.base}', not 'ready' – only an approved story starts`);
+    }
+  }
   const target = f.branch ?? "";
   const sw = problems.length || f.current === target ? [] : pass === "first" ? ["switch", "-c", target, f.base] : ["switch", target];
   return { pass, problems, switch: sw };
@@ -235,16 +272,23 @@ export interface WorkerDetails {
   decisions: { question: string; decision: string; why: string }[];
   /** Review findings of a continuation pass and what became of them. */
   findings: { finding: string; action: "fixed" | "skipped" | "open" }[];
+  /** In a batch: the stories the pass left out – unbuilt, still `ready` – and why. */
+  left: { story: string; reason: string }[];
+  /**
+   * What the change touches that the story's `risk` does not cover – authorization, input handling, a migration,
+   * security headers. Empty when nothing. The orchestrator reviews such a story in the full lane (`lib/lane.ts`).
+   */
+  riskFound: string;
 }
 
-const DETAIL_KEYS = ["reason", "newTerms", "adrProposals", "openQuestions", "decisions", "findings"];
+const DETAIL_KEYS = ["reason", "newTerms", "adrProposals", "openQuestions", "decisions", "findings", "riskFound", "left"];
 const QUESTION_KINDS = ["domain", "technical"];
 const FINDING_ACTIONS = ["fixed", "skipped", "open"];
 
 /** Parses the worker's part of the report. Unknown keys and incomplete items are errors, not silently dropped. */
 export function parseDetails(raw: unknown): { details: WorkerDetails; errors: string[] } {
   const errors: string[] = [];
-  const details: WorkerDetails = { reason: "", newTerms: [], adrProposals: [], openQuestions: [], decisions: [], findings: [] };
+  const details: WorkerDetails = { reason: "", newTerms: [], adrProposals: [], openQuestions: [], decisions: [], findings: [], riskFound: "", left: [] };
   if (raw === undefined || raw === null) return { details, errors };
   if (typeof raw !== "object" || Array.isArray(raw)) return { details, errors: ["the details must be a JSON object"] };
   const obj = raw as Record<string, unknown>;
@@ -252,6 +296,10 @@ export function parseDetails(raw: unknown): { details: WorkerDetails; errors: st
   if (obj.reason !== undefined) {
     if (typeof obj.reason === "string") details.reason = obj.reason.trim();
     else errors.push("reason must be a string");
+  }
+  if (obj.riskFound !== undefined && obj.riskFound !== null) {
+    if (typeof obj.riskFound === "string") details.riskFound = obj.riskFound.trim();
+    else errors.push("riskFound must be a string: what the change touches that the story's risk does not cover");
   }
   const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
   const items = (key: keyof WorkerDetails, required: string[], check?: (item: Record<string, unknown>, where: string) => void): void => {
@@ -282,6 +330,7 @@ export function parseDetails(raw: unknown): { details: WorkerDetails; errors: st
   items("findings", ["finding", "action"], (item, where) => {
     if (str(item.action) && !FINDING_ACTIONS.includes(item.action)) errors.push(`${where}.action must be ${FINDING_ACTIONS.join(", ")}`);
   });
+  items("left", ["story", "reason"]);
   return { details, errors };
 }
 
@@ -306,6 +355,10 @@ export function reportErrors(f: WorkerFacts, result: WorkerResult, details: Work
     return errs;
   }
   if (f.storyStatus !== "in-progress") errs.push(`the story is '${f.storyStatus ?? "?"}', not 'in-progress'`);
+  for (const m of f.batch) {
+    if (m.storyStatus !== "in-progress") errs.push(`${m.story} of the batch is '${m.storyStatus ?? "?"}', not 'in-progress' – build it, or report the batch without it (--batch names what was built)`);
+    for (const b of m.doneBlockers) errs.push(`${m.story} could not be set 'done' after the merge: ${b}`);
+  }
   if (!f.commits.length) errs.push(`the branch has no commit that is not on '${f.base}'`);
   if (f.verify.status !== "green") {
     const why = {
@@ -366,5 +419,9 @@ export function buildReport(f: WorkerFacts, result: WorkerResult, details: Worke
     adrProposals: details.adrProposals,
     openQuestions: details.openQuestions,
     decisions: details.decisions,
+    ...(details.riskFound ? { riskFound: details.riskFound } : {}),
+    // The stories of the pass, the lead first: what the orchestrator reviews, merges and sets `done` together.
+    ...(f.batch.length || details.left.length ? { batch: [f.story, ...f.batch.map((m) => m.story)] } : {}),
+    ...(details.left.length ? { left: details.left } : {}),
   };
 }

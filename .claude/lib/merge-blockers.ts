@@ -56,7 +56,8 @@ const CHECKS: [MergeBlockerKind, (text: string) => boolean][] = [
       (SAME_VALUE.test(t) && NORMALISED.test(t)) ||
       /\b(?:bypass(?:es|ed|ing)?|circumvent(?:s|ed|ing)?|get(?:s|ting)? around)\b/i.test(t) ||
       /\b(?:invariant|domain rule|business rule)\b[^.;]{0,40}\b(?:violat\w*|broken|breaks?|not (?:enforced|checked|held))\b/i.test(t) ||
-      /\b(?:violat\w*|breaks?)\b[^.;]{0,20}\b(?:invariant|domain rule|business rule|uniqueness)\b/i.test(t),
+      /\b(?:violat\w*|breaks?)\b[^.;]{0,20}\b(?:invariant|domain rule|business rule|uniqueness)\b/i.test(t) ||
+      /\b(?:looser|weaker|wider) than (?:the |its )?(?:invariant|domain rule|business rule)\b/i.test(t),
   ],
 ];
 
@@ -85,8 +86,11 @@ export function countTagged(reviewText: string): number {
   return reviewText.split("\n").filter((line) => taggedKind(line)).length;
 }
 
-/** Severity and recommendation cells that make a table row a finding (code review, acceptance edge cases). */
-const FINDING_CELL = /^(?:blocker|major|minor|question|fix now)\b/i;
+/**
+ * Severity and recommendation cells that make a table row a finding (code review, acceptance edge cases). A remark
+ * counts: a reviewer who calls a 500 "a remark" has still named it.
+ */
+const FINDING_CELL = /^(?:blocker|major|minor|question|fix now|remark|note|nit)\b/i;
 
 /**
  * Findings of a review file that look like merge blockers but carry no tag: table rows with a severity or a

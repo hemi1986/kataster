@@ -75,8 +75,14 @@ Verdicts: `accepted`, `accepted-with-remarks`, `not-accepted` (acceptance tester
 
 ## Prices
 
-`.claude/project.json` – USD per million tokens, per model (`<model>` or `<provider>/<model>`). There are no
-built-in prices: a model without one shows `–` as cost and is listed as a warning.
+The report prices a Claude model from a built-in list (`.claude/lib/model-prices.ts`): the API list prices of the
+day it names, per token class. That is an estimate of what the work would cost on the API – a subscription is not
+billed per token – and the report says which models it priced this way. Not in it: fast mode, the Batch API,
+US-only inference and the higher rate of Claude Haiku 5.5 for prompts over 100,000 tokens.
+
+Your own prices go into `.claude/project.json` – USD per million tokens, per model (`<model>` or
+`<provider>/<model>`) – and win over the list. Any other model, and a Claude model of another provider, needs
+its price there: without one it shows `–` as cost and is listed as a warning.
 
 ```jsonc
 "metrics": {
@@ -89,6 +95,10 @@ built-in prices: a model without one shows `–` as cost and is listed as a warn
 
 `input` and `output` are required; a cache price is needed as soon as the model used that cache class.
 `cacheWrite1h` falls back to `cacheWrite`. Reasoning is billed as output and is already in `output`.
+
+**Tokens come in two columns.** `Uncached` is input, cache writes and output – what the model read anew or wrote;
+`Cached` is what it read from the prompt cache, usually most of an agent's total at a fraction of the price. The
+table of one story (`--story`) has every class of its own.
 
 ## Spec cost per story
 
@@ -107,6 +117,10 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --since 2026-11-01 -
 ```
 
 `collect` finalises sessions by hand (`--session <id>`, or every idle one); the session hooks normally do it.
+
+**Flaky tests.** The report without `--story` or `--feature` lists the test files that failed in a `verify.ts` run
+and were green on their own, with how often and when last. `verify.ts` appends them to
+`docs/stories/metrics/flaky.jsonl` – committed and kept local like the metrics files.
 
 ## Where the data comes from
 

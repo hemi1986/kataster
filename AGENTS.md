@@ -48,7 +48,22 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   `/feature --research`); findings live in `docs/research/<topic>.md` with an expiry and are cited from a story's
   `sources:`. A gated story (`risk: high` or a configured label) needs a resolvable source before
   `ready-for-human-review`; only a confirmed finding becomes a testable criterion.
-- **Fast lane:** `type: chore` / `type: task`; `/implement` skips Gherkin matching and formal reviews.
+- **Lanes:** `storyLane` (`lib/lane.ts`) is the one place that reads the review lane from a story's `type` and `risk`
+  – `fast` (chore/task with `risk: low`: no review), `light` (chore/task otherwise, domain with `risk: low`: the
+  code reviewer, `check-scenarios` in place of the acceptance tester), `full` (everything else: both). A missing risk
+  counts as medium, a research-gate label outranks `low`. No skill text and no orchestrator picks a lane: the context
+  pack prints it (`## Lane`), `claim` stores it, `marathon-state.ts lane` names the reviewers, and `laneErrors`
+  (`merge-check`, `result … merged`) refuses a merge without them. A lane only goes up: `riskFound` in a worker's
+  report raises it to `full` (`applyRaiseLane`). `chore`/`task` are built without Gherkin matching in every lane.
+- **Batches:** `planBatch` (`lib/engineering.ts`) is the one place that forms a batch – the claimed story and the
+  `ready` fast- and light-lane stories that depend on it in a chain, at most `limits.maxBatch` (`MAX_BATCH` = 4,
+  `start-run --max-batch`, 1 = off). `claim` stores the members in `claim.batch`; the lead's ID stands for the
+  batch in every later command. One worker (`worker.ts … --batch`, `implement/BATCH.md`), one branch, one review
+  file, one verify, one merge; `result … merged` writes a result per story (`batchOf`). A batch only shrinks:
+  `lane` cuts it to the prefix the worker's report names (`applyBatchBuilt`), and `laneErrors` refuses a merge before
+  that. A full-lane story is never batched. For `in-progress`, `transitionErrors` also accepts a dependency that is
+  `in-progress` with nothing left to build (`buildErrors`) – `done` still needs every dependency `done`. The
+  traceability is per story: test titles and commits carry the ID of their own story.
 - **Honest aggregates:** `status: target` (default when missing), `as-is` with evidence, or `unresolved` with an
   open hotspot. A story on an `unresolved` aggregate cannot leave `review`. `/adopt` writes `as-is`/`unresolved`,
   never an invented target.
@@ -98,6 +113,13 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   replaced session is refused by the scripts and blocked on every tool call by `hooks/marathon-guard.ts` (wired in
   `settings.json` and the OpenCode plugin). No heuristic watches for a second worker. `worker.ts report` keeps the
   report (`marathon-reports/`) so `resume` reads it instead of starting another pass.
+- **The worker's report is the source of its decisions.** The worker writes its judgement to
+  `.kataster/details/ST-NNN-report.json`; `worker.ts report` checks it and keeps the report
+  (`.claude/state/marathon-reports/`, hand edits blocked) together with what the reports of earlier passes decided
+  and proposed (`carryReports` in `lib/lease.ts`). `workerBooks` / `withWorkerBooks` (`lib/marathon.ts`) are the one
+  place that reads it: `merge-check`, `result` and `escalate` take the worker's decisions from there – for `escalate`
+  and `result … failed` its open questions too – and an orchestrator's `--details` file adds only its own. The raw
+  details file is never read by the orchestrator's scripts: it carries no run and no pass.
 - **Decided with a default:** a worker settles a technical detail the spec leaves open with the conservative default
   and reports it in `decisions` (never blocking); a domain gap stays `blocked`. The rule lives in the implement
   skill's `WORKER.md`; the PR summary lists the decisions for the user.
@@ -105,17 +127,23 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   answer to client input and an inconsistency that breaks a domain rule are never a default, a skipped finding or an
   open question. **Only the explicit tag `merge-blocker: <kind>` blocks** – written by the reviewers, counted from
   the review file by `marathon-state.ts review`; `worker.ts report`, `merge-check` (before `git merge`) and
-  `result … merged` refuse a tagged one. One fix pass with the reviewer again, then escalation. The text net in
+  `result … merged` refuse a tagged one. A fix pass, then the reviewer again (*Escalation after reviews*). The text net in
   `lib/merge-blockers.ts` never blocks: untagged look-alikes are warnings and the summary's *Possible merge
   blockers – please check*.
 - **Reviewers report, never plan:** `code-reviewer` and `acceptance-tester` create no stories. Findings are fixed in
   the story or handed back as open questions.
-- **Every finding is fixed in its story** – the same rule in `implement/SKILL.md` (step 6) and `marathon/SKILL.md`
-  (step 4). In a marathon one fix pass gets every finding; the orchestrator decides a question with a conservative
-  default (`decisions`, `"by": "orchestrator"`) and skips only a minor the reviewer marks not worth fixing or a real
-  product decision (`review --skip`). `reviewNext` gives a round of minors and decided questions one pass with
-  `THEN` the merge, no second review (`claim.minorPass`); `openFindingErrors` refuses a merge before that pass, a
-  skipped minor without its reason and an open technical question. No step creates a story.
+- **Escalation after reviews:** only when the same finding survives its fix pass – a re-review marks its row
+  `still open` (`countStillOpen` in `lib/review-findings.ts`; it counts only for a reviewer who had findings for a
+  worker before) – or when the story has had its two fix passes (`MAX_FIX_PASSES`, `claim.fixPasses`) and a round
+  still needs one. A finding that is new in a re-review gets the second pass, a merge blocker of the same kind too.
+  `applyContinue` refuses a pass `reviewNext` would not give.
+- **Triage:** the same rule in `implement/SKILL.md` (step 6) and `marathon/SKILL.md` (step 4). A worker gets
+  blockers, majors, merge blockers and the minors a reviewer marks `fix now` in the severity cell of its review file
+  (`lib/review-findings.ts`, counted by `marathon-state.ts review` like the merge-blocker tags). Every other minor is
+  noted – `review` keeps its text, the summary lists it – and a question is an open question (product, domain) or a
+  note; neither starts a pass. `reviewNext` gives a round of `fix now` minors alone one pass with `THEN` the merge, no
+  second review (`claim.minorPass`); `openFindingErrors` refuses a merge before that pass and an open technical
+  question. No step creates a story.
 - **Story metrics:** `/shape`, `/feature`, `/review-stories` and `/implement` mark phases with
   `.claude/skills/metrics/scripts/story-metrics.ts`. Usage comes from harness adapters (`lib/metrics-claude.ts`,
   `lib/metrics-opencode.ts`) that return the same `Stream` shape; entries store raw tokens only, the report prices
@@ -126,6 +154,19 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   that story (files from before 2026-12-06 keep the old rule, the report says so). The worker's first action is
   `mark ST-NNN kontext start`; `marathon-state.ts` marks `orchestration` for the calling session from `claim` to `result`,
   `escalate` or `release` (`callerMarker`), so a story's number holds its orchestrator work and nothing else.
+- **Flaky tests:** `verify.ts` never runs the suite twice. A red test step is retried per failed test file, once,
+  each on its own (`lib/flaky.ts`): all green → the step is green, `flaky` in `last-verify.json`, a line per file in
+  `docs/stories/metrics/flaky.jsonl` (a metrics path – it never makes a tree dirty) and a section in the metrics
+  report. The retry is conservative – more than `MAX_RETRY_FILES` failed files, a file that cannot be read from the
+  output or no command for one file (`commands.testFile`, else derived by `retryCommand`) leaves the step red, and
+  a derived retry counts only when its output names the file (`retryGreen`). Only the `test` step is retried.
+- **Prices:** `resolvePrice` (`lib/metrics.ts`) is the one place that prices a model: the project's
+  `metrics.prices` first, then the built-in list `lib/model-prices.ts` – API list prices of the Claude models with
+  `PRICES_AS_OF`, for the first-party provider only. A model outside the list has no price: a family name is never
+  guessed, and an ID loses only its snapshot date (`canonicalModel`). The report names the models it priced from
+  the list (`listPriced`) and warns where the list is the lower of two tiers (`TIERED`). A new model is a new row
+  and a new date; the prices come from the provider's pricing page, never from memory. Reports show `Uncached` and
+  `Cached` tokens apart (`uncachedTokens`, `cachedTokens`) – a single sum hides that most tokens are cache reads.
 - **Tooling install:** `toolingManager` / `toolingInstall` (`src/install.mjs`) pick npm, pnpm or bun from the profile
   (anything else is npm). The npm lock file ships to npm projects only; an upgrade removes an unmodified one elsewhere.
   `hooks/session-start.ts` has a copy of the commands – change both.
@@ -164,8 +205,8 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   A skill says *ask, read a whole file only to edit it*; an agent without a shell (`researcher`, `domain-architect`) gets
   no shell for it. `ALLOW` carries `domain-model/scripts/*`; the script must stay read-only (`query.test.mjs`).
 - **Skill size:** `implement`, `marathon` and `adopt` keep the normal path in `SKILL.md` and a case that not every
-  session meets in its own file, named in `SKILL.md` where the case starts (`WORKER.md`, `REVIEW.md`, `FINISH.md`,
-  `PROTOTYPE.md`, `SPIKE.md`, `FOUNDATION.md`; `RESUME.md`, `HARNESS.md`, `END.md`; `MARATHON.md`, `RESUME.md`,
+  session meets in its own file, named in `SKILL.md` where the case starts (`WORKER.md`, `BATCH.md`, `REVIEW.md`, `FINISH.md`,
+  `PROTOTYPE.md`, `SPIKE.md`, `FOUNDATION.md`; `RESUME.md`, `HARNESS.md`, `END.md`, `BATCH.md`; `MARATHON.md`, `RESUME.md`,
   `DRAFT.md`, `ANSWERS.md`). `test/skill-size.test.mjs` holds the sizes, that every named file exists, that the worker
   rules are still in `SKILL.md` + `WORKER.md` and that the single-slice flow of `adopt` matches its fixture. A new case
   is a new file, not a longer `SKILL.md`; a harness-specific text goes into a file of its own.

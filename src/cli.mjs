@@ -116,7 +116,7 @@ Useful commands afterwards:
   /event-storming              explore a process or the whole domain
   /feature <idea>              add a feature through grilling, storming, stories
   /review-stories              linter gate + human approval before a story is ready
-  /implement [ST-NNN]          test-first implementation of one story (--fast for chore/task)
+  /implement [ST-NNN]          test-first implementation of one story (reviews by type and risk)
   /backlog                     pull/push the backlog mirror (Jira or GitHub Issues)
   /retro                       retrospective on a session
 `);

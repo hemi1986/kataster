@@ -26,6 +26,7 @@ import {
   type SentenceForm,
 } from "./config.ts";
 import { isType, schemaErrors as schemaErrorsOf } from "./json-schema.ts";
+import { storyLane } from "./lane.ts";
 import * as research from "./research.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -777,6 +778,17 @@ export function validateStories(report: Report, only: string | null = null, leni
     }
     if (m.feature === undefined && labelSlugs.length === 1) {
       r.warn(where, `label 'feature:${labelSlugs[0]}' without the field – add 'feature: ${labelSlugs[0]}'`);
+    }
+
+    // The lane follows `type` and `risk` (lib/lane.ts). Asked for while the story is still being written – a story
+    // that is approved or built keeps the lane it has.
+    if (status === "draft" || status === "review" || status === "ready-for-human-review") {
+      const gate = research.researchGateRequired(m, researchCfg);
+      if (m.risk === undefined || m.risk === null || m.risk === "") {
+        r.warn(where, `no 'risk' – it decides the review lane: low, medium or high. Without it the story counts as medium (${storyLane(m, gate).lane} lane)`);
+      } else if (String(m.risk).toLowerCase() === "low" && gate) {
+        r.warn(where, `'risk: low' with ${gate} – a gated story is never low: it takes the ${storyLane(m, gate).lane} lane`);
+      }
     }
 
     if (m.size === "XL") r.warn(where, "size XL – split the story");

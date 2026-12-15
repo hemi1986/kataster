@@ -17,18 +17,19 @@ import { dirname, join } from "node:path";
 import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
 import { changedPaths, gitRaw, isMetricsPath } from "./git.ts";
-import { type KeptReport, type Lease, LEASE_FILE, readLease, reportFile, REPORTS_DIR } from "./lease.ts";
+import { type Lane, LANE_REVIEWERS } from "./lane.ts";
+import { type KeptReport, type Lease, LEASE_FILE, readLease, readReport, reportFile, REPORTS_DIR } from "./lease.ts";
 import { describeHit, suspectHits, taggedHits } from "./merge-blockers.ts";
 import type { Entry, MetricsFile, ReviewRecord, ReviewVerdict } from "./metrics.ts";
-import { REVIEW_VERDICTS, totalTokens } from "./metrics.ts";
+import { cachedTokens, REVIEW_VERDICTS, totalTokens, uncachedTokens } from "./metrics.ts";
 import type { WorkerFacts } from "./worker.ts";
 
 // --------------------------------------------------------------------------
 // Vocabulary
 // --------------------------------------------------------------------------
-export const DEFAULT_LIMITS: e.MarathonLimits = { maxStories: 6, maxFailures: 3, gateFoundation: true, budgetTokens: null, budgetUsd: null };
-/** A second `not accepted` ends the story: it is escalated instead of fixed a third time. */
-export const MAX_NOT_ACCEPTED = 2;
+export const DEFAULT_LIMITS: e.MarathonLimits = { maxStories: 6, maxFailures: 3, gateFoundation: true, budgetTokens: null, budgetUsd: null, maxBatch: e.MAX_BATCH };
+/** Fix passes a story gets: the one for the first round's findings and one more for what a re-review finds new. */
+export const MAX_FIX_PASSES = 2;
 /** A second pass that ends without a result ends the story as well. */
 export const MAX_FAILED_PASSES = 2;
 /** Foundation tasks – what the foundation gate waits for. */
@@ -39,10 +40,12 @@ export const FOUNDATION_TYPE = "tech-task";
  */
 export const isBookkeepingPath = (path: string): boolean => path.startsWith("docs/") || path === "CONTEXT.md" || path === "AGENTS.md";
 /**
- * Story types whose merge needs an accepting `acceptance-tester` review – the lanes of `/implement`: domain stories
- * and tech tasks take the full lane, a spike's checklist evidence is checked too. Only `chore` and `task` are fast.
+ * Claims from before lanes carry no `lane`: their type decides, as it did – domain stories, tech tasks and spikes
+ * need the acceptance tester, `chore` and `task` are fast.
  */
 export const ACCEPTANCE_TYPES = new Set(["domain", "story", "tech-task", "spike"]);
+/** The lane a claim is judged by (`lib/lane.ts`). */
+export const claimLane = (claim: e.MarathonClaim): Lane => claim.lane ?? (ACCEPTANCE_TYPES.has(claim.type ?? "domain") ? "full" : "fast");
 const ACCEPTING = new Set(["accepted", "accepted-with-remarks"]);
 
 /** The command failed for a reason the caller can fix (exit 1). */
@@ -233,7 +236,18 @@ export function newRun(opts: { run: string; branch: string; base: string; now: s
 // --------------------------------------------------------------------------
 /** Every story the run has taken at least once. */
 export function startedStories(state: e.MarathonState): string[] {
-  return [...new Set([...Object.keys(state.results), ...state.escalations.map((x) => x.story), ...Object.keys(state.claims)])].sort();
+  const batched = [...Object.values(state.claims).flatMap((c) => c.batch ?? []), ...state.escalations.flatMap((x) => x.batch ?? [])];
+  return [...new Set([...Object.keys(state.results), ...state.escalations.map((x) => x.story), ...Object.keys(state.claims), ...batched])].sort();
+}
+
+/** The stories of a claim: its lead and, in a batch, the stories built after it. */
+export const claimStories = (id: string, claim: e.MarathonClaim): string[] => [id, ...(claim.batch ?? [])];
+
+/** How many stories a batch started now may hold: the run's `maxBatch`, cut to what the story limit leaves. */
+export function batchRoom(state: e.MarathonState, lead: string): number {
+  const started = startedStories(state);
+  const left = state.limits.maxStories - started.filter((id) => id !== lead).length;
+  return Math.max(1, Math.min(state.limits.maxBatch ?? 1, e.MAX_BATCH, left));
 }
 
 export function runCounts(state: e.MarathonState): { started: number; merged: number; failed: number; escalated: number; claimed: number } {
@@ -336,7 +350,7 @@ export function assertClaimable(state: e.MarathonState, id: string): void {
 }
 
 /** Takes a story for its first pass of this claim. */
-export function applyClaim(state: e.MarathonState, story: { id: string; branch: string; type: string }, now: string): e.MarathonState {
+export function applyClaim(state: e.MarathonState, story: { id: string; branch: string; type: string; lane?: Lane; batch?: string[] }, now: string): e.MarathonState {
   assertClaimable(state, story.id);
   const next = clone(state);
   next.claims[story.id] = {
@@ -344,6 +358,8 @@ export function applyClaim(state: e.MarathonState, story: { id: string; branch: 
     start: now,
     attempts: (state.results[story.id]?.attempts ?? 0) + 1,
     type: story.type,
+    ...(story.lane ? { lane: story.lane } : {}),
+    ...(story.batch?.length ? { batch: story.batch } : {}),
     phase: "worker",
     passStart: now,
     reviews: [],
@@ -357,11 +373,50 @@ export function applyContinue(state: e.MarathonState, id: string, now: string): 
   claimOf(state, id);
   const next = clone(state);
   const claim = next.claims[id];
-  // A pass for minors and decided questions alone is the claim's only one – the next round with nothing else merges.
-  if (claim.phase === "review" && reviewNext(claim).fix === "minor") claim.minorPass = true;
+  if (claim.phase === "review") {
+    const after = reviewNext(claim);
+    if (after.action === "escalate") throw new MarathonError(`${id} gets no further fix pass – ${escalateWhy(after)}: escalate ${id}`);
+    // A pass for `fix now` minors alone is the claim's only one – the next round with nothing else merges.
+    if (after.fix === "minor") claim.minorPass = true;
+    claim.fixPasses = (claim.fixPasses ?? 0) + 1;
+  }
   claim.attempts += 1;
   claim.phase = "worker";
   claim.passStart = now;
+  return next;
+}
+
+/**
+ * Raises a claim to the full lane – the worker found a risk the story's `risk` does not name. One way only: a lane is
+ * never lowered, so the call is safe to repeat.
+ */
+export function applyRaiseLane(state: e.MarathonState, id: string, reason: string): e.MarathonState {
+  running(state);
+  const claim = claimOf(state, id);
+  if (claimLane(claim) === "full") return state;
+  const next = clone(state);
+  next.claims[id].lane = "full";
+  next.claims[id].laneRaised = reason;
+  // Reviews of the lower lane stand; the missing reviewer still has to run before the merge.
+  if (next.claims[id].phase === "merge") next.claims[id].phase = "review";
+  return next;
+}
+
+/**
+ * A batch shrinks to what its worker built: `built` is the lead and the first members, in order. The stories left
+ * out were not touched and go back into the plan. A batch never grows and never changes its order.
+ */
+export function applyBatchBuilt(state: e.MarathonState, id: string, built: string[]): e.MarathonState {
+  running(state);
+  const claim = claimOf(state, id);
+  const planned = claimStories(id, claim);
+  if (built[0] !== id || built.length > planned.length || built.some((x, i) => x !== planned[i])) {
+    throw new MarathonError(`the worker's report names the batch ${built.join(", ")} – it has to be ${planned.join(", ")} or its first stories, in that order`);
+  }
+  if (built.length === planned.length) return state;
+  const next = clone(state);
+  if (built.length > 1) next.claims[id].batch = built.slice(1);
+  else delete next.claims[id].batch;
   return next;
 }
 
@@ -430,9 +485,69 @@ export function parseDetails(raw: unknown): { details: Details; errors: string[]
   return { details, errors };
 }
 
-const extras = (claim: e.MarathonClaim, details: Details): Pick<e.MarathonResult, "resumed" | "type" | "reviews" | "openQuestions" | "decisions" | "notes"> => ({
+/** What the worker's kept reports of a story hold for the books – every pass of this run. */
+export interface WorkerBooks {
+  /** The decisions of every pass, oldest first, each once. */
+  decisions: e.MarathonDecision[];
+  /** The open questions of the last report – what a `blocked` or `returned-to-review` pass hands over. */
+  openQuestions: e.MarathonQuestion[];
+  newTerms: { term: string; meaning: string }[];
+  adrProposals: { title: string; why: string }[];
+  /** The passes the books were read from; empty when no report of this run is kept. */
+  passes: number[];
+}
+
+const same = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\s+/g, " ") === b.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * Reads the books from a kept report (`worker.ts report` wrote it, from the details file the worker wrote). Pure:
+ * a report of another run counts as none. Entries that are not what a report holds are skipped – the report was
+ * validated when it was made.
+ */
+export function workerBooks(kept: KeptReport | null, run: string): WorkerBooks {
+  const books: WorkerBooks = { decisions: [], openQuestions: [], newTerms: [], adrProposals: [], passes: [] };
+  if (!kept || kept.run !== run) return books;
+  const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+  const rows = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
+  const passes = [...(kept.earlier ?? []), { pass: kept.pass, decisions: kept.report?.decisions, newTerms: kept.report?.newTerms, adrProposals: kept.report?.adrProposals }];
+  for (const p of passes) {
+    books.passes.push(p.pass);
+    for (const x of rows(p.decisions)) {
+      if (!str(x.question) || !str(x.decision) || !str(x.why)) continue;
+      const q = x.question, dec = x.decision;
+      if (!books.decisions.some((y) => same(y.question, q) && same(y.decision, dec))) books.decisions.push({ question: q.trim(), decision: dec.trim(), why: x.why.trim() });
+    }
+    for (const x of rows(p.newTerms)) {
+      const term = x.term;
+      if (str(term) && str(x.meaning) && !books.newTerms.some((y) => same(y.term, term))) books.newTerms.push({ term: term.trim(), meaning: x.meaning.trim() });
+    }
+    for (const x of rows(p.adrProposals)) {
+      const title = x.title;
+      if (str(title) && !books.adrProposals.some((y) => same(y.title, title))) books.adrProposals.push({ title: title.trim(), why: str(x.why) ? x.why.trim() : "" });
+    }
+  }
+  for (const x of rows(kept.report?.openQuestions)) if (str(x.question)) books.openQuestions.push({ question: x.question.trim(), kind: str(x.kind) ? x.kind : "technical" });
+  return books;
+}
+
+/**
+ * The details of a story as the run records them: the worker's decisions from its reports, then what the
+ * orchestrator added – its own decisions, notes and questions. With `questions` the open questions of the worker's
+ * last report come along: that is what an escalation or a failed pass hands to the user. Nothing is taken twice, so
+ * a details file that still repeats the worker's entries does no harm.
+ */
+export function withWorkerBooks(own: Details, books: WorkerBooks, questions: boolean): Details {
+  const decisions = [...books.decisions];
+  for (const x of own.decisions) if (!decisions.some((y) => same(y.question, x.question) && same(y.decision, x.decision))) decisions.push(x);
+  const openQuestions = questions ? [...books.openQuestions] : [];
+  for (const x of own.openQuestions) if (!openQuestions.some((y) => same(y.question, x.question))) openQuestions.push(x);
+  return { decisions, openQuestions, notes: own.notes };
+}
+
+const extras = (claim: e.MarathonClaim, details: Details): Pick<e.MarathonResult, "resumed" | "type" | "lane" | "reviews" | "openQuestions" | "decisions" | "notes"> => ({
   ...(claim.resumed ? { resumed: claim.resumed } : {}),
   ...(claim.type ? { type: claim.type } : {}),
+  ...(claim.lane ? { lane: claim.lane } : {}),
   ...(claim.reviews?.length ? { reviews: claim.reviews } : {}),
   ...(details.openQuestions.length ? { openQuestions: details.openQuestions } : {}),
   ...(details.decisions?.length ? { decisions: details.decisions } : {}),
@@ -446,6 +561,8 @@ export interface MergeFacts {
   dirty: string[];
   /** The story's status in the checkout. */
   storyStatus: string | null;
+  /** In a batch: the status of every story built after the lead, in the checkout. */
+  batchStatus?: Record<string, string | null>;
   branchExists: boolean;
   /** The story branch's head is in the integration branch. */
   branchMerged: boolean;
@@ -456,6 +573,48 @@ export interface MergeFacts {
   changedSinceVerify: string[];
   /** The checked-in repository map no longer matches the repository; null when the project has no map. */
   repoMapStale?: boolean | null;
+  /** What the lane gate reads besides the claim. */
+  lane?: LaneFacts;
+}
+
+export interface LaneFacts {
+  /** `riskFound` of the worker's last report: what the change touches that the story's `risk` does not cover. */
+  riskFound?: string | null;
+  /** Scenarios of the story without a test titled `ST-NNN: <scenario title>` – what check-scenarios.ts lists. */
+  missingScenarios?: string[];
+  /** In a batch: the stories the worker's last `ready-for-review` report names as built, the lead first. */
+  built?: string[] | null;
+}
+
+/**
+ * The reviews a claim's lane asks for before the merge (`lib/lane.ts`): none in the fast lane, the code reviewer in
+ * the light lane – where scenario traceability stands in for the acceptance tester – and both in the full lane. A
+ * risk the worker found is reviewed in the full lane.
+ */
+export function laneErrors(id: string, claim: e.MarathonClaim, f: LaneFacts = {}): string[] {
+  const errs: string[] = [];
+  const lane = claimLane(claim);
+  const reviews = claim.reviews ?? [];
+  if (f.built && f.built.length !== claimStories(id, claim).length) {
+    errs.push(`the worker built ${f.built.join(", ")} of the batch ${claimStories(id, claim).join(", ")} – \`lane ${id}\` first: it takes the stories left out off the claim`);
+  }
+  if (f.riskFound && lane !== "full") {
+    errs.push(`the worker found a risk the story's lane (${lane}) does not cover – ${f.riskFound}: raise it with \`lane ${id}\`, then run the reviewers it names (step 4)`);
+  }
+  // Only a claim that knows its lane is asked for the code reviewer: a claim from before lanes keeps its old gate.
+  if (claim.lane && lane !== "fast" && !reviews.some((r) => r.agent === "code-reviewer")) {
+    errs.push(`the ${lane} lane needs the code-reviewer – no review of it is recorded: run it (step 4) and record it with \`marathon-state.ts review\``);
+  }
+  if (lane === "full" && !reviews.some((r) => r.agent === "acceptance-tester" && ACCEPTING.has(r.verdict))) {
+    errs.push(
+      `a story in the full lane (${claim.type ?? "domain"}) is merged only after the acceptance-tester accepted it – no accepting review is recorded: ` +
+        "run the reviews (step 4) and record them with `marathon-state.ts review`",
+    );
+  }
+  if (lane === "light" && f.missingScenarios?.length) {
+    errs.push(`scenarios without their test (check-scenarios.ts ${id}): ${f.missingScenarios.map((x) => `"${x}"`).join(", ")} – in the light lane this check is the acceptance`);
+  }
+  return errs;
 }
 
 /** Why the story is not merged as far as git and the last verify run can tell; empty means `merged` may be recorded. */
@@ -472,12 +631,11 @@ export function mergeErrors(state: e.MarathonState, id: string, claim: e.Maratho
     errs.push(`code changed after the green verify (${f.changedSinceVerify.slice(0, 5).join(", ")}${f.changedSinceVerify.length > 5 ? ", …" : ""}) – run verify.ts again`);
   }
   if (f.storyStatus !== "done") errs.push(`the story is '${f.storyStatus ?? "?"}', not 'done' – after the merge: story-status.ts ${id} done`);
-  if (ACCEPTANCE_TYPES.has(claim.type ?? "domain") && !(claim.reviews ?? []).some((r) => r.agent === "acceptance-tester" && ACCEPTING.has(r.verdict))) {
-    errs.push(
-      `a ${claim.type ?? "domain"} story is merged only after the acceptance-tester accepted it – no accepting review is recorded. ` +
-        "The fast lane is for chore and task; run the reviews (step 4) and record them with `marathon-state.ts review`",
-    );
+  for (const member of claim.batch ?? []) {
+    const status = f.batchStatus?.[member] ?? null;
+    if (status !== "done") errs.push(`${member} of the batch is '${status ?? "?"}', not 'done' – after ${id}, in the batch's order: story-status.ts ${member} done`);
   }
+  errs.push(...laneErrors(id, claim, f.lane));
   errs.push(...openFindingErrors(id, claim, details));
   errs.push(...mergeBlockerErrors(id, claim, details));
   if (f.repoMapStale) errs.push("the repository map is stale after the merge – run `node .claude/skills/adopt/scripts/repo-map.ts` and commit it with the bookkeeping");
@@ -485,32 +643,26 @@ export function mergeErrors(state: e.MarathonState, id: string, claim: e.Maratho
   return errs;
 }
 
-/** Kinds of open question a merged story may leave for the user – a technical question is decided with a default. */
+/** Kinds of open question a merged story may leave for the user – anything else is a note or was a finding. */
 export const OPEN_QUESTION_KINDS = ["domain", "product"];
-const SKIPPED_NOTE = /^minor skipped\b/i;
-const SKIPPED_WITH_REASON = /^minor skipped\b.*\S.*\s[–-]\s+\S/i;
 
 /**
  * What the reviews and the details of a merge may not leave behind, apart from merge blockers: a round whose
- * findings still wait for their fix pass, a skipped minor without its reason, an open technical question. A finding
- * is fixed in the story or is a question only the user can answer – nothing waits for a follow-up story.
+ * findings still wait for their fix pass, and an open question that is no product or domain decision. A minor
+ * without the reviewer's `fix now` waits for nothing – it is noted for the user.
  */
 export function openFindingErrors(id: string, claim: e.MarathonClaim, details?: Details): string[] {
   const errs: string[] = [];
   const next = reviewNext(claim);
   if (next.action === "fixes") {
-    errs.push(`the last review round left findings for a worker – one fix pass with all of them first: claim ${id} --continue`);
+    errs.push(`the last review round left findings for a worker – their fix pass first: claim ${id} --continue`);
   }
-  // A merge blocker that survived its fix pass is mergeBlockerErrors' to name.
-  if (next.action === "escalate" && next.reason === "not-accepted") errs.push(`'not accepted' ${next.notAccepted} times – the story is escalated, not merged: escalate ${id}`);
-  (details?.notes ?? []).forEach((note, i) => {
-    if (SKIPPED_NOTE.test(note) && !SKIPPED_WITH_REASON.test(note)) errs.push(`notes[${i}] skips a minor without its reason – write it as "minor skipped: <finding> – <why the reviewer marks it not worth fixing>"`);
-  });
+  if (next.action === "escalate") errs.push(`${escalateWhy(next)} – the story is escalated, not merged: escalate ${id}`);
   (details?.openQuestions ?? []).forEach((q, i) => {
     if (!OPEN_QUESTION_KINDS.includes(q.kind)) {
       errs.push(
-        `openQuestions[${i}] is a ${q.kind} question – only a product or domain decision stays open: decide it with the ` +
-          `conservative default (a decision by the orchestrator) and hand it to a fix pass (claim ${id} --continue), or escalate the story`,
+        `openQuestions[${i}] is a ${q.kind} question – only a product or domain decision stays open for the user: ` +
+          `write it as a \`notes\` line ("question noted: <question> – <the reviewer's recommendation>"), or escalate the story when it cannot be merged without the answer`,
       );
     }
   });
@@ -527,11 +679,14 @@ export function mergeBlockerErrors(id: string, claim: e.MarathonClaim, details?:
   const errs: string[] = [];
   const latest = new Map<string, e.MarathonReview>();
   for (const r of claim.reviews ?? []) latest.set(r.agent, r);
+  const next = reviewNext(claim);
   for (const [agent, r] of latest) {
     if ((r.mergeBlocker ?? 0) > 0) {
       errs.push(
-        `${agent}'s last review has ${r.mergeBlocker} merge blocker(s) – they are never merged: a fix pass ` +
-          `(claim ${id} --continue), then ${agent} again; still there → escalate`,
+        `${agent}'s last review has ${r.mergeBlocker} merge blocker(s) – they are never merged: ` +
+          (next.action === "escalate"
+            ? `${escalateWhy(next)} – escalate ${id}`
+            : `a fix pass (claim ${id} --continue), then ${agent} again; marked \`still open\` there → escalate`),
       );
     }
   }
@@ -539,7 +694,7 @@ export function mergeBlockerErrors(id: string, claim: e.MarathonClaim, details?:
     for (const hit of taggedHits({ decisions: details.decisions, openQuestions: details.openQuestions })) {
       errs.push(
         `${describeHit(hit)} – a merge blocker is never merged as a decision or an open question: a fix pass with it ` +
-          `(claim ${id} --continue), then the reviewer again; still open after that → escalate`,
+          `(claim ${id} --continue), then the reviewer again; marked \`still open\` there → escalate`,
       );
     }
   }
@@ -562,6 +717,18 @@ export function mergeSuspects(reviews: readonly e.MarathonReview[] | undefined, 
   return [...fromReviews, ...fromDetails];
 }
 
+/** The minors each reviewer's last review notes without `fix now` – for the summary, one line each. */
+export function notedFindings(reviews: readonly e.MarathonReview[] | undefined): string[] {
+  const latest = new Map<string, e.MarathonReview>();
+  for (const r of reviews ?? []) latest.set(r.agent, r);
+  return [...latest.values()].flatMap((r) => {
+    const texts = (r.noted ?? []).map((text) => `${r.agent}: ${cellText(text)}`);
+    const rest = Math.max(0, r.minor - fixNow(r) - texts.length);
+    return rest ? [...texts, `${r.agent}: ${rest} ${texts.length ? "further " : ""}minor(s) in its review file`] : texts;
+  });
+}
+const cellText = (v: string): string => v.replaceAll("\n", " ");
+
 /** The story is in the integration branch and `done` there. Ends the claim and the series of failures. */
 export function applyMerged(state: e.MarathonState, id: string, details: Details, now: string): e.MarathonState {
   running(state);
@@ -569,12 +736,16 @@ export function applyMerged(state: e.MarathonState, id: string, details: Details
   const next = clone(state);
   delete next.claims[id];
   next.results[id] = { outcome: "merged", at: now, branch: claim.branch, attempts: claim.attempts, ...extras(claim, details) };
+  // The stories of a batch are merged with their lead; passes, reviews and details are the lead's.
+  for (const member of claim.batch ?? []) {
+    next.results[member] = { outcome: "merged", at: now, branch: claim.branch, attempts: claim.attempts, batchOf: id, ...(claim.lane ? { lane: claim.lane } : {}) };
+  }
   next.consecutiveFailures = 0;
   return next;
 }
 
 function escalation(id: string, claim: e.MarathonClaim, reason: string, details: Details, now: string): e.MarathonEscalation {
-  return { story: id, reason, at: now, branch: claim.branch, attempts: claim.attempts, ...extras(claim, details) };
+  return { story: id, reason, at: now, branch: claim.branch, ...(claim.batch?.length ? { batch: claim.batch } : {}), attempts: claim.attempts, ...extras(claim, details) };
 }
 
 /**
@@ -622,67 +793,86 @@ export interface ReviewInput {
   question: number;
   /** Findings tagged `merge-blocker: <kind>` in the review file (`lib/merge-blockers.ts`). */
   mergeBlocker: number;
+  /** Minors the review file marks `fix now` (`lib/review-findings.ts`). */
+  fixNow?: number;
+  /** The minors without the mark, for the summary. */
+  noted?: string[];
+  /** Findings a re-review marks `still open` (`lib/review-findings.ts`). */
+  stillOpen?: number;
   /** Findings that look like merge blockers but carry no tag – shown for a look, never blocking. */
   possible?: e.PossibleMergeBlocker[];
 }
 
 const blocks = (r: e.MarathonReview): boolean => (r.mergeBlocker ?? 0) > 0;
-/** Minors and questions of a review that get a fix pass – all but the ones the orchestrator skipped. */
-const unfixed = (r: e.MarathonReview): number => Math.max(0, r.minor + r.question - (r.skip ?? 0));
+/** Minors the reviewer marked `fix now` – the only minors a worker gets. */
+const fixNow = (r: e.MarathonReview): number => Math.min(r.fixNow ?? 0, r.minor);
 const needsFixes = (r: e.MarathonReview): boolean =>
   r.verdict === "not-accepted" || r.verdict === "fix-blockers-first" || r.blocker + r.major > 0 || blocks(r);
 
 /**
- * What follows the reviews of the current round (the reviews since the last worker pass started):
- *   escalate – the story was `not accepted` twice, or a reviewer reports a merge blocker again after the fix pass
- *              for its last one; a further round is the user's decision (`reason` says which)
- *   fixes    – one worker pass with every finding of the round. `fix: "findings"` – a reviewer does not accept,
- *              there are blockers or majors, or a merge blocker: `again` names the reviewers who run again before the
- *              merge – the acceptance tester when it did not accept, every reviewer who reported a merge blocker;
- *              `then` is `acceptance` when that is the acceptance tester alone, `review` for more, `merge` for none.
- *              `fix: "minor"` – only minors and questions the orchestrator decided, and no such pass has run on the
- *              claim yet: `then` is `merge`, nobody reviews that pass again
- *   merge    – nothing left for a worker: no finding, only skipped ones, or the minor pass has run already
+ * What follows the reviews of the current round (the reviews since the last worker pass started). The triage: a
+ * worker gets blockers, majors, merge blockers and the minors a reviewer marked `fix now`. Every other minor and
+ * every question is noted for the user and starts no pass.
+ *   escalate – a reviewer marks a finding `still open` after the fix pass that was to fix it (the same finding
+ *              survived), or the story has had its two fix passes and a reviewer still wants one; a further round
+ *              is the user's decision (`reason` says which). A finding that is new in a re-review gets one more pass
+ *   fixes    – one worker pass. `fix: "findings"` – a reviewer does not accept, there are blockers or majors, or a
+ *              merge blocker (the round's `fix now` minors ride along): `again` names the reviewers who run again
+ *              before the merge – the acceptance tester when it did not accept, every reviewer who reported a merge
+ *              blocker; `then` is `acceptance` when that is the acceptance tester alone, `review` for more, `merge`
+ *              for none. `fix: "minor"` – only `fix now` minors, and no such pass has run on the claim yet: `then`
+ *              is `merge`, nobody reviews that pass again
+ *   merge    – nothing left for a worker: no finding, only noted ones, or the pass for `fix now` minors has run
  */
 export interface ReviewNext {
   action: "escalate" | "fixes" | "merge";
   then: "acceptance" | "review" | "merge" | null;
-  /** What the fix pass is for: blockers, majors or merge blockers (and the rest with them), or minors and decided questions alone. */
+  /** What the fix pass is for: blockers, majors or merge blockers (and the `fix now` minors with them), or `fix now` minors alone. */
   fix: "findings" | "minor" | null;
   /** Reviewers who review again after the fix pass, before the merge. */
   again: string[];
   /** Why the story escalates; null otherwise. */
-  reason: "not-accepted" | "merge-blocker" | null;
-  notAccepted: number;
+  reason: "still-open" | "fix-passes" | null;
+  /** Findings the round's re-reviews mark `still open`. */
+  stillOpen: number;
+  /** Fix passes the claim has had. */
+  fixPasses: number;
   /** Findings of the round, summed over its reviewers. */
-  round: { blocker: number; major: number; minor: number; question: number; mergeBlocker: number; skip: number };
+  round: { blocker: number; major: number; minor: number; question: number; mergeBlocker: number; fixNow: number };
 }
 
 export function reviewNext(claim: e.MarathonClaim): ReviewNext {
   const all = claim.reviews ?? [];
   const since = claim.passStart ?? claim.start;
   const round = all.filter((r) => r.at >= since);
-  const sum = { blocker: 0, major: 0, minor: 0, question: 0, mergeBlocker: 0, skip: 0 };
+  const sum = { blocker: 0, major: 0, minor: 0, question: 0, mergeBlocker: 0, fixNow: 0 };
   for (const r of round) {
     for (const k of ["blocker", "major", "minor", "question"] as const) sum[k] += r[k];
     sum.mergeBlocker += r.mergeBlocker ?? 0;
-    sum.skip += Math.min(r.skip ?? 0, r.minor + r.question);
+    sum.fixNow += fixNow(r);
   }
-  const notAccepted = all.filter((r) => r.verdict === "not-accepted").length;
-  const base = { again: [] as string[], fix: null, notAccepted, round: sum };
-  // One fix pass per merge blocker: a reviewer who reported one and, after the fix pass, reports one again → the user
-  // decides. A reviewer's first merge blocker in a later round still gets its fix pass.
+  const fixPasses = claim.fixPasses ?? 0;
+  // `still open` counts in a re-review only: the reviewer had findings for a worker before this round, and still has.
   const before = (agent: string) => all.filter((r) => r.agent === agent && r.at < since).at(-1);
-  if (round.some((r) => blocks(r) && before(r.agent) && blocks(before(r.agent)!))) return { ...base, action: "escalate", then: null, reason: "merge-blocker" };
-  if (notAccepted >= MAX_NOT_ACCEPTED) return { ...base, action: "escalate", then: null, reason: "not-accepted" };
+  const survivors = round.filter((r) => (r.stillOpen ?? 0) > 0 && needsFixes(r) && before(r.agent) && needsFixes(before(r.agent)!));
+  const stillOpen = survivors.reduce((n, r) => n + (r.stillOpen ?? 0), 0);
+  const base = { again: [] as string[], fix: null, stillOpen, fixPasses, round: sum };
+  if (stillOpen) return { ...base, action: "escalate", then: null, reason: "still-open" };
+  if (round.some(needsFixes) && fixPasses >= MAX_FIX_PASSES) return { ...base, action: "escalate", then: null, reason: "fix-passes" };
   if (round.some(needsFixes)) {
     const again = [...new Set(round.filter((r) => r.verdict === "not-accepted" || blocks(r)).map((r) => r.agent))];
     const then = !again.length ? "merge" : again.length === 1 && again[0] === "acceptance-tester" ? "acceptance" : "review";
     return { ...base, action: "fixes", then, fix: "findings", again, reason: null };
   }
-  if (!claim.minorPass && round.some((r) => unfixed(r) > 0)) return { ...base, action: "fixes", then: "merge", fix: "minor", reason: null };
+  if (!claim.minorPass && sum.fixNow > 0 && fixPasses < MAX_FIX_PASSES) return { ...base, action: "fixes", then: "merge", fix: "minor", reason: null };
   return { ...base, action: "merge", then: null, reason: null };
 }
+
+/** Why `reviewNext` escalates, in words. */
+export const escalateWhy = (next: ReviewNext): string =>
+  next.reason === "still-open"
+    ? `${next.stillOpen} finding(s) are still open after the fix pass that was to fix them`
+    : `the story has had its ${MAX_FIX_PASSES} fix passes and the reviews still leave findings for a worker`;
 
 /** Records a review on the claim and moves the claim to where the round now stands. */
 export function applyReview(state: e.MarathonState, id: string, review: ReviewInput, now: string): { state: e.MarathonState; next: ReviewNext } {
@@ -806,7 +996,7 @@ export function nextStep(state: e.MarathonState, f: StopFacts): NextStep {
 // --------------------------------------------------------------------------
 const reviewLine = (reviews: e.MarathonReview[] | undefined): string =>
   (reviews ?? [])
-    .map((r) => `${r.agent}: ${r.verdict.replaceAll("-", " ")}${r.blocker + r.major + r.minor + r.question ? ` (${r.blocker}B ${r.major}M ${r.minor}m ${r.question}Q${r.skip ? `, ${r.skip} skipped` : ""})` : ""}`)
+    .map((r) => `${r.agent}: ${r.verdict.replaceAll("-", " ")}${r.blocker + r.major + r.minor + r.question ? ` (${r.blocker}B ${r.major}M ${r.minor}m ${r.question}Q${r.fixNow ? `, ${r.fixNow} fix now` : ""})` : ""}`)
     .join("; ") || "–";
 const cell = (v: string): string => v.replaceAll("|", "\\|").replaceAll("\n", " ");
 const passes = (attempts: number | undefined, resumed: number | undefined): string => `${attempts ?? 0}${resumed ? ` (${resumed} after a cut-off)` : ""}`;
@@ -815,7 +1005,7 @@ const passes = (attempts: number | undefined, resumed: number | undefined): stri
  * The run as Markdown: what was merged, what was escalated and why, the open questions, the metrics. `metrics` is
  * the rendered metrics table of the run's stories (or a line saying why there is none).
  */
-export function renderSummary(state: e.MarathonState, titles: Map<string, string>, metrics: string): string {
+export function renderSummary(state: e.MarathonState, titles: Map<string, string>, metrics: string, types?: Map<string, string>): string {
   const c = runCounts(state);
   const title = (id: string): string => titles.get(id) ?? "";
   const escalated = new Set(state.escalations.map((x) => x.story));
@@ -832,11 +1022,17 @@ export function renderSummary(state: e.MarathonState, titles: Map<string, string
   out.push("## Merged", "");
   if (!merged.length) out.push("None.", "");
   else {
-    out.push("| Story | Title | Type | Passes | Reviews |", "|---|---|---|---:|---|");
-    for (const [id, r] of merged) out.push(`| ${id} | ${cell(title(id))} | ${r.type ?? "–"} | ${passes(r.attempts, r.resumed)} | ${cell(reviewLine(r.reviews))} |`);
+    out.push("| Story | Title | Type | Lane | Passes | Reviews |", "|---|---|---|---|---:|---|");
+    for (const [id, r] of merged) {
+      const reviews = r.batchOf ? `in the batch of ${r.batchOf}` : cell(reviewLine(r.reviews));
+      out.push(`| ${id} | ${cell(title(id))} | ${r.type ?? types?.get(id) ?? "–"} | ${r.lane ?? "–"} | ${r.batchOf ? "–" : passes(r.attempts, r.resumed)} | ${reviews} |`);
+    }
     out.push("");
     for (const [id, r] of merged) for (const note of r.notes ?? []) out.push(`- ${id}: ${note}`);
     if (merged.some(([, r]) => r.notes?.length)) out.push("");
+    // Minors without the reviewer's `fix now`: merged as they are, for the user to read – nobody fixed them.
+    const noted = merged.flatMap(([id, r]) => notedFindings(r.reviews).map((text) => `- ${id}: ${text}`));
+    if (noted.length) out.push("### Minors noted, not fixed", "", ...noted, "");
   }
 
   out.push("## Escalations", "");
@@ -844,6 +1040,7 @@ export function renderSummary(state: e.MarathonState, titles: Map<string, string
   for (const x of state.escalations) {
     out.push(`- **${x.story}${title(x.story) ? ` – ${title(x.story)}` : ""}** – ${x.reason}`);
     out.push(`  - ${x.branch ? `branch \`${x.branch}\` (local, not merged)` : "no branch"} · ${passes(x.attempts, x.resumed)} pass(es) · reviews: ${reviewLine(x.reviews)}`);
+    if (x.batch?.length) out.push(`  - a batch: ${x.batch.join(", ")} ${x.batch.length === 1 ? "was" : "were"} built on the same branch and wait${x.batch.length === 1 ? "s" : ""} with it`);
     for (const note of x.notes ?? []) out.push(`  - ${note}`);
   }
   if (state.escalations.length) out.push("");
@@ -920,7 +1117,53 @@ export function claimFacts(f: Pick<WorkerFacts, "branchExists" | "commits" | "ba
   return { branchExists: f.branchExists, merged };
 }
 
-export function mergeFacts(state: e.MarathonState, claim: e.MarathonClaim, storyStatus: string | null): MergeFacts {
+/** The status of each story in the checkout, by ID. */
+function batchStatus(ids: string[]): Record<string, string | null> {
+  let stories: Map<string, d.Story> = new Map();
+  try {
+    stories = e.storiesById();
+  } catch {
+    // an unreadable backlog leaves every status unknown – the gate names them
+  }
+  return Object.fromEntries(ids.map((id) => [id, stories.get(id) ? String(stories.get(id)!.meta.status) : null]));
+}
+
+/** The stories the worker's kept `ready-for-review` report names as built – null when the claim is no batch or no such report is kept. */
+export function builtBatch(id: string, claim: e.MarathonClaim, run: string): string[] | null {
+  if (!claim.batch?.length) return null;
+  const kept = readReport(id);
+  if (kept?.run !== run || kept.result !== "ready-for-review") return null;
+  return Array.isArray(kept.report?.batch) ? (kept.report.batch as unknown[]).map(String) : [id];
+}
+
+/** What the lane gate needs from the checkout: the worker's kept report and, in the light lane, the scenario coverage. */
+export function laneFacts(id: string, claim: e.MarathonClaim, run: string): LaneFacts {
+  const kept = readReport(id);
+  const riskFound = kept?.run === run && typeof kept.report?.riskFound === "string" ? kept.report.riskFound : null;
+  const built = builtBatch(id, claim, run);
+  const missingScenarios: string[] = [];
+  if (claimLane(claim) === "light") {
+    try {
+      const stories = e.storiesById();
+      const titles = e.testTitles();
+      for (const member of claimStories(id, claim)) {
+        const story = stories.get(member);
+        if (story && d.isDomain(story.meta)) missingScenarios.push(...e.scenarioCoverage(story, titles).missing.map((x) => (claim.batch?.length ? `${member}: ${x}` : x)));
+      }
+    } catch {
+      // an unreadable backlog is verify.ts's to report
+    }
+  }
+  return { riskFound, missingScenarios, built };
+}
+
+/** The reviewers still to run for the claim's lane: those of the lane without a recorded review. */
+export function reviewersToRun(claim: e.MarathonClaim): string[] {
+  const seen = new Set((claim.reviews ?? []).map((r) => r.agent));
+  return LANE_REVIEWERS[claimLane(claim)].filter((agent) => !seen.has(agent));
+}
+
+export function mergeFacts(state: e.MarathonState, claim: e.MarathonClaim, storyStatus: string | null, id?: string): MergeFacts {
   const exists = branchExists(claim.branch);
   const v = e.readVerifyState();
   const target = `refs/heads/${state.integrationBranch}`;
@@ -935,6 +1178,8 @@ export function mergeFacts(state: e.MarathonState, claim: e.MarathonClaim, story
     verifyCoversMerge: covers,
     changedSinceVerify: covers ? lines(git("diff", "--name-only", v!.commit!, target)).filter((p) => !isBookkeepingPath(p)) : [],
     repoMapStale: repoMapStale(),
+    ...(id ? { lane: laneFacts(id, claim, state.run) } : {}),
+    ...(claim.batch?.length ? { batchStatus: batchStatus(claim.batch) } : {}),
   };
 }
 
@@ -978,16 +1223,20 @@ export function unmergedMetrics(state: e.MarathonState): { entries: Entry[]; rev
  * Tokens and cost of the run's stories since the run started – their phases (the orchestrator's own `orchestration`
  * included) and, in files of the old rule, their unassigned entries; no spec share, and not the sessions' pots.
  */
-export async function runUsage(state: e.MarathonState): Promise<RunUsage & { report: import("./metrics-report.ts").ReportData }> {
+export async function runUsage(state: e.MarathonState): Promise<RunUsage & { uncached: number; cached: number; report: import("./metrics-report.ts").ReportData }> {
   const { buildReport } = await import("./metrics-report.ts");
   const report = buildReport({ stories: startedStories(state), since: state.startedAt, extra: unmergedMetrics(state) });
   let tokens = 0;
+  let uncached = 0;
+  let cached = 0;
   let costUsd: number | null = 0;
   for (const s of report.stories) {
     tokens += totalTokens(s.own.tokens) + totalTokens(s.unassigned.tokens);
+    uncached += uncachedTokens(s.own.tokens) + uncachedTokens(s.unassigned.tokens);
+    cached += cachedTokens(s.own.tokens) + cachedTokens(s.unassigned.tokens);
     costUsd = costUsd === null || s.own.costUsd === null || s.unassigned.costUsd === null ? null : costUsd + s.own.costUsd + s.unassigned.costUsd;
   }
-  return { tokens, costUsd, unpriced: report.unpriced, report };
+  return { tokens, uncached, cached, costUsd, unpriced: report.unpriced, report };
 }
 
 /** Everything `stopReason` needs, read from the checkout. The usage is read only when a budget is set. */

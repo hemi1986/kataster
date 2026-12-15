@@ -4,25 +4,39 @@
  * state file is an error and is never overwritten.
  *
  *   start-run [--base <branch>] [--max-stories 6] [--max-failures 3] [--no-gate-foundation]
- *             [--budget-tokens <n>] [--budget-usd <n>]
+ *             [--budget-tokens <n>] [--budget-usd <n>] [--max-batch 4]
  *       Starts a run: names it after the day, cuts the integration branch `marathon/<date>` from the base (the
  *       default branch) and writes the state. Refuses while an earlier run is not finished, and while an adopt
  *       marathon is running on this checkout.
  *   claim ST-NNN [--continue]
  *       Takes the planned story for a worker. `--continue` starts a further pass on a story that is claimed already.
  *       Exit 3 = the run has to stop (limit, budget, red verify, foundation gate, nothing planned).
- *   review ST-NNN <agent> --verdict <verdict> [--blocker n] [--major n] [--minor n] [--question n] [--skip n]
+ *       The claim keeps the story's lane (lib/lane.ts) – from its `type` and `risk`, as the story is on the
+ *       integration branch. A story in the fast or light lane takes the chain of fast- and light-lane stories
+ *       that depend on it along as a batch (`planBatch`, at most `--max-batch`): one worker, one branch, one
+ *       review, one verify, one merge. The story's ID stands for the batch in every later command.
+ *   lane ST-NNN [--raise <reason>]
+ *       Prints the claim's lane and the reviewers still to run. When the worker's report names a risk the story does
+ *       not (`riskFound`), or with `--raise`, the lane becomes `full` first – it is never lowered. A batch shrinks
+ *       to the stories its worker's report names as built.
+ *   review ST-NNN <agent> --verdict <verdict> [--blocker n] [--major n] [--minor n] [--question n]
  *       Records a review on the claim and in the story metrics, and prints what follows: fixes, merge or escalate.
- *       Every finding gets one fix pass – minors and questions too, unless `--skip` counts them out (a minor the
- *       reviewer marks as not worth fixing, a question that is a real product decision). A pass for minors and
- *       decided questions alone is not reviewed again: its THEN is the merge.
+ *       The triage: a worker gets blockers, majors, merge blockers and the minors whose severity cell in the review
+ *       file says `fix now` (lib/review-findings.ts). Every other minor is noted for the user – the summary lists
+ *       it – and a question is a note or an open question; neither starts a pass. A pass for `fix now` minors alone
+ *       is not reviewed again: its THEN is the merge. A story gets two fix passes: a re-review that marks a finding
+ *       `still open` escalates it (the same finding survived its pass), one that finds something new gets one more.
  *       The merge blockers are the findings the review file tags `merge-blocker: <kind>` (lib/merge-blockers.ts);
  *       a finding that looks like one without the tag is a WARN line and goes into the summary, never blocking.
+ *   The worker's part of the details – its decisions, for `escalate` and `result … failed` also its open questions –
+ *   is read from the reports `worker.ts report` kept (every pass of the run): `--details` holds only what the
+ *   orchestrator adds.
+ *
  *   merge-check ST-NNN [--details <file>|-]
  *       read-only: refuses (exit 1) while a reviewer's last review has a merge blocker or the details carry one as a
- *       decision or an open question, while the last round's findings wait for their fix pass, or while the details
- *       skip a minor without its reason or leave a technical question open – run before `git merge`, so none of it
- *       reaches the integration branch.
+ *       decision or an open question, while a review of the claim's lane is missing (in the light lane: a scenario
+ *       without its test), while the last round's findings wait for their fix pass, or while the details
+ *       leave a technical question open – run before `git merge`, so none of it reaches the integration branch.
  *   result ST-NNN merged|failed [--reason <text>] [--details <file>|-]
  *       Ends the claim. `merged` is checked against git and the last verify.ts run.
  *   escalate ST-NNN --reason <text> [--details <file>|-]
@@ -56,7 +70,9 @@ import * as m from "../../../lib/marathon.ts";
 import type { ReviewVerdict } from "../../../lib/metrics.ts";
 import { appendMarker, appendReview, callerMarker, collectPass, REVIEW_VERDICTS, stateDir } from "../../../lib/metrics.ts";
 import { ADOPT_STATE_FILE, emptyLease, leaseOf, readLease, readReport, reportFile, orchestratorError, runningRun, supersedeWorker, takeOrchestrator, type Lease } from "../../../lib/lease.ts";
+import { describeLane, storyLane } from "../../../lib/lane.ts";
 import { countTagged, untaggedFindings } from "../../../lib/merge-blockers.ts";
+import { countFixNow, countStillOpen, notedMinors } from "../../../lib/review-findings.ts";
 import { storyBranch, workerFacts } from "../../../lib/worker.ts";
 
 const SCRIPT = "node .claude/skills/marathon/scripts/marathon-state.ts";
@@ -65,19 +81,20 @@ const SCRIPT = "node .claude/skills/marathon/scripts/marathon-state.ts";
 const REVIEW_FILE: Record<string, string> = { "code-reviewer": "code-review", "acceptance-tester": "acceptance" };
 
 /**
- * The merge blockers of a reviewer's file: the findings tagged `merge-blocker: <kind>` – the only ones that block –
- * and the untagged findings that look like one.
+ * What a reviewer's file marks: the findings tagged `merge-blocker: <kind>` – the only ones that block – the
+ * untagged findings that look like one, the minors marked `fix now` and the minors without the mark.
  */
-function reviewFileBlockers(id: string, agent: string): { tagged: number; possible: e.PossibleMergeBlocker[] } {
+function reviewFileMarks(id: string, agent: string): { tagged: number; possible: e.PossibleMergeBlocker[]; fixNow: number; noted: string[]; stillOpen: number } {
   const path = join(d.ROOT, "docs", "reviews", `${id}-${REVIEW_FILE[agent] ?? agent}.md`);
-  if (!existsSync(path)) return { tagged: 0, possible: [] };
+  if (!existsSync(path)) return { tagged: 0, possible: [], fixNow: 0, noted: [], stillOpen: 0 };
   const text = readFileSync(path, "utf8");
-  return { tagged: countTagged(text), possible: untaggedFindings(text) };
+  return { tagged: countTagged(text), possible: untaggedFindings(text), fixNow: countFixNow(text), noted: notedMinors(text), stillOpen: countStillOpen(text) };
 }
 const USAGE = `Usage:
-  ${SCRIPT} start-run [--base <branch>] [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>]
+  ${SCRIPT} start-run [--base <branch>] [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>] [--max-batch <n>]
   ${SCRIPT} claim ST-NNN [--continue]
-  ${SCRIPT} review ST-NNN <agent> --verdict <verdict> [--blocker <n>] [--major <n>] [--minor <n>] [--question <n>] [--skip <n>]
+  ${SCRIPT} lane ST-NNN [--raise <reason>]
+  ${SCRIPT} review ST-NNN <agent> --verdict <verdict> [--blocker <n>] [--major <n>] [--minor <n>] [--question <n>]
   ${SCRIPT} merge-check ST-NNN [--details <file>|-]
   ${SCRIPT} result ST-NNN merged|failed [--reason <text>] [--details <file>|-]
   ${SCRIPT} escalate ST-NNN --reason <text> [--details <file>|-]
@@ -93,10 +110,11 @@ const USAGE = `Usage:
   --no-gate-foundation   do not stop after the foundation tasks (type: ${m.FOUNDATION_TYPE}); the gate is on by default
   --budget-tokens <n>    tokens the run's stories may use, from the story metrics (k and M are understood: 800k, 2.5M)
   --budget-usd <n>       cost the run's stories may reach, priced from metrics.prices
+  --max-batch <n>        stories one worker builds as a batch – a chain of fast- and light-lane stories that depend
+                         on each other (default ${m.DEFAULT_LIMITS.maxBatch}, at most ${e.MAX_BATCH}; 1 turns batches off)
   --verdict <verdict>    ${REVIEW_VERDICTS.join(" | ")}
-  --skip <n>             of this review's minors and questions, those that get no fix pass: a minor the reviewer
-                         marks as not worth fixing (a note with the reason), a real product decision (an open question)
-  --details <file>       JSON for the summary: { "openQuestions": [{ "question": "…", "kind": "domain|product" }],
+  --details <file>       what the orchestrator adds – the worker's decisions and, for escalate and a failed pass,
+                         its open questions are read from its kept report(s). JSON for the summary: { "openQuestions": [{ "question": "…", "kind": "domain|product" }],
                          "decisions": [{ "question", "decision", "why", "by": "orchestrator" }], "notes": ["…"] }
                          – or a worker report as it is; '-' reads stdin
   --running ST-NNN       resume: the worker of this claim is still running – keep the claim as it is
@@ -108,7 +126,7 @@ if (command === "--help" || command === "-h") {
   console.log(USAGE);
   process.exit(0);
 }
-const COMMANDS = ["start-run", "claim", "review", "merge-check", "result", "escalate", "release", "resume", "finish", "status", "summary"];
+const COMMANDS = ["start-run", "claim", "lane", "review", "merge-check", "result", "escalate", "release", "resume", "finish", "status", "summary"];
 if (!command || !COMMANDS.includes(command)) {
   console.error(`${command ? `Unknown command: ${command}` : "No command given."}\n\n${USAGE}`);
   process.exit(2);
@@ -125,7 +143,7 @@ const refuse = (message: string): never => {
 
 // Positional words (an outcome, a reviewer) are taken out before the strict parser sees the rest.
 const words: string[] = [];
-const VALUE_OPTIONS = ["--base", "--max-stories", "--max-failures", "--budget-tokens", "--budget-usd", "--verdict", "--blocker", "--major", "--minor", "--question", "--skip", "--reason", "--details", "--running", "--pr", "--out", "--caller"];
+const VALUE_OPTIONS = ["--base", "--max-stories", "--max-failures", "--budget-tokens", "--budget-usd", "--verdict", "--blocker", "--major", "--minor", "--question", "--reason", "--details", "--running", "--pr", "--out", "--caller", "--raise", "--max-batch"];
 const argv: string[] = [];
 for (let i = 0; i < rest.length; i += 1) {
   const arg = rest[i];
@@ -209,6 +227,24 @@ function readDetails(): m.Details {
     process.exit(2);
   }
   return details;
+}
+
+/**
+ * The details of a story with the worker's part read from its kept reports (`lib/lease.ts`): the orchestrator's
+ * file holds only what the orchestrator adds. `questions`: the open questions of the worker's last report too –
+ * for an escalation and a failed pass.
+ */
+function storyDetails(id: string, run: string, questions: boolean): { details: m.Details; books: m.WorkerBooks } {
+  const books = m.workerBooks(readReport(id), run);
+  return { details: m.withWorkerBooks(readDetails(), books, questions), books };
+}
+
+/** Says what was taken from the worker's reports, so nobody copies it by hand. */
+function sayBooks(id: string, books: m.WorkerBooks, details: m.Details, questions: boolean): void {
+  if (!books.passes.length) return;
+  const own = details.decisions.length - books.decisions.length;
+  const parts = [`${books.decisions.length} decision(s)`, ...(questions ? [`${books.openQuestions.length} open question(s)`] : [])];
+  say("WORKER", `${parts.join(" and ")} taken from the report(s) of ${id} (pass ${books.passes.join(", ")})${own > 0 ? ` – ${own} decision(s) added by the details file` : ""}`);
 }
 
 /** The state as it is on disk; a broken file ends the command – nothing is planned or written from a guess. */
@@ -310,6 +346,7 @@ try {
           gateFoundation: !args.flags.has("--no-gate-foundation"),
           budgetTokens: amount("--budget-tokens"),
           budgetUsd: amount("--budget-usd"),
+          maxBatch: Math.min(count("--max-batch", m.DEFAULT_LIMITS.maxBatch ?? 1, 1), e.MAX_BATCH),
         },
       });
       if (gitRaw(d.ROOT, ["switch", "-c", branch, base]) === null) throw new m.MarathonError(`'git switch -c ${branch} ${base}' failed – run it by hand to see why. No run was started.`);
@@ -326,7 +363,7 @@ try {
       say("RUN", `${run} → ${branch} (from ${base})`);
       say(
         "LIMITS",
-        `${l.maxStories} stories, ${l.maxFailures} failures in a row, foundation gate ${l.gateFoundation ? "on" : "off"}` +
+        `${l.maxStories} stories, ${l.maxFailures} failures in a row, foundation gate ${l.gateFoundation ? "on" : "off"}, batches ${(l.maxBatch ?? 1) > 1 ? `of up to ${l.maxBatch}` : "off"}` +
           `${l.budgetTokens !== null ? `, ${l.budgetTokens} tokens` : ""}${l.budgetUsd !== null ? `, $${l.budgetUsd.toFixed(2)}` : ""}`,
       );
       say("NEXT", `${d.storyId(wave.wave[0].story)} – ${wave.wave[0].story.meta.title}`);
@@ -345,7 +382,8 @@ try {
         const claim = state.claims[id];
         if (claim && !m.branchExists(claim.branch)) throw new m.MarathonError(`The story branch '${claim.branch}' does not exist – there is nothing to continue: \`${SCRIPT} release ${id}\``);
         const next = m.applyContinue(state, id, iso());
-        return { state: next, out: `${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts} (continuation)` };
+        const members = next.claims[id].batch ?? [];
+        return { state: next, out: `${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts} (continuation)${members.length ? `\n${"BATCH".padEnd(12)} ${[id, ...members].join(", ")} – the worker's task keeps --batch ${members.join(",")}` : ""}` };
       }
       m.assertClaimable(state, id);
       const current = m.currentBranch();
@@ -357,11 +395,53 @@ try {
       if (stop) throw new m.MarathonStop(stop);
       const planned = wave.wave[0].story;
       if (d.storyId(planned) !== id) throw new m.MarathonError(`${id} is not the planned story – marathon-plan.ts says ${d.storyId(planned)}.`);
-      const next = m.applyClaim(state, { id, branch: storyBranch(planned.path), type: String(planned.meta.type ?? "") }, iso());
-      return { state: next, out: `${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts}` };
+      const lane = storyLane(planned.meta);
+      const stories = e.storiesById();
+      const batch = e.planBatch(stories, planned, state, m.batchRoom(state, id));
+      // The batch is reviewed once: by the code reviewer as soon as one of its stories is in the light lane.
+      const batchLane = batch.some((s) => storyLane(s.meta).lane === "light") ? "light" : lane.lane;
+      const members = batch.slice(1).map((s) => d.storyId(s));
+      const next = m.applyClaim(state, { id, branch: storyBranch(planned.path), type: String(planned.meta.type ?? ""), lane: batchLane, batch: members }, iso());
+      const lines = [`${id} on ${next.claims[id].branch} – pass ${next.claims[id].attempts}`, `${"LANE".padEnd(12)} ${members.length ? `${batchLane} – for the batch; ${id}: ` : ""}${describeLane(lane)}`];
+      if (members.length) {
+        lines.push(`${"BATCH".padEnd(12)} ${[id, ...members].join(", ")} – one worker builds them in this order on ${next.claims[id].branch}: the worker's task gets --batch ${members.join(",")}; ${id} stands for the batch from here on`);
+      }
+      return { state: next, out: lines.join("\n") };
     });
     await orchestration(id, "start");
     say("CLAIMED", out);
+    process.exit(0);
+  }
+
+  // ---- lane -----------------------------------------------------------------
+  if (command === "lane") {
+    noWords();
+    const id = storyArg();
+    const out = await update((state) => {
+      const before = state.claims[id];
+      if (!before) throw new m.MarathonError(`${id} is not claimed${Object.keys(state.claims).length ? ` (open claim: ${Object.keys(state.claims).join(", ")})` : ""}.`);
+      // A batch is what its worker built: the report of the current pass names the stories, the rest go back into the plan.
+      const built = m.builtBatch(id, before, state.run);
+      const sized = built ? m.applyBatchBuilt(state, id, built) : state;
+      const reason = args.values.get("--raise") ?? m.laneFacts(id, before, state.run).riskFound;
+      const next = reason ? m.applyRaiseLane(sized, id, reason) : sized;
+      const left = (before.batch ?? []).filter((x) => !(next.claims[id].batch ?? []).includes(x));
+      return { state: next, out: { claim: next.claims[id], from: m.claimLane(next.claims[id]) === m.claimLane(before) ? null : m.claimLane(before), reason, left } };
+    });
+    const lane = m.claimLane(out.claim);
+    say("LANE", `${id} ${lane}${out.claim.laneRaised ? ` – raised: ${out.claim.laneRaised}` : ""}`);
+    if (out.from) say("RAISED", `from ${out.from} – ${out.reason}`);
+    if (out.claim.batch?.length) say("BATCH", `${m.claimStories(id, out.claim).join(", ")} – one review for all of them: name every story in the reviewer's task`);
+    if (out.left.length) say("LEFT", `${out.left.join(", ")} – not built in this batch (the worker's report says why); back in the plan after the merge`);
+    const todo = m.reviewersToRun(out.claim);
+    say(
+      "REVIEWERS",
+      todo.length
+        ? `${todo.join(" and ")} – start ${todo.length > 1 ? "them in one message" : "it"}${lane === "light" ? "; no acceptance-tester: merge-check checks the scenario ↔ test traceability" : ""}`
+        : lane === "fast"
+          ? "none – the fast lane has no review: go on with the integration"
+          : "none left to start – follow the NEXT of the last review",
+    );
     process.exit(0);
   }
 
@@ -373,11 +453,17 @@ try {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(agent)) usage(`'${agent}' is not an agent name.`);
     const verdict = (args.values.get("--verdict") ?? usage("--verdict is needed.")) as ReviewVerdict;
     if (!REVIEW_VERDICTS.includes(verdict)) usage(`--verdict must be one of ${REVIEW_VERDICTS.join(", ")}.`);
-    const counts = { blocker: count("--blocker", 0), major: count("--major", 0), minor: count("--minor", 0), question: count("--question", 0) };
-    const skip = count("--skip", 0);
-    if (skip > counts.minor + counts.question) usage(`--skip ${skip} is more than the review's ${counts.minor} minor and ${counts.question} question.`);
-    const file = reviewFileBlockers(id, agent);
-    const review = { agent, verdict, ...counts, mergeBlocker: file.tagged, ...(skip ? { skip } : {}), ...(file.possible.length ? { possible: file.possible } : {}) };
+    const file = reviewFileMarks(id, agent);
+    // The file is the record: a `fix now` minor counts as a minor even when the reviewer's reply left it out.
+    const counts = { blocker: count("--blocker", 0), major: count("--major", 0), minor: Math.max(count("--minor", 0), file.fixNow), question: count("--question", 0) };
+    const noted = file.noted.slice(0, counts.minor - file.fixNow);
+    const review = {
+      agent, verdict, ...counts, mergeBlocker: file.tagged,
+      ...(file.fixNow ? { fixNow: file.fixNow } : {}),
+      ...(noted.length ? { noted } : {}),
+      ...(file.stillOpen ? { stillOpen: file.stillOpen } : {}),
+      ...(file.possible.length ? { possible: file.possible } : {}),
+    };
     const at = iso();
     const next = await update((state) => {
       const applied = m.applyReview(state, id, review, at);
@@ -394,41 +480,32 @@ try {
       process.exit(0);
     }
     const mb = review.mergeBlocker ? `, ${review.mergeBlocker} merge blocker` : "";
-    const sk = skip ? `, ${skip} skipped` : "";
-    say("REVIEW", `${id} ${agent}: ${verdict.replaceAll("-", " ")} – ${review.blocker} blocker, ${review.major} major, ${review.minor} minor, ${review.question} question${mb}${sk}`);
+    const fn = file.fixNow ? ` (${file.fixNow} fix now)` : "";
+    const so = file.stillOpen ? `, ${file.stillOpen} marked still open` : "";
+    say("REVIEW", `${id} ${agent}: ${verdict.replaceAll("-", " ")} – ${review.blocker} blocker, ${review.major} major, ${review.minor} minor${fn}, ${review.question} question${mb}${so}`);
     for (const p of file.possible) {
       say("WARN", `untagged finding that looks like a merge blocker (${p.kind}): ${p.text.slice(0, 140)} – only a \`merge-blocker: <kind>\` tag blocks; it goes into the summary for the user`);
     }
     const r = next.round;
+    const noteLeft = r.minor - r.fixNow;
+    const left = `${noteLeft > 0 ? `${noteLeft} minor noted for the user – the summary lists them, nobody fixes them` : ""}${noteLeft > 0 && r.question ? "; " : ""}${r.question ? `${r.question} question: an open question when it is a product or domain decision, else a note` : ""}`;
     if (next.action === "escalate") {
-      say(
-        "NEXT",
-        next.reason === "merge-blocker"
-          ? `escalate – a merge blocker is still there after the fix pass for it: ${SCRIPT} escalate ${id} --reason "merge blocker not fixed: …"`
-          : `escalate – 'not accepted' ${next.notAccepted} times: ${SCRIPT} escalate ${id} --reason "…"`,
-      );
+      say("NEXT", `escalate – ${m.escalateWhy(next)}: ${SCRIPT} escalate ${id} --reason "<what is still open>"`);
     } else if (next.action === "fixes") {
-      const extra = `${r.mergeBlocker ? `, ${r.mergeBlocker} merge blocker` : ""}${r.skip ? `, ${r.skip} skipped` : ""}`;
-      say(
-        "NEXT",
-        `fixes – one worker pass with every finding (${r.blocker} blocker, ${r.major} major, ${r.minor} minor, ${r.question} question${extra} this round; ` +
-          `each question with the default you decided): ${SCRIPT} claim ${id} --continue`,
-      );
+      const what = [r.blocker ? `${r.blocker} blocker` : "", r.major ? `${r.major} major` : "", r.mergeBlocker ? `${r.mergeBlocker} merge blocker` : "", r.fixNow ? `${r.fixNow} minor marked fix now` : ""].filter(Boolean).join(", ");
+      say("NEXT", `fixes – fix pass ${next.fixPasses + 1} of ${m.MAX_FIX_PASSES} with ${what || "what the reviewer who did not accept names"} of this round, nothing else: ${SCRIPT} claim ${id} --continue`);
       say(
         "THEN",
         next.fix === "minor"
-          ? "the merge – no second review: minors and decided questions are not reviewed again"
+          ? "the merge – no second review: a pass for `fix now` minors is not reviewed again"
           : next.then === "merge"
             ? "the merge – the acceptance stands, no second review"
-            : `${next.again.join(" and ")} again – ${r.mergeBlocker ? "a merge blocker is merged only after the reviewer who found it saw the fix" : "its verdict was 'not accepted'"}`,
+            : `${next.again.join(" and ")} again, as a re-review – ${r.mergeBlocker ? "a merge blocker is merged only after the reviewer who found it saw the fix" : "its verdict was 'not accepted'"}`,
       );
+      if (left) say("NOTED", left);
     } else {
-      const left = r.minor + r.question - r.skip;
-      say(
-        "NEXT",
-        `merge – nothing left for a worker${r.skip ? ` (${r.skip} skipped: a note with the reason for each minor, an open question for each product decision)` : ""}` +
-          `${left > 0 ? ` (${left} minor or question after the fix pass for them: a note or an open question each – no further pass, no new story)` : ""}`,
-      );
+      say("NEXT", `merge – nothing left for a worker${r.fixNow ? " (the pass for `fix now` minors has run; what is left is noted)" : ""}`);
+      if (left) say("NOTED", left);
     }
     process.exit(0);
   }
@@ -439,23 +516,29 @@ try {
     noWords(1);
     const outcome = words[0];
     if (outcome !== "merged" && outcome !== "failed") usage("result needs an outcome: merged or failed.");
-    const details = readDetails();
     const reason = args.values.get("--reason");
     if (outcome === "failed" && !reason) usage("result … failed needs --reason: what ended the pass.");
+    let taken: { books: m.WorkerBooks; details: m.Details } | null = null;
     const out = await update((state) => {
+      const read = storyDetails(id, state.run, outcome === "failed");
+      const details = read.details;
+      taken = read;
       if (outcome === "failed") {
         const applied = m.applyFailed(state, id, reason!, details, iso());
         return { state: applied.state, out: applied.escalated ? `${id} failed again and is escalated – it waits for the user` : `${id} failed – it may be planned once more` };
       }
       const claim = state.claims[id];
       if (claim) {
-        const errs = m.mergeErrors(state, id, claim, m.mergeFacts(state, claim, workerFacts(id, state.integrationBranch).storyStatus), details);
+        const errs = m.mergeErrors(state, id, claim, m.mergeFacts(state, claim, workerFacts(id, state.integrationBranch).storyStatus, id), details);
         if (errs.length) throw new m.MarathonError(`${id} is not merged:\n${errs.map((x) => `  - ${x}`).join("\n")}`);
       }
-      return { state: m.applyMerged(state, id, details, iso()), out: `${id} merged into ${state.integrationBranch}` };
+      const all = claim ? m.claimStories(id, claim) : [id];
+      return { state: m.applyMerged(state, id, details, iso()), out: `${all.join(", ")} merged into ${state.integrationBranch}` };
     });
     await orchestration(id, "end");
     say("RESULT", out);
+    const t = taken as { books: m.WorkerBooks; details: m.Details } | null;
+    if (t) sayBooks(id, t.books, t.details, outcome === "failed");
     process.exit(0);
   }
 
@@ -464,13 +547,16 @@ try {
     noWords();
     const id = storyArg();
     const reason = args.values.get("--reason") ?? usage("escalate needs --reason: what the user has to decide or repair.");
-    const details = readDetails();
+    let taken: { books: m.WorkerBooks; details: m.Details } | null = null;
     const failures = await update((state) => {
-      const next = m.applyEscalate(state, id, reason, details, iso(), !!state.claims[id] && m.branchExists(state.claims[id].branch));
+      taken = storyDetails(id, state.run, true);
+      const next = m.applyEscalate(state, id, reason, taken.details, iso(), !!state.claims[id] && m.branchExists(state.claims[id].branch));
       return { state: next, out: `${next.consecutiveFailures} of ${next.limits.maxFailures}` };
     });
     await orchestration(id, "end");
     say("ESCALATED", `${id} – ${reason}`);
+    const t = taken as { books: m.WorkerBooks; details: m.Details } | null;
+    if (t) sayBooks(id, t.books, t.details, true);
     say("FAILURES", `${failures} in a row`);
     process.exit(0);
   }
@@ -533,7 +619,7 @@ try {
       if (a.action === "merge") say("MERGE", `${a.story} on ${a.branch} – accepted or merged already; go on with the merge step, skipping what is done`);
       if (a.action === "report") {
         const kept = readReport(a.story);
-        const minor = state.claims[a.story]?.minorPass ? " – it was the fix pass for minors and decided questions: `ready-for-review` goes to the merge, no second review" : "";
+        const minor = state.claims[a.story]?.minorPass ? " – it was the fix pass for `fix now` minors: `ready-for-review` goes to the merge, no second review" : "";
         say("REPORT", `${a.story} on ${a.branch} – pass ${a.attempts} ended with '${kept?.result ?? "?"}', its report was never read: ${d.rel(reportFile(a.story))} – go on with step 3, no new pass${minor}`);
       }
     }
@@ -571,15 +657,20 @@ try {
   if (command === "merge-check") {
     noWords();
     const id = storyArg();
-    const details = readDetails();
-    const claim = loaded().claims[id];
+    const checked = loaded();
+    const claim = checked.claims[id];
     if (!claim) throw new m.MarathonError(`${id} is not claimed – there is nothing to merge.`);
+    const { details, books } = storyDetails(id, checked.run, false);
     const blockers = m.mergeBlockerErrors(id, claim, details);
     if (blockers.length) throw new m.MarathonError(`${id} is not merged – merge blockers:\n${blockers.map((x) => `  - ${x}`).join("\n")}`);
-    const open = m.openFindingErrors(id, claim, details);
+    const open = [...m.laneErrors(id, claim, m.laneFacts(id, claim, checked.run)), ...m.openFindingErrors(id, claim, details)];
     if (open.length) throw new m.MarathonError(`${id} is not merged:\n${open.map((x) => `  - ${x}`).join("\n")}`);
     say("MERGE-CHECK", `${id} – no merge blocker and no open finding in the reviews or the details: go on with the merge`);
     for (const x of m.mergeSuspects(claim.reviews, details)) say("POSSIBLE", `${x} – not tagged, does not block; the summary lists it under 'Possible merge blockers – please check'`);
+    sayBooks(id, books, details, false);
+    // What the worker proposed in any of its passes – the orchestrator writes it down after the merge (step 5.4).
+    for (const t of books.newTerms) say("NEW-TERM", `${t.term} – ${t.meaning}`);
+    for (const a of books.adrProposals) say("ADR", `${a.title}${a.why ? ` – ${a.why}` : ""}`);
     process.exit(0);
   }
 
@@ -630,7 +721,7 @@ try {
           `${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`}${l.budgetUsd !== null ? ` of $${l.budgetUsd.toFixed(2)}` : ""}`,
       );
     }
-    for (const [id, c] of Object.entries(state.claims)) say("CLAIMED", `${id} on ${c.branch} – pass ${c.attempts}, ${c.phase ?? "worker"}, ${(c.reviews ?? []).length} review(s)`);
+    for (const [id, c] of Object.entries(state.claims)) say("CLAIMED", `${id} on ${c.branch} – pass ${c.attempts}, ${c.phase ?? "worker"}, ${m.claimLane(c)} lane, ${(c.reviews ?? []).length} review(s)${c.batch?.length ? `, batch with ${c.batch.join(", ")}` : ""}`);
     for (const x of state.escalations) say("ESCALATED", `${x.story} – ${x.reason}`);
     if (next.action === "claim") say("NEXT", `${next.story} – claim it`);
     if (next.action === "work") say("NEXT", `${next.story} – go on in its ${next.phase} step on ${next.branch}`);
@@ -643,14 +734,19 @@ try {
   // summary
   noWords();
   noStory();
-  const titles = new Map([...e.storiesById()].map(([id, s]) => [id, String(s.meta.title ?? "")]));
+  const backlog = [...e.storiesById()];
+  const titles = new Map(backlog.map(([id, s]) => [id, String(s.meta.title ?? "")]));
+  const types = new Map(backlog.map(([id, s]) => [id, String(s.meta.type ?? "")]));
   let metrics = "No metrics were collected for the stories of this run.";
   if (used?.report.stories.length) {
-    const { storiesTable } = await import("../../../lib/metrics-report.ts");
-    const total = `**Run:** ${Math.round(used.tokens)} tokens · ${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`} (the stories' phases, without spec share and without the sessions' unassigned pots)`;
-    metrics = [storiesTable(used.report.stories), "", total, ...used.report.warnings.map((w) => `- ⚠ ${w}`)].join("\n");
+    const { storiesTable, tokenLegend } = await import("../../../lib/metrics-report.ts");
+    const total = `**Run:** ${Math.round(used.uncached)} uncached + ${Math.round(used.cached)} cached tokens · ${used.costUsd === null ? "cost unknown" : `$${used.costUsd.toFixed(2)}`} (the stories' phases, without spec share and without the sessions' unassigned pots)`;
+    metrics = [storiesTable(used.report.stories), "", total, "", tokenLegend(used.report), ...used.report.warnings.map((w) => `- ⚠ ${w}`)].join("\n");
   }
-  const text = m.renderSummary(state, titles, metrics);
+  // The flaky test files of the run: each cost a retry, and the user is the one who can stabilise them.
+  const flaky = used?.report.flaky ?? [];
+  if (flaky.length) metrics += `\n\n**Flaky tests in this run** (failed in the suite, green on their own): ${flaky.map((x) => `\`${x.file}\`${x.times > 1 ? ` ×${x.times}` : ""}`).join(", ")}`;
+  const text = m.renderSummary(state, titles, metrics, types);
   const target = args.values.get("--out");
   if (target) {
     const file = isAbsolute(target) ? target : join(d.ROOT, target);

@@ -192,6 +192,26 @@ export interface KeptReport {
   head: string | null;
   result: string;
   report: Record<string, unknown>;
+  /**
+   * What the reports of the story's earlier passes in this run decided and proposed – a pass replaces the report,
+   * so what a fix pass does not repeat would be lost otherwise (`carryReports`).
+   */
+  earlier?: { pass: number; decisions: unknown[]; newTerms: unknown[]; adrProposals: unknown[] }[];
+}
+
+/**
+ * The `earlier` of a new report: what the kept report before it carries, plus that report itself when it is from an
+ * earlier pass of the same run. A second report of the same pass replaces the first.
+ */
+export function carryReports(prev: KeptReport | null, run: string, pass: number): NonNullable<KeptReport["earlier"]> {
+  if (!prev || prev.run !== run) return [];
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const earlier = (prev.earlier ?? []).filter((x) => x.pass < pass);
+  if (prev.pass < pass) {
+    const own = { pass: prev.pass, decisions: list(prev.report?.decisions), newTerms: list(prev.report?.newTerms), adrProposals: list(prev.report?.adrProposals) };
+    if (own.decisions.length || own.newTerms.length || own.adrProposals.length) earlier.push(own);
+  }
+  return earlier;
 }
 
 export function readReport(story: string, dir = REPORTS_DIR): KeptReport | null {

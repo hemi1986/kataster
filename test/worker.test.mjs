@@ -367,7 +367,7 @@ test("report: malformed details are rejected instead of dropped", () => {
 // pure parts
 // --------------------------------------------------------------------------
 test("parseDetails: nothing passed is an empty judgement", () => {
-  assert.deepEqual(parseDetails(undefined), { details: { reason: "", newTerms: [], adrProposals: [], openQuestions: [], decisions: [], findings: [] }, errors: [] });
+  assert.deepEqual(parseDetails(undefined), { details: { reason: "", newTerms: [], adrProposals: [], openQuestions: [], decisions: [], findings: [], riskFound: "", left: [] }, errors: [] });
   assert.deepEqual(parseDetails([]).errors, ["the details must be a JSON object"]);
 });
 
@@ -375,7 +375,7 @@ test("planStart and reportErrors decide from the facts alone", () => {
   const facts = {
     story: "ST-012", title: "T", type: "domain", storyStatus: "ready", baseStatus: "ready", base: "main", baseCommit: "abc1234",
     branch: "st-012-x", branchExists: false, current: "main", head: null, commits: [], changedFiles: [], uncommitted: [],
-    verify: { status: "not-run", at: null, commit: null, failed: [] }, reviews: [], unlinked: null, doneBlockers: [],
+    verify: { status: "not-run", at: null, commit: null, failed: [] }, reviews: [], unlinked: null, doneBlockers: [], batch: [],
   };
   assert.deepEqual(planStart(facts), { pass: "first", problems: [], switch: ["switch", "-c", "st-012-x", "main"] });
   assert.deepEqual(planStart({ ...facts, branchExists: true }).switch, ["switch", "st-012-x"]);
@@ -394,7 +394,7 @@ test("reportErrors: a tagged merge blocker is never a decision or a skipped find
     story: "ST-012", title: "T", type: "domain", storyStatus: "in-progress", baseStatus: "ready", base: "main", baseCommit: "abc1234",
     branch: "st-012-x", branchExists: true, current: "st-012-x", head: "def5678", commits: [{ sha: "def5678", subject: "ST-012: x" }],
     changedFiles: ["src/x.ts"], uncommitted: [], verify: { status: "green", at: null, commit: "def5678", failed: [] }, reviews: [],
-    unlinked: null, doneBlockers: [],
+    unlinked: null, doneBlockers: [], batch: [],
   };
   const judged = (over) => ({ reason: "", newTerms: [], adrProposals: [], openQuestions: [], decisions: [], findings: [], ...over });
   const ordinary = { question: "Order of the list", decision: "by inventory number", why: "the convention for lists" };

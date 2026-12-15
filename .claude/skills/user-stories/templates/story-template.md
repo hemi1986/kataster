@@ -8,7 +8,7 @@ command: CMD-Example
 ui: false
 priority: should
 size: null
-risk: null
+risk: medium   # low | medium | high – decides the review lane (user-stories skill, "Risk decides the lane")
 events: [EVT-Example]
 depends_on: []
 labels: []
