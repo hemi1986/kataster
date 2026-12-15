@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+**Orchestrator, step 6 of 18 (T06 of `docs/plans/deterministic-orchestrator.md`): the OpenCode adapter.** Still no
+command – the part that runs one step headless in OpenCode and always ends in a `StepReply`.
+
+- `orchestrator/harness/opencode.ts`: `createOpenCodeAdapter()`. `open` starts a private `opencode serve` (loopback,
+  random port, random password, its own process group); a step is a session with the agent, model, working directory and
+  environment of the request, with `question` and `subagent` denied. An open permission request is refused (`reject`)
+  and listed in `denials` – it never holds the step. The JSON of a step is read from the text of the newest message
+  (whole text, else the last ```json block, else first `{` to last `}`); text without an object gives `output:
+  undefined`. `usage` counts the messages since the prompt only, so a continued session is not counted twice.
+  Failures are replies, never exceptions: `auth`, `rate-limit` (with `Retry-After`), `timeout` and `aborted` (the
+  session is interrupted first), `session-not-found`, `crash`.
+- `preflight` checks the version (2.4 or newer), that a server starts and that it lists `story-builder`,
+  `code-reviewer` and `acceptance-tester`, without a model call. `close` stops only the server it started and what that
+  server started – SIGTERM, after a grace period SIGKILL – and never touches another one.
+- No endpoint with `experimental` in its path. The shapes were measured against OpenCode 2.4.1 and are written at the
+  top of the file; `test/fixtures/orchestrator/opencode-server.mjs` plays them back.
+
 **Orchestrator, step 3 of 18 (T03 of `docs/plans/deterministic-orchestrator.md`): verify with JSON, quiet hooks.**
 Still no command – what a gate reads from a red step, and hooks that stay out of an orchestrated step.
 
