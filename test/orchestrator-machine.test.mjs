@@ -61,13 +61,13 @@ const EVENTS = {
   retry: { type: "retry" },
 };
 
-/** Table 5.2 – the only (phase, event) pairs that do not throw. */
+/** Table 5.2 – the only (phase, event) pairs that do not throw. `merging` + `step-failed` is T08's addition (no conflict round yet). */
 const ALLOWED = {
   planned: ["started", "setup-failed"],
   implementing: ["implemented", "step-failed"],
   verifying: ["gates"],
   reviewing: ["step-failed", "reviewed"],
-  merging: ["gates", "merge-conflict", "merged"],
+  merging: ["gates", "merge-conflict", "merged", "step-failed"],
   done: [],
   blocked: ["answered", "retry"],
 };
@@ -175,8 +175,8 @@ test("a conflict round marks the branch as merged-in and brings the code reviewe
   assert.equal(other.mergedIn, false);
 });
 
-test("step-failed blocks an implementing or reviewing story with the kind of the event", () => {
-  for (const phase of ["implementing", "reviewing"]) {
+test("step-failed blocks an implementing, reviewing or merging story with the kind of the event", () => {
+  for (const phase of ["implementing", "reviewing", "merging"]) {
     for (const kind of ["invalid-output", "step-failed"]) {
       const next = go(at(phase), { type: "step-failed", step: phase === "implementing" ? "implement" : "code-reviewer", kind, detail: "boom" });
       assert.deepEqual(next.blocked, { kind, detail: "boom", from: phase, at: NOW });

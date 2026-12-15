@@ -24,6 +24,10 @@ Usage:
   kataster export-run --session <id|file> --out <file>
                            Write one agent session (Claude Code or OpenCode) as a redacted JSON file;
                            \`kataster export-run --help\` lists its options
+  kataster run [--stories ST-001,…] [--no-push]
+                           Build the ready stories without an agent steering: a program starts a headless
+                           session per step, checks its JSON, runs the gates and merges (OpenCode);
+                           \`kataster run --check|--dry-run|status\`, \`kataster run --help\`
   kataster doctor [dir]    Check the installation
   kataster --version
   kataster --help
@@ -287,6 +291,7 @@ async function upgrade(options) {
 const LINT_STORY = join(".claude", "skills", "user-stories", "scripts", "lint-story.ts");
 const EXPORT_RUN = join(".claude", "skills", "metrics", "export", "export-run.ts");
 const QUERY = join(".claude", "skills", "domain-model", "scripts", "q.ts");
+const RUN = join(".claude", "orchestrator", "main.ts");
 
 /** Nearest directory that has the given script installed (the repository of the given file, or an ancestor). */
 function findInstallRoot(start, script = LINT_STORY) {
@@ -311,6 +316,21 @@ function exportRun(args) {
     throw new Error(`No Kataster installation with the run export found here (missing ${EXPORT_RUN}) – run \`kataster init\` or \`kataster upgrade\` in this repository first. The session itself may come from any project.`);
   }
   const r = spawnSync(process.execPath, [join(root, EXPORT_RUN), ...args], { stdio: "inherit" });
+  process.exitCode = r.status ?? 1;
+}
+
+/**
+ * `kataster run …` – delegates to the installed orchestrator with the arguments as they are. It runs the installed
+ * copy for the same reason as the exporter (Node does not strip types below `node_modules`), in the repository that
+ * holds it: the run works on that checkout. It is the one command that commits and merges for the user, so it is
+ * neither in `ALLOW` nor started from inside a harness session (the script refuses that itself).
+ */
+function runOrchestrator(args) {
+  const root = findInstallRoot(process.cwd(), RUN);
+  if (!root) {
+    throw new Error(`No Kataster installation with the orchestrator found here (missing ${RUN}) – run \`kataster init\` or \`kataster upgrade\` in this repository first.`);
+  }
+  const r = spawnSync(process.execPath, [join(root, RUN), ...args], { cwd: root, stdio: "inherit" });
   process.exitCode = r.status ?? 1;
 }
 
@@ -715,6 +735,8 @@ function doctor(options) {
 export async function main(argv) {
   // The exporter parses its own arguments (`--session <id>` is no option of the installer).
   if (argv[0] === "export-run") return exportRun(argv.slice(1));
+  // `run` parses its own arguments (`--stories` and `--check` are no installer options).
+  if (argv[0] === "run") return runOrchestrator(argv.slice(1));
   // `q` parses its own arguments (`--status` and `--find` are no installer options).
   if (argv[0] === "q") return query(argv.slice(1));
   const options = parse(argv);

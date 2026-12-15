@@ -69,7 +69,7 @@ import { gitRaw } from "../../../lib/git.ts";
 import * as m from "../../../lib/marathon.ts";
 import type { ReviewVerdict } from "../../../lib/metrics.ts";
 import { appendMarker, appendReview, callerMarker, collectPass, REVIEW_VERDICTS, stateDir } from "../../../lib/metrics.ts";
-import { ADOPT_STATE_FILE, emptyLease, leaseOf, readLease, readReport, reportFile, orchestratorError, runningRun, supersedeWorker, takeOrchestrator, type Lease } from "../../../lib/lease.ts";
+import { ADOPT_STATE_FILE, emptyLease, leaseOf, readLease, readReport, reportFile, orchestratorError, runningOrchestratorRun, runningRun, supersedeWorker, takeOrchestrator, type Lease } from "../../../lib/lease.ts";
 import { describeLane, storyLane } from "../../../lib/lane.ts";
 import { countTagged, untaggedFindings } from "../../../lib/merge-blockers.ts";
 import { countFixNow, countStillOpen, notedMinors } from "../../../lib/review-findings.ts";
@@ -325,6 +325,10 @@ try {
       const adopting = runningRun(ADOPT_STATE_FILE);
       if (adopting) {
         throw new m.MarathonError(`The adopt run ${adopting} is running on this checkout – end it first: \`node .claude/skills/adopt/scripts/adopt-state.ts status\`.`);
+      }
+      const orchestrated = runningOrchestratorRun();
+      if (orchestrated) {
+        throw new m.MarathonError(`The orchestrator run ${orchestrated} is running (\`kataster run\`) – end it first: \`kataster run status\`.`);
       }
       const base = args.values.get("--base") ?? m.defaultBranch();
       if (gitRaw(d.ROOT, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]) === null) throw new m.MarathonError(`The base '${base}' does not exist in this checkout.`);

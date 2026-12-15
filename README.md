@@ -85,6 +85,7 @@ npx kataster init . --yes --name "Acme" --ui-language de --artifacts en
   agents/               review agents, the read-only researcher and the on-demand UX utility (Claude Code)
   hooks/                plain-Node guardrails and validators
   lib/                  deterministic domain/story/backlog logic
+  orchestrator/         `kataster run`: state machine, gates, merge queue, harness adapters (started by the CLI, not by an agent)
 .opencode/
   commands/             the slash commands
   agents/               the same agents for OpenCode
@@ -402,10 +403,11 @@ letters, digits and `. _ / -`, without `..` or `//`, a leading `/` or `-`, a tra
 slashes that starts with `.` or ends with `.lock`; anything else counts as not set, and `doctor` fails on it. Change it between stories: a story already in progress is looked
 for under the new name, and its branch is not found.
 
-`orchestrator` configures `kataster run`, which is being built (`docs/plans/deterministic-orchestrator.md`) and does not
-run yet. The block names only what differs from the defaults in `.claude/orchestrator/config.ts`; an unknown key or a
-value of the wrong type is an error with its path (`orchestrator.limits.maxFixRounds: …`), and `doctor` reports it.
-Its state lives in `.claude/state/orchestrator/`, which the hooks keep sessions from editing.
+`orchestrator` configures `kataster run` (`docs/plans/deterministic-orchestrator.md`, built step by step – see *The
+orchestrator* below for what runs today). The block names only what differs from the defaults in
+`.claude/orchestrator/config.ts`; an unknown key or a value of the wrong type is an error with its path
+(`orchestrator.limits.maxFixRounds: …`), and `doctor` reports it. Its state lives in `.claude/state/orchestrator/`,
+which the hooks keep sessions from editing.
 
 `glossary` lists the files that hold the project's glossary, as paths inside the repository. The context pack
 (`story-context.ts`) and the language check (`check-language.ts`) read every one of them in the `**Term**:` format of
@@ -555,6 +557,38 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
   code. The worker picks no story, pulls nothing, starts no reviewer and writes neither `CONTEXT.md` nor ADRs; the
   orchestrator reviews and sends findings back to the same branch. The cut is identical in Claude Code and OpenCode
   and enforced by the agent (no subagent tool, no questions).
+
+## The orchestrator (`kataster run`, in progress)
+
+`kataster run` is the marathon without a model steering it: a program in your terminal picks the stories, makes a
+worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
+Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
+it is built in tasks, and this is what runs today (T01–T08):
+
+```bash
+kataster run --check                # the checks before a run, no model call
+kataster run --dry-run              # … and the order the stories would be built in
+kataster run --stories ST-001 --no-push
+kataster run status [--json]        # the latest run: story, phase, rounds, time, tokens, reason
+```
+
+- **One story at a time, OpenCode only.** `--parallel` above 1 (T16), `--harness claude` (T10), `resume`, `answers` and
+  `retry` (T12, T13) are named when asked for and do nothing yet.
+- **Fast lane only.** A story of the `fast` lane (`chore`/`task` with `risk: low`) goes from `ready` to `done` on the
+  integration branch `marathon/<date>`: worktree, builder step, the five gates (protected paths, committed, spec
+  unchanged, criteria, verify), rebase, gates again, `git merge --no-ff`, bookkeeping (`done`, backlog, repository map)
+  in the commit `ST-NNN: done`. Stories of the `light` and `full` lane are skipped with a line – they need the reviews
+  of T09. A builder that reports a risk the lane did not cover raises the lane and the story is blocked for the same reason.
+- **Nothing is pushed yet.** The run ends on the local integration branch; pushing it and the pull request come with T11.
+  A merge conflict blocks the story (`step-failed`); the conflict round is T11 as well.
+- **Your checkout is never switched.** The worktrees live next to the repository (`../.<repo>-worktrees/<run>/`), the
+  main checkout keeps its branch, index and files. A blocked story keeps its worktree and branch for you to look at.
+- **It refuses to run inside a Claude Code or OpenCode session**, and is in no `ALLOW` list: it commits and merges, so
+  an agent could use it to get around a `deny` of the project. Start it in a terminal of your own.
+- **Exit codes:** 0 finished · 1 error · 2 wrong use · 3 stopped. A run stops, rather than blocking a story, when the
+  harness refuses the login or the rate limit does not lift, when you press Ctrl+C, or when the integration branch is
+  not what the run expects (`integration-red` – nothing is repaired). The story marathon and the adopt marathon refuse
+  to start while an orchestrator run is `running`.
 
 ## Marathon runs (experimental)
 

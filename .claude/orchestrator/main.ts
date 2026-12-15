@@ -1,0 +1,333 @@
+/**
+ * `kataster run` (plan 5.10, T08): the command line of the orchestrator.
+ *
+ *   kataster run [--stories ST-001,ST-002] [--max-stories n] [--parallel n] [--harness opencode|claude]
+ *                [--budget-usd n] [--no-push]        a new run
+ *   kataster run --check                              the checks before a run, no model call
+ *   kataster run --dry-run                            the checks and the order the stories would be built in
+ *   kataster run status [--json]                      the latest run: story, phase, rounds, time, tokens, reason
+ *
+ * Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped, `resume` possible.
+ *
+ * Not in this version: `resume` (T13), `answers` (T12), `retry` (T13), `--parallel` above 1 (T16), the Claude
+ * adapter (T10). They are named when asked for.
+ *
+ * The orchestrator commits, merges and (later) pushes. A harness session that started it could get around a `deny` of
+ * the project (plan E5), so it refuses to start inside one, and it is in no `ALLOW` list.
+ */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "../lib/args.ts";
+import { ADOPT_STATE_FILE, runningRun, STATE_FILE } from "../lib/lease.ts";
+import { loadOrchestratorConfig, type OrchestratorConfig } from "./config.ts";
+import { drive, readProfile, startRun } from "./driver.ts";
+import { git, lines } from "./git.ts";
+import { createOpenCodeAdapter } from "./harness/opencode.ts";
+import type { HarnessAdapter, PreflightIssue } from "./harness/types.ts";
+import { driverAlive, openStore, readDriver, runStateErrors, stateDir, takeDriver } from "./store.ts";
+import type { BacklogEntry, HarnessName, RunState } from "./types.ts";
+import { probeBacklog } from "./worktree.ts";
+
+const ROOT = resolve(import.meta.dirname, "..", "..");
+const MIN_NODE = [22, 18] as const;
+
+const USAGE = `Usage:
+  kataster run [--stories ST-001,ST-002] [--max-stories <n>] [--parallel <n>] [--harness opencode|claude]
+               [--budget-usd <n>] [--no-push]
+  kataster run --check
+  kataster run --dry-run
+  kataster run status [--json]
+
+  --stories <ids>      build only these stories (comma separated)
+  --max-stories <n>    stories the run may start (default: orchestrator.limits.maxStories)
+  --parallel <n>       stories at the same time (this version: 1)
+  --harness <name>     opencode (default) or claude – one harness for the whole run
+  --budget-usd <n>     stop starting stories when the steps have cost this much
+  --no-push            do not push the integration branch or open a pull request
+  --check              only the checks before a run; calls no model
+  --dry-run            the checks and the order the stories would be built in
+
+Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped (\`resume\` goes on – not in this version)`;
+
+const later: Record<string, string> = {
+  resume: "`kataster run resume` comes with T13 of docs/plans/deterministic-orchestrator.md",
+  answers: "`kataster run answers` comes with T12 of docs/plans/deterministic-orchestrator.md",
+  retry: "`kataster run retry` comes with T13 of docs/plans/deterministic-orchestrator.md",
+};
+
+const say = (line = ""): void => void process.stdout.write(`${line}\n`);
+const warn = (line: string): void => void process.stderr.write(`${line}\n`);
+
+function usage(message: string): never {
+  warn(`${message}\n\n${USAGE}`);
+  process.exit(2);
+}
+
+// --------------------------------------------------------------------------
+// The checks before a run
+// --------------------------------------------------------------------------
+const versionAtLeast = (version: string, min: readonly [number, number]): boolean => {
+  const [major = 0, minor = 0] = version.split(".").map(Number);
+  return major > min[0] || (major === min[0] && minor >= min[1]);
+};
+
+/** Everything that keeps a run from starting (`error`) or is worth knowing (`warning`), without a model call. */
+export async function preflight(root: string, profile: Record<string, unknown>, adapter: HarnessAdapter | null, configErrors: string[]): Promise<PreflightIssue[]> {
+  const issues: PreflightIssue[] = [];
+  const error = (message: string): void => void issues.push({ level: "error", message });
+  const warning = (message: string): void => void issues.push({ level: "warning", message });
+
+  if (!versionAtLeast(process.versions.node, MIN_NODE)) error(`Node ${MIN_NODE.join(".")} or newer is needed (it strips the types of the .ts files), this is ${process.versions.node}`);
+
+  const top = git(root, ["rev-parse", "--show-toplevel"]);
+  const gitDir = git(root, ["rev-parse", "--absolute-git-dir"]);
+  const common = git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (!top.ok) error(`${root} is not a git repository`);
+  else if (gitDir.ok && common.ok && gitDir.stdout.trim() !== common.stdout.trim()) error(`${root} is a linked worktree – start the run in the main checkout (${dirname(common.stdout.trim())})`);
+  if (top.ok) {
+    const tracked = git(root, ["ls-files", "--error-unmatch", ".claude/orchestrator/probe.ts"]);
+    if (!tracked.ok) error(".claude/ is not committed – the worktrees of the run are cut from a commit and would lack the workflow; commit it first");
+    else {
+      const dirty = git(root, ["status", "--porcelain", "--", ".claude"]);
+      if (dirty.ok && lines(dirty.stdout).length) warning(`uncommitted changes in .claude/ – the worktrees see the committed state only: ${lines(dirty.stdout).slice(0, 5).join(", ")}`);
+    }
+    const stories = git(root, ["status", "--porcelain", "--", "docs/stories"]);
+    if (stories.ok && lines(stories.stdout).length) warning(`uncommitted files in docs/stories/ – the run is cut from a commit and does not see them: ${lines(stories.stdout).slice(0, 5).join(", ")}`);
+  }
+  if (!existsSync(join(root, ".claude", "node_modules", "yaml"))) error(".claude/node_modules/yaml is missing – run `npm install --prefix .claude`");
+
+  const marathon = runningRun(STATE_FILE);
+  if (marathon) error(`the story marathon ${marathon} is running – end it first`);
+  const adopt = runningRun(ADOPT_STATE_FILE);
+  if (adopt) error(`the adopt run ${adopt} is running – end it first`);
+  const driver = readDriver(root);
+  if (driver && driverAlive(driver)) error(`another driver is at work: pid ${driver.pid} on ${driver.host} since ${driver.at}`);
+
+  for (const message of configErrors) error(`.claude/project.json: ${message}`);
+
+  const setup = profile.setup;
+  const envFile = setup !== null && typeof setup === "object" ? (setup as Record<string, unknown>).envFile : undefined;
+  const orchestrator = profile.orchestrator;
+  const copy = orchestrator !== null && typeof orchestrator === "object" ? ((orchestrator as Record<string, unknown>).worktree as Record<string, unknown> | undefined)?.copy : undefined;
+  if (typeof envFile === "string" && envFile && !(Array.isArray(copy) && copy.includes(envFile))) {
+    warning(`setup.envFile is ${envFile}, but orchestrator.worktree.copy does not name it – a story's worktree will not have it`);
+  }
+  const commands = profile.commands;
+  const hasCommand = commands !== null && typeof commands === "object" && ["lint", "typecheck", "test"].some((k) => {
+    const command = (commands as Record<string, unknown>)[k];
+    return typeof command === "string" && command.trim() !== "";
+  });
+  let hasScript = false;
+  try {
+    const scripts = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts?: Record<string, unknown> }).scripts ?? {};
+    hasScript = ["lint", "typecheck", "test"].some((k) => typeof scripts[k] === "string");
+  } catch {
+    // no package.json
+  }
+  if (!hasCommand && !hasScript) warning("no lint, typecheck or test command is configured (commands in .claude/project.json) – the verify gate checks nothing");
+
+  if (adapter) issues.push(...(await adapter.preflight(root)));
+  return issues;
+}
+
+function report(issues: PreflightIssue[]): boolean {
+  for (const i of issues) warn(`${i.level === "error" ? "error" : "warning"}: ${i.message}`);
+  return issues.some((i) => i.level === "error");
+}
+
+// --------------------------------------------------------------------------
+// status
+// --------------------------------------------------------------------------
+/** The state of the latest run (by start time), or null when there is none. */
+function latestRun(root: string): RunState | null {
+  const dir = stateDir(root);
+  if (!existsSync(dir)) return null;
+  let latest: RunState | null = null;
+  for (const name of readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)) {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(join(dir, name, "run.json"), "utf8"));
+    } catch {
+      continue;
+    }
+    if (runStateErrors(raw).length) continue;
+    const state = raw as RunState;
+    if (!latest || state.startedAt > latest.startedAt) latest = state;
+  }
+  return latest;
+}
+
+const minutes = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
+const tokens = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
+function statusCommand(json: boolean): number {
+  const run = latestRun(ROOT);
+  if (!run) {
+    say("No orchestrator run here yet – `kataster run` starts one.");
+    return 0;
+  }
+  const rows = Object.values(run.stories).map((s) => ({
+    story: s.id,
+    phase: s.phase,
+    rounds: s.fixRounds,
+    ms: s.steps.reduce((sum, st) => sum + st.ms, 0),
+    tokens: s.steps.reduce((sum, st) => sum + (st.usage ? st.usage.input + st.usage.output + st.usage.cacheRead + st.usage.cacheWrite : 0), 0),
+    reason: s.blocked ? `${s.blocked.kind}: ${s.blocked.detail}` : "",
+  }));
+  if (json) {
+    say(JSON.stringify({ run: run.run, status: run.status, branch: run.integrationBranch, stop: run.stop, pr: run.pr, stories: rows }, null, 2));
+    return 0;
+  }
+  say(`Run ${run.run} on ${run.integrationBranch} – ${run.status}${run.stop ? ` (${run.stop.reason}: ${run.stop.detail})` : ""}`);
+  if (!rows.length) return 0;
+  const cells = [["Story", "Phase", "Rounds", "Time", "Tokens", "Reason"], ...rows.map((r) => [r.story, r.phase, String(r.rounds), minutes(r.ms), tokens(r.tokens), r.reason])];
+  const width = cells[0].map((_, i) => Math.max(...cells.map((c) => c[i].length)));
+  for (const row of cells) say(row.map((c, i) => (i === row.length - 1 ? c : c.padEnd(width[i]))).join("  ").trimEnd());
+  return 0;
+}
+
+// --------------------------------------------------------------------------
+// run
+// --------------------------------------------------------------------------
+function dryRun(entries: BacklogEntry[], only: string[] | null): void {
+  say("Order the stories would be built in:");
+  let n = 0;
+  for (const e of entries) {
+    if (only && !only.includes(e.id)) continue;
+    const lane = e.lane === "fast" ? "" : `  – skipped: lane ${e.lane}, needs reviews (T09)`;
+    const waits = e.openDeps.length ? `  – waits for ${e.openDeps.join(", ")}` : "";
+    n += 1;
+    say(`  ${n}. ${e.id}  ${e.title}  [${e.type}, lane ${e.lane}]  touches: ${e.touches.length ? e.touches.join(", ") : "(not stated)"}${lane}${waits}`);
+  }
+  if (!n) say("  (no ready story)");
+  say("Conflict keys come with the scheduler (T16); this version builds one story at a time.");
+}
+
+export async function main(argv: string[]): Promise<number> {
+  const [first, ...rest] = argv;
+  const word = first && !first.startsWith("-") ? first : null;
+  if (word && later[word]) {
+    warn(later[word]);
+    return 2;
+  }
+  if (word && word !== "status") usage(`Unknown command: ${word}`);
+  const args = parseArgs(
+    { usage: USAGE, flags: ["--check", "--dry-run", "--no-push", "--json"], values: ["--stories", "--max-stories", "--parallel", "--harness", "--budget-usd"] },
+    word ? rest : argv,
+  );
+
+  if (word === "status") return statusCommand(args.flags.has("--json"));
+
+  if (process.env.CLAUDECODE || process.env.OPENCODE) {
+    warn("kataster run commits and merges for you: start it in a terminal of your own, not inside a Claude Code or OpenCode session.");
+    return 2;
+  }
+
+  const int = (name: string, min: number, max = Number.MAX_SAFE_INTEGER): number | undefined => {
+    const raw = args.values.get(name);
+    if (raw === undefined) return undefined;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < min || n > max) usage(`${name} must be a whole number from ${min}${max < Number.MAX_SAFE_INTEGER ? ` to ${max}` : " up"}, is '${raw}'.`);
+    return n;
+  };
+  const maxStories = int("--max-stories", 1);
+  const parallel = int("--parallel", 1, 4);
+  if (parallel !== undefined && parallel > 1) usage("--parallel above 1 comes with T16 of docs/plans/deterministic-orchestrator.md – this version builds one story at a time.");
+  const budgetRaw = args.values.get("--budget-usd");
+  const budgetUsd = budgetRaw === undefined ? undefined : Number(budgetRaw);
+  if (budgetUsd !== undefined && !(Number.isFinite(budgetUsd) && budgetUsd > 0)) usage(`--budget-usd must be a number above 0, is '${budgetRaw}'.`);
+  const harness = args.values.get("--harness");
+  if (harness !== undefined && harness !== "opencode" && harness !== "claude") usage(`--harness must be opencode or claude, is '${harness}'.`);
+  const only = args.values.has("--stories")
+    ? (args.values.get("--stories") ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)
+    : null;
+  if (only && (!only.length || only.some((s) => !/^ST-\d+$/.test(s)))) usage("--stories takes story IDs like ST-001,ST-002.");
+
+  const profile = readProfile(ROOT);
+  const loaded = loadOrchestratorConfig(profile);
+  const config: OrchestratorConfig = loaded.config;
+  if (harness) config.harness = harness as HarnessName;
+  if (args.flags.has("--no-push")) config.finish.push = false;
+  if (config.harness === "claude") {
+    warn("The Claude adapter comes with T10 of docs/plans/deterministic-orchestrator.md – use `--harness opencode` in this version.");
+    return 2;
+  }
+  const adapter = createOpenCodeAdapter();
+
+  const issues = await preflight(ROOT, profile, adapter, loaded.errors);
+  const failed = report(issues);
+  if (failed) return 1;
+  if (args.flags.has("--check")) {
+    say("Checks passed – nothing was started.");
+    return 0;
+  }
+  if (args.flags.has("--dry-run")) {
+    const probed = probeBacklog(ROOT);
+    if (!probed.ok) {
+      warn(`error: ${probed.detail}`);
+      return 1;
+    }
+    dryRun(probed.entries, only);
+    return 0;
+  }
+
+  // ---- the run ----------------------------------------------------------------
+  let taken;
+  try {
+    taken = takeDriver(ROOT);
+  } catch (e) {
+    warn(`error: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+  if (taken.warning) warn(`warning: ${taken.warning}`);
+  try {
+    const started = startRun({ root: ROOT, config, profile, now: new Date(), only, overrides: { maxStories, budgetUsd } });
+    if (!started.ok) {
+      warn(`error: ${started.detail}`);
+      return 1;
+    }
+    for (const w of started.warnings) warn(`warning: ${w}`);
+    const store = openStore(ROOT, started.state.run);
+    store.create(started.state);
+    say(`Run ${started.state.run} on ${started.state.integrationBranch} (from ${started.state.base}), harness ${config.harness}`);
+
+    const abort = new AbortController();
+    let signals = 0;
+    const onSignal = (): void => {
+      signals += 1;
+      if (signals > 1) process.exit(130);
+      warn("interrupted – finishing the step in hand (press again to stop at once)");
+      abort.abort();
+    };
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+    const result = await drive(started.state, { adapter, store, config, root: ROOT, now: () => new Date(), signal: abort.signal });
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+
+    const final = store.read();
+    say();
+    say(`Run ${started.state.run}: ${result.status}${result.stop ? ` – ${result.stop.reason}: ${result.stop.detail}` : ""}`);
+    for (const s of Object.values(final?.stories ?? {})) say(`  ${s.id}  ${s.phase}${s.blocked ? ` (${s.blocked.kind}: ${s.blocked.detail})` : ""}`);
+    say(`The integration branch ${started.state.integrationBranch} is local${config.finish.push ? "; pushing it and the pull request come with T11" : ""}.`);
+    return result.status === "finished" ? 0 : 3;
+  } catch (e) {
+    warn(`error: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  } finally {
+    await adapter.close();
+    taken.release();
+  }
+}
+
+if (import.meta.main) {
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (e: unknown) => {
+      warn(`error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+      process.exitCode = 1;
+    },
+  );
+}
