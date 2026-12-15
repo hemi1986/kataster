@@ -172,11 +172,11 @@ export function writeStatus(story: d.Story, status: string): void {
 }
 
 /** Dependencies of a story that are not `done` yet. */
-const openDeps = (s: d.Story, stories: Map<string, d.Story>): string[] =>
+export const openDeps = (s: d.Story, stories: Map<string, d.Story>): string[] =>
   list(s.meta.depends_on).filter((dep) => stories.get(dep)?.meta.status !== "done");
 
 /** `ready` stories in backlog order. */
-const readyInOrder = (stories: Map<string, d.Story>): d.Story[] =>
+export const readyInOrder = (stories: Map<string, d.Story>): d.Story[] =>
   d.backlogOrder([...stories.values()].filter((s) => s.meta.status === "ready"));
 
 /** Next story to implement: the first `ready` one in backlog order whose dependencies are all done. */

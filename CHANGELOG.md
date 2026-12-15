@@ -29,6 +29,22 @@ command – the run's settings and the one place that writes its state.
 - `protect-files.ts` blocks hand edits under `.claude/state/orchestrator/`; `kataster doctor` reports the errors of
   the `orchestrator` block.
 
+**Orchestrator, step 4 of 18 (T04 of `docs/plans/deterministic-orchestrator.md`): git, worktrees, probe.** Still no
+command – a working worktree for a story, and the facts about it, without touching the main checkout.
+
+- `orchestrator/git.ts`: `git(cwd, args)` – an argument list, no shell, a result object (`ok`, `stdout`, `stderr`,
+  `code`) instead of an exception.
+- `orchestrator/worktree.ts`: `createIntegration` cuts `marathon/<date>` from `origin/<default>` after a fetch (the local
+  branch without a remote; a second run of the day is `-2`) into `<parent>/.<repo>-worktrees/<run>/integration`;
+  `createStoryWorktree` adds `<run>/<st-nnn>` on the story's branch – a branch without work of its own is brought up to
+  the integration branch, one with work is renamed to `kataster/<run>/<branch>`, one another worktree has checked out is
+  refused, nothing is deleted; `prepareWorktree` copies `.claude/node_modules/yaml` (a copy, not a link) and
+  `worktree.copy`, runs `worktree.setup` and fails on a tree that is not clean afterwards; `markStarted` commits
+  `ST-NNN: start` with the story file alone; `removeWorktree` never forces.
+- `orchestrator/probe.ts`: `backlog` and `story ST-NNN` print JSON and run in the worktree they describe, so no
+  library needs a root parameter. `probeBacklog` and `probeStory` start it.
+- `lib/engineering.ts` exports `readyInOrder` and `openDeps`.
+
 ## 0.14.0 – 2026-12-15
 
 A minor release: the marathon for solo developers – triage, lanes from the spec, batches, the flaky retry and list
