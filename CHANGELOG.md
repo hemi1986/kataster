@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 – 2026-12-15
+
+A minor release: the marathon for solo developers – triage, lanes from the spec, batches, the flaky retry and list
+prices.
 
 What a real marathon over three stories showed: 15 to 43 million tokens and 40 to 55 minutes per story, a fix pass
 for every story, and stories that grew past their scope.
@@ -110,6 +113,15 @@ token sum hid that most of a 40-million-token story is cache reads.
 - The stories, features, session and size tables show `Uncached` (input, cache writes, output) and `Cached` (cache
   reads) tokens in two columns instead of one sum; the run summary's total does the same. `report --json` gains
   `listPriced`, and `meanUncached` / `meanCached` per size.
+
+**Reviewers and the text net.** A control run of 20 cases against `main` showed that reviewers left merge-blocker
+findings as minors or questions, which start no fix pass in a marathon.
+
+- A finding of one of the six merge-blocker kinds is never a minor or a question, not even as "hardening"; a question
+  with a defensible answer that needs code is a finding marked `fix now` (`code-reviewer`, `acceptance-tester`, both
+  harnesses).
+- The text net also reads `Remark`, `Note` and `Nit` rows and "looser than the invariant"; it still only warns
+  (*Possible merge blockers – please check*). The run's report is `docs/analysis/reviews-kontrolllauf.md`.
 
 **Upgrade.** A `chore` or `task` without `risk` used to run without a review and is now reviewed by the code
 reviewer (light lane): set `risk: low` on the ones that should stay fast. `risk: high` still asks for a research
