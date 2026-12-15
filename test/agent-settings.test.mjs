@@ -36,6 +36,7 @@ const agentFile = (dir, name) => readFileSync(join(dir, `.claude/agents/${name}.
 // the same table with the reason per agent – change both.
 const SHIPPED = {
   "story-worker": ["sonnet", "high"],
+  "story-builder": ["sonnet", "high"],
   "code-reviewer": ["opus", "high"],
   "acceptance-tester": ["sonnet", "high"],
   "domain-architect": ["opus", "high"],

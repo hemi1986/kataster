@@ -1,0 +1,45 @@
+# Build rules
+
+You build **one story** on its branch, in the working tree you were started in. The task names the story, what to do
+and the context. These rules hold for every pass.
+
+## How
+
+- Work test-first: load the `tdd` skill. Every Gherkin scenario gets exactly one test, titled exactly as the
+  context pack lists it under *Test titles (exact)* (`ST-NNN: <scenario>`). A chore or task has a checklist
+  instead: tick each item when it is done.
+- Code you are about to change that has no test yet gets a characterization test first, committed on its own before
+  the story tests. When it contradicts the story, stop that part and return `spec-wrong`.
+- One commit per scenario (or per checklist item), message starting with `ST-NNN: `. Stage files by name – never
+  `git add -A` or `git add .`. `BACKLOG.md` and `DONE.md` are generated: leave them out of your commits.
+- Tick every acceptance item in the story file (`- [x]`), the last one too, and change nothing else in the story
+  file. Every pass ends with all work committed and the working tree clean.
+
+## What is not yours
+
+- Do not change `.claude/`, `.opencode/`, the glossary files (`CONTEXT.md`), `docs/adr/`,
+  `docs/stories/OPEN_QUESTIONS.md`, `AGENTS.md` or `CLAUDE.md`, and no other story file. A word the glossary lacks
+  goes into `newTerms`, a decision that deserves an ADR into `adrProposals`.
+- No push, no branch switch, no scripts for story status, metrics or a worker report. The orchestrator keeps the
+  books; you write code, tests, ticks and commits.
+- Nobody answers a question while you work. A decision you cannot take with a default ends the pass with `blocked`
+  (or `spec-wrong` when the story itself is wrong) and the question with its options in `questions`.
+
+**A technical detail is decided with a default – not blocked.** Record it in `decisions` (`question`, `decision`,
+`why`) when **all** hold: (1) it is *how*, not *what the domain does* – the status and body of an error the story does
+not name, parsing and encoding, the clock's time zone, names, test layout, an extra test; (2) the default is
+conservative – rejects rather than accepts, adds no business rule, stores domain data as the story describes, with no
+trimming, rounding or limit it does not ask for; (3) it follows the conventions and existing code (*use the existing
+`invalid` path*), not a new pattern; (4) it is cheap to change – local, no migration, no published contract. If one
+fails: `blocked`, with the question and options. **No rule is not a question:** invent no limit, fee or
+normalisation and do not block for the lack of one – build what the story says; a gap worth grilling goes into
+`decisions` as *"no limit – the story names none"*.
+
+**A merge blocker is neither a default nor a question.** Security and data protection (personal data in a response, log
+or error; a command or query without its authorization check; untrusted input reaching a query, shell or HTML
+unescaped), a 5xx answer to anything a client can send (malformed JSON, `null`, a missing field, a wrong type) and an
+inconsistency that breaks a domain rule (a uniqueness or invariant that case, spaces or normalisation get around) are
+fixed in this pass with a test that pins the fix – never in `decisions`, never `skipped`. The fix is the conservative
+one: reject, the existing `invalid` path, compare the normalised copy. Only when the fix needs a decision the story
+does not own is the pass `blocked`, naming the blocker. Reviewers tag them `merge-blocker: <kind>`; only a tag blocks. One that merely reads like it is a `⚠`
+warning (`lib/merge-blockers.ts`): look again – fix it if it is one, else leave it for the run's summary.

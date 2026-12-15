@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+**Orchestrator, step 7 of 18 (T07 of `docs/plans/deterministic-orchestrator.md`): builder agent, prompts, `runStep`.**
+Still no command – what one LLM step is made of, and how its answer is checked.
+
+- `story-builder` (Claude Code and OpenCode): the agent of an orchestrated build – Sonnet at `high`, no subagents, no
+  questions, the worker's permission cuts. Its text is short; the task names everything it needs. `story-worker` is
+  unchanged.
+- `orchestrator/prompts.ts` builds the prompts in the parts and order of plan 5.9 – task, rules, context pack, files,
+  state, detail, diff, earlier findings, output – each part a pure function from text to text. `prompts/build.md` holds
+  the builder's rules; the paragraphs on defaults and merge blockers are those of `implement/WORKER.md` (a test holds
+  them equal). `prompts/review.md` is the frame for a reviewer. With OpenCode the schema is part of the prompt.
+- `orchestrator/step.ts`: `runStep` calls the adapter and deals with the harness as plan 5.6 says – `auth` stops the run
+  and blocks no story; a rate limit waits (hint, else 1, 2, 4 … minutes, up to `rateLimitWaitMinutes`) and is no
+  attempt; `budget` and an interrupt stop the run; a missing session starts a new one with the full prompt; a timeout or
+  crash gets one more try; an answer that fails the schema or the rules gets one retry in the same session. `semanticErrors`
+  (the table of 4.4) and `normalizeReview` are exported and tested rule by rule. After a review `HEAD` must not have moved
+  and what it left in the tree is stashed. Every step writes `steps/<st-nnn>-<nn>-<step>.json` (prompt, every answer,
+  checked result) and returns the `StepRecord` for the caller to append.
+- `test/fixtures/orchestrator/fake-harness.mjs`: an adapter that works through a list of functions and really writes
+  and commits files – the adapter of the run tests to come.
+
 **Orchestrator, step 6 of 18 (T06 of `docs/plans/deterministic-orchestrator.md`): the OpenCode adapter.** Still no
 command – the part that runs one step headless in OpenCode and always ends in a `StepReply`.
 

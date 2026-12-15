@@ -1,0 +1,494 @@
+/**
+ * One LLM step, from the prompt to a checked result (plan 5.6): `runStep` builds the prompt, calls the harness adapter,
+ * deals with what can go wrong at the harness, checks the answer against the schema and the rules a schema cannot
+ * say, and returns either a result the driver turns into an event, or the reason the run has to stop.
+ *
+ * What it does not do: it applies no event (`machine.ts` does), writes no `run.json` (the caller appends the
+ * `StepRecord` it returns), sets no metrics marker (T14) and renders no review file (T09). It writes the step file
+ * under `steps/` – first with the prompt, at the end with everything.
+ *
+ * Failure handling, in the order of the plan:
+ *   auth               the run stops (`harness-unavailable`); no story is blocked for it
+ *   rate-limit         wait (`retryAfterMs`, else 1, 2, 4, 8 … minutes) up to `rateLimitWaitMinutes` in all, then stop;
+ *                      it is no attempt
+ *   budget / aborted   the run stops (`budget` / `interrupted`); the story stays in its phase
+ *   session-not-found  at once a new session with the full prompt; no attempt
+ *   timeout / crash    one second attempt – implement as `resume` in a new session, a review from scratch – then
+ *                      `step-failed`
+ *   a bad answer       one retry in the same session with the list of what is wrong, then `invalid-output`
+ */
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { matchesAny } from "../lib/glob.ts";
+import { schemaErrors } from "../lib/json-schema.ts";
+import type { OrchestratorConfig } from "./config.ts";
+import { dirtyPaths, git, lines, why } from "./git.ts";
+import type { FailureKind, HarnessAdapter, StepReply, StepRequest, StepUsage } from "./harness/types.ts";
+import {
+  chooseDiff, DIFF_EXCLUDES, implementPrompt, isFullPrompt, loadRules, retryPrompt, reviewPrompt, sayOf,
+} from "./prompts.ts";
+import type { PreviousFinding, PromptFacts } from "./prompts.ts";
+import { IMPLEMENT_SCHEMA, REVIEW_SCHEMA } from "./schemas.ts";
+import type { Store } from "./store.ts";
+import type { Finding, ImplementOutput, ReviewerName, ReviewOutput, RunState, StepName, StepRecord, StoryRun, WorkOrder } from "./types.ts";
+
+type Obj = Record<string, unknown>;
+const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Collected metrics never make a tree dirty (the convention of `lib/git.ts`); they are not a reviewer's work. */
+const METRICS_DIR = "docs/stories/metrics/";
+const MINUTE = 60_000;
+const NO_USAGE: StepUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: null };
+
+// --------------------------------------------------------------------------
+// What a schema cannot say (plan 4.4)
+// --------------------------------------------------------------------------
+/**
+ * What the code can set right itself, so it costs no retry: a merge blocker is a blocker, and `fixNow` on a blocker or
+ * a major means nothing – those are fixed anyway (models set it there). Returns a new value; anything that does not
+ * look like a review is returned as it is, for the schema to refuse.
+ */
+export function normalizeReview(output: unknown): unknown {
+  if (!isObject(output) || !Array.isArray(output.findings)) return output;
+  const findings = output.findings.map((f) => {
+    if (!isObject(f)) return f;
+    const next: Obj = { ...f };
+    if (next.mergeBlocker !== null && next.mergeBlocker !== undefined) next.severity = "blocker";
+    if (next.fixNow === true && (next.severity === "blocker" || next.severity === "major")) next.fixNow = false;
+    return next;
+  });
+  return { ...output, findings };
+}
+
+export interface SemanticContext {
+  /** An implement step: the order it works on. */
+  order?: WorkOrder;
+  /** A review: the IDs of the earlier findings it has to name in `previous`; empty for a first review. */
+  previousIds?: string[];
+}
+
+const sameSet = (a: string[], b: string[]): boolean => a.length === b.length && new Set(a).size === a.length && b.every((x) => a.includes(x));
+
+/** The rules of the table in 4.4. Every hit counts like a schema error. Expects a value that passed the schema. */
+export function semanticErrors(step: StepName, output: unknown, ctx: SemanticContext): string[] {
+  const errs: string[] = [];
+  const o = output as Partial<ImplementOutput & ReviewOutput>;
+  for (const [i, q] of (o.questions ?? []).entries()) {
+    if (!q.options.some((opt) => opt.key === q.recommended)) errs.push(`questions[${i}].recommended: "${q.recommended}" is not a key of its options (${q.options.map((x) => x.key).join(", ")})`);
+  }
+
+  if (step === "implement") {
+    const out = output as ImplementOutput;
+    if (out.result === "ready") {
+      if (out.questions.length) errs.push("result is ready, but questions is not empty – a question means blocked or spec-wrong");
+      if (out.resolved.some((r) => r.action === "open")) errs.push("result is ready, but a finding in resolved is still open");
+    } else if (!out.questions.length) {
+      errs.push(`result is ${out.result}: name the question that blocks you in questions`);
+    }
+    if (ctx.order?.kind === "findings") {
+      const ids = ctx.order.findings.map((f) => f.id);
+      const named = out.resolved.map((r) => r.id);
+      if (!sameSet(named, ids)) errs.push(`resolved must name exactly the findings of the task (${ids.join(", ")}), once each – it names ${named.length ? named.join(", ") : "none"}`);
+      for (const f of ctx.order.findings) {
+        if (f.mergeBlocker !== null && out.resolved.some((r) => r.id === f.id && r.action === "skipped")) errs.push(`${f.id} is a merge blocker (${f.mergeBlocker}) and is never skipped – fix it`);
+      }
+    }
+    return errs;
+  }
+
+  const out = output as ReviewOutput;
+  const ids = ctx.previousIds ?? [];
+  const named = out.previous.map((p) => p.id);
+  if (!sameSet(named, ids)) {
+    errs.push(ids.length
+      ? `previous must name exactly the earlier findings (${ids.join(", ")}), once each – it names ${named.length ? named.join(", ") : "none"}`
+      : "previous must be empty: this is not a re-review");
+  }
+  if (out.verdict === "fix") {
+    const needs = out.findings.some((f) => f.severity === "blocker" || f.severity === "major" || f.mergeBlocker !== null || f.fixNow) || out.previous.some((p) => p.state === "still-open");
+    if (!needs) errs.push("verdict is fix, but no finding is a blocker, a major, a merge blocker or fixNow – say pass, or list what has to be fixed");
+  }
+  if (out.verdict === "block" && !out.questions.length) errs.push("verdict is block: name the question that makes the story unsolvable in questions");
+  return errs;
+}
+
+/** Normalise, then the schema, then the rules – the problems of an answer, empty when it is good. */
+export function checkOutput(step: StepName, output: unknown, ctx: SemanticContext): { output: unknown; errors: string[] } {
+  if (output === undefined) return { output, errors: ["the last message holds no JSON object"] };
+  const value = step === "implement" ? output : normalizeReview(output);
+  const errors = schemaErrors(value, step === "implement" ? IMPLEMENT_SCHEMA : REVIEW_SCHEMA);
+  return { output: value, errors: errors.length ? errors : semanticErrors(step, value, ctx) };
+}
+
+/** The findings an agent has to look at again: those of its latest review that a fix pass took (the rows of `decideReview`). */
+export function previousFindings(story: Pick<StoryRun, "reviews">, agent: ReviewerName): Finding[] {
+  const last = [...story.reviews].reverse().find((r) => r.agent === agent);
+  if (!last) return [];
+  return last.findings.filter((f) => f.severity === "blocker" || f.severity === "major" || f.mergeBlocker !== null || (f.severity === "minor" && f.fixNow));
+}
+
+/** The wait after the k-th rate limit without a hint: 1, 2, 4, 8 … minutes. */
+export const backoffMs = (k: number): number => 2 ** k * MINUTE;
+
+// --------------------------------------------------------------------------
+// What a prompt is made from, read in the worktree
+// --------------------------------------------------------------------------
+type Gathered = { ok: true; facts: PromptFacts } | { ok: false; detail: string };
+
+const tail = (text: string, max = 600): string => (text.length > max ? `…${text.slice(-max)}` : text).trim();
+
+function node(worktree: string, script: string, args: string[]): { ok: true; stdout: string } | { ok: false; detail: string } {
+  const r = spawnSync(process.execPath, [join(worktree, script), ...args], { cwd: worktree, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) return { ok: false, detail: `${script}: ${r.error.message}` };
+  if (r.status !== 0) return { ok: false, detail: `${script} exited with ${r.status}: ${tail(`${r.stdout}${r.stderr}`)}` };
+  return { ok: true, stdout: r.stdout };
+}
+
+/**
+ * The facts of a full prompt. The context pack and the characterization come from processes in the worktree (E9),
+ * the rest from git. The files are read for a builder, the diff for a reviewer.
+ */
+export function gatherFacts(opts: { worktree: string; story: StoryRun; base: string; rules: "build" | "review"; diff: boolean }): Gathered {
+  const { worktree, story, base } = opts;
+  const pack = node(worktree, ".claude/skills/implement/scripts/story-context.ts", [story.id]);
+  if (!pack.ok) return { ok: false, detail: `context pack: ${pack.detail}` };
+
+  const merge = git(worktree, ["merge-base", base, "HEAD"]);
+  if (!merge.ok) return { ok: false, detail: `git merge-base ${base} HEAD: ${why(merge)}` };
+  const from = merge.stdout.trim();
+  const log = git(worktree, ["log", "--oneline", `${from}..HEAD`]);
+  const status = git(worktree, ["status", "--short"]);
+  if (!log.ok || !status.ok) return { ok: false, detail: `git ${log.ok ? "status" : "log"}: ${why(log.ok ? status : log)}` };
+
+  let touched: string[] = [];
+  let untested: string[] = [];
+  if (!opts.diff) {
+    if (story.touches.length) {
+      const tracked = git(worktree, ["ls-files"]);
+      if (!tracked.ok) return { ok: false, detail: `git ls-files: ${why(tracked)}` };
+      touched = lines(tracked.stdout).filter((f) => matchesAny(f, story.touches)).sort();
+    }
+    untested = untestedSources(worktree, story.id);
+  }
+
+  let diff: PromptFacts["diff"] = { kind: "full", text: "" };
+  if (opts.diff) {
+    const exclude = DIFF_EXCLUDES.map((d) => `:(exclude)${d}`);
+    const text = git(worktree, ["diff", from, "HEAD", "--", ".", ...exclude]);
+    const stat = git(worktree, ["diff", "--stat", from, "HEAD", "--", ".", ...exclude]);
+    if (!text.ok || !stat.ok) return { ok: false, detail: `git diff: ${why(text.ok ? stat : text)}` };
+    diff = chooseDiff(text.stdout, stat.stdout, ["git", "diff", from, "HEAD", "--", ".", ...exclude.map((e) => `'${e}'`)].join(" "));
+  }
+
+  return {
+    ok: true,
+    facts: {
+      id: story.id,
+      title: story.title,
+      base,
+      rules: loadRules(opts.rules),
+      contextPack: pack.stdout,
+      touched,
+      untested,
+      log: log.stdout,
+      status: status.stdout,
+      diff,
+    },
+  };
+}
+
+/** Source files `characterize.ts --story` finds without a test. A failing script is no reason to stop a step. */
+function untestedSources(worktree: string, id: string): string[] {
+  const r = node(worktree, ".claude/skills/implement/scripts/characterize.ts", ["--story", id, "--json"]);
+  if (!r.ok) return [];
+  try {
+    const parsed = JSON.parse(r.stdout) as { sources?: { file?: unknown; covered?: unknown }[] };
+    return [...new Set((parsed.sources ?? []).filter((s) => s.covered === false && typeof s.file === "string").map((s) => s.file as string))].sort();
+  } catch {
+    return [];
+  }
+}
+
+// --------------------------------------------------------------------------
+// runStep
+// --------------------------------------------------------------------------
+export interface StepDeps {
+  adapter: HarnessAdapter;
+  store: Store;
+  config: OrchestratorConfig;
+  now: () => Date;
+  signal: AbortSignal;
+  /** Waits for a rate limit; ends at once when the signal fires. Default: a timer. */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+export interface StepJob {
+  step: StepName;
+  /** A snapshot of the run and of the story (in its worktree) the step is for. */
+  run: RunState;
+  story: StoryRun;
+  /** A review: the round it belongs to. An implement step takes the story's `fixRounds`. */
+  round?: number;
+  /** A re-review: what the builder reported for the earlier findings. */
+  resolved?: ImplementOutput["resolved"];
+}
+
+export interface StepDone {
+  /** For `story.steps`; the caller appends it. */
+  record: StepRecord;
+  /** The step file under `steps/`. */
+  file: string;
+  /** Commands the harness refused (they feed the summary's list for new allow rules). */
+  denials: string[];
+  /** Lines for the story's `notes`. */
+  notes: string[];
+}
+
+export type StepResult =
+  | ({ kind: "implemented"; output: ImplementOutput; session: string } & StepDone)
+  | ({ kind: "reviewed"; agent: ReviewerName; output: ReviewOutput; session: string } & StepDone)
+  /** The story cannot go on: the event `step-failed`. */
+  | ({ kind: "failed"; failure: "invalid-output" | "step-failed"; detail: string; session: string | null } & StepDone)
+  /** The run has to stop; the story stays where it is. */
+  | ({ kind: "stop"; reason: "harness-unavailable" | "budget" | "interrupted"; detail: string } & StepDone);
+
+interface Attempt { prompt: string; reply: StepReply | null; errors: string[] }
+
+const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+
+const addUsage = (a: StepUsage, b: StepUsage): StepUsage => ({
+  input: a.input + b.input,
+  output: a.output + b.output,
+  cacheRead: a.cacheRead + b.cacheRead,
+  cacheWrite: a.cacheWrite + b.cacheWrite,
+  costUsd: a.costUsd === null && b.costUsd === null ? null : (a.costUsd ?? 0) + (b.costUsd ?? 0),
+});
+
+/** What the steps of the run have cost so far, in USD; steps without a price count nothing. */
+const spentUsd = (run: RunState): number =>
+  Object.values(run.stories).reduce((sum, s) => sum + s.steps.reduce((x, st) => x + (st.usage?.costUsd ?? 0), 0), 0);
+
+export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult> {
+  const { adapter, store, config, now, signal } = deps;
+  const sleep = deps.sleep ?? defaultSleep;
+  const { run, story, step } = job;
+  const isImplement = step === "implement";
+  const worktree = story.worktree;
+  const startedAt = now();
+  const n = Math.max(0, ...story.steps.map((s) => s.n)) + 1;
+  const round = isImplement ? story.fixRounds : (job.round ?? 0);
+  const limits = run.limits;
+  const model = config.steps[step][run.harness];
+  const harness = run.harness;
+  const schema = (isImplement ? IMPLEMENT_SCHEMA : REVIEW_SCHEMA) as Record<string, unknown>;
+  const env: Record<string, string> = {
+    KATASTER_ORCHESTRATED: "1",
+    KATASTER_RUN: run.run,
+    KATASTER_STORY: story.id,
+    KATASTER_SLOT: String(story.slot ?? 0),
+  };
+
+  const attempts: Attempt[] = [];
+  const notes: string[] = [];
+  const denials = new Set<string>();
+  let usage: StepUsage = { ...NO_USAGE };
+  let session: string | null = isImplement ? story.builderSession : null;
+  let order: WorkOrder = story.order;
+  let firstPrompt = "";
+  let crashes = 0;
+  let invalid = 0;
+  let waitedMs = 0;
+  let backoffs = 0;
+  let headBefore: string | null = null;
+
+  const previous: PreviousFinding[] = isImplement ? [] : previousFindings(story, step as ReviewerName).map((finding) => ({ finding, says: sayOf(job.resolved, finding) }));
+
+  const finish = (result: string, fields: Obj): StepResult => {
+    const record: StepRecord = {
+      step,
+      n,
+      round,
+      harness,
+      session: (fields.session as string | null | undefined) ?? lastSession(attempts),
+      model: model?.model ?? null,
+      startedAt: startedAt.toISOString(),
+      ms: Math.max(0, now().getTime() - startedAt.getTime()),
+      usage,
+      result,
+    };
+    const file = store.writeStep({
+      story: story.id,
+      record,
+      prompt: firstPrompt,
+      raw: attempts,
+      ...(fields.output === undefined ? {} : { output: fields.output }),
+      errors: attempts.length ? attempts[attempts.length - 1].errors : [],
+    });
+    store.log({ type: "step", story: story.id, step, n, round, result, session: record.session });
+    return { ...fields, record, file, denials: [...denials], notes } as unknown as StepResult;
+  };
+  const stop = (reason: "harness-unavailable" | "budget" | "interrupted", detail: string): StepResult => finish(`stopped: ${reason}`, { kind: "stop", reason, detail });
+  const failed = (failure: "invalid-output" | "step-failed", detail: string): StepResult => finish(failure, { kind: "failed", failure, detail, session: lastSession(attempts) });
+
+  if (!worktree) return failed("step-failed", `${story.id} has no worktree`);
+
+  /** The prompt of this step for the current order and session, or the reason it could not be made. */
+  const build = (full: boolean): { ok: true; prompt: string } | { ok: false; detail: string } => {
+    if (isImplement && !full) return { ok: true, prompt: implementPrompt(order, story, { harness, schema, full: false }) };
+    const gathered = gatherFacts({ worktree, story, base: run.integrationBranch, rules: isImplement ? "build" : "review", diff: !isImplement });
+    if (!gathered.ok) return { ok: false, detail: gathered.detail };
+    return {
+      ok: true,
+      prompt: isImplement
+        ? implementPrompt(order, gathered.facts, { harness, schema, full: true })
+        : reviewPrompt(step as ReviewerName, gathered.facts, { harness, schema, previous }),
+    };
+  };
+
+  const first = build(isImplement ? isFullPrompt(order, session !== null) : true);
+  if (!first.ok) return failed("step-failed", first.detail);
+  let prompt = first.prompt;
+  firstPrompt = prompt;
+
+  if (!isImplement) {
+    const head = git(worktree, ["rev-parse", "HEAD"]);
+    if (!head.ok) return failed("step-failed", `git rev-parse HEAD: ${why(head)}`);
+    headBefore = head.stdout.trim();
+  }
+  store.log({ type: "step-start", story: story.id, step, n, round, session });
+  store.writeStep({
+    story: story.id,
+    record: { step, n, round, harness, session, model: model?.model ?? null, startedAt: startedAt.toISOString(), ms: 0, usage: null, result: "running" },
+    prompt,
+    raw: [],
+    errors: [],
+  });
+
+  /** After a review: HEAD must not have moved, and what the reviewer left in the tree is put aside. */
+  const afterReview = (): { committed: boolean } => {
+    if (isImplement || !worktree) return { committed: false };
+    const head = git(worktree, ["rev-parse", "HEAD"]);
+    const committed = head.ok && headBefore !== null && head.stdout.trim() !== headBefore;
+    const dirty = dirtyPaths(worktree);
+    if (dirty.ok) {
+      const work = dirty.paths.filter((p) => !p.startsWith(METRICS_DIR));
+      if (work.length) {
+        const stash = git(worktree, ["stash", "push", "--include-untracked", "-m", `kataster ${run.run} ${story.id} ${step}`, "--", ...work]);
+        notes.push(stash.ok
+          ? `${step} left ${work.length} uncommitted path${work.length === 1 ? "" : "s"} (stashed): ${work.slice(0, 5).join(", ")}${work.length > 5 ? ", …" : ""}`
+          : `${step} left uncommitted paths and they could not be stashed (${why(stash)}): ${work.slice(0, 5).join(", ")}`);
+      }
+    }
+    return { committed };
+  };
+
+  for (;;) {
+    if (signal.aborted) {
+      afterReview();
+      return stop("interrupted", "the run was interrupted");
+    }
+    const remaining = limits.budgetUsd === null ? null : Math.max(0, limits.budgetUsd - spentUsd(run) - (usage.costUsd ?? 0));
+    const request: StepRequest = {
+      step, story: story.id, cwd: worktree, agent: isImplement ? "story-builder" : step, prompt, schema, model, session, env,
+      timeoutMs: limits.stepTimeoutMinutes * MINUTE, budgetUsd: remaining, signal,
+    };
+    let reply: StepReply;
+    try {
+      reply = await adapter.run(request);
+    } catch (error) {
+      reply = { ok: false, session, failure: "crash", detail: `the adapter threw: ${error instanceof Error ? error.message : String(error)}`, retryAfterMs: null, usage: NO_USAGE };
+    }
+    usage = addUsage(usage, reply.usage);
+    const attempt: Attempt = { prompt: attempts.length ? prompt : "", reply, errors: [] };
+    attempts.push(attempt);
+
+    if (!reply.ok) {
+      const failure: FailureKind = reply.failure;
+      attempt.errors = [`${failure}: ${reply.detail}`];
+      if (failure === "auth") {
+        afterReview();
+        return stop("harness-unavailable", `the harness refused the login: ${reply.detail}`);
+      }
+      if (failure === "budget") {
+        afterReview();
+        return stop("budget", reply.detail);
+      }
+      if (failure === "aborted") {
+        afterReview();
+        return stop("interrupted", reply.detail);
+      }
+      if (failure === "rate-limit") {
+        const left = limits.rateLimitWaitMinutes * MINUTE - waitedMs;
+        const wait = reply.retryAfterMs ?? backoffMs(backoffs);
+        if (left <= 0 || (reply.retryAfterMs !== null && reply.retryAfterMs > left)) {
+          afterReview();
+          return stop("harness-unavailable", `rate limit: waited ${Math.round(waitedMs / MINUTE)} min of ${limits.rateLimitWaitMinutes}, and the harness still says wait${reply.retryAfterMs !== null ? ` ${Math.ceil(reply.retryAfterMs / MINUTE)} min` : ""}`);
+        }
+        const ms = Math.min(wait, left);
+        if (reply.retryAfterMs === null) backoffs += 1;
+        waitedMs += ms;
+        store.log({ type: "rate-limit", story: story.id, step, waitMs: ms, waitedMs });
+        await sleep(ms, signal);
+        continue;
+      }
+      if (failure === "session-not-found" && session !== null) {
+        session = null;
+        const again = build(true);
+        if (!again.ok) return failed("step-failed", again.detail);
+        prompt = again.prompt;
+        continue;
+      }
+      // timeout, crash – and a session that is not found although none was named
+      crashes += 1;
+      afterReview();
+      if (crashes >= 2) return failed("step-failed", `${failure}: ${reply.detail}`);
+      session = null;
+      if (isImplement) order = { kind: "resume" };
+      const again = build(true);
+      if (!again.ok) return failed("step-failed", again.detail);
+      prompt = again.prompt;
+      continue;
+    }
+
+    session = reply.session;
+    for (const d of reply.denials) denials.add(d);
+    const checked = checkOutput(step, reply.output, isImplement ? { order } : { previousIds: previous.map((p) => p.finding.id) });
+    attempt.errors = checked.errors;
+    if (checked.errors.length) {
+      invalid += 1;
+      if (invalid > 1) {
+        afterReview();
+        return failed("invalid-output", checked.errors.join("; "));
+      }
+      store.log({ type: "invalid-output", story: story.id, step, errors: checked.errors });
+      prompt = retryPrompt(checked.errors);
+      continue;
+    }
+
+    const { committed } = afterReview();
+    if (committed) {
+      notes.push(`${step} committed to the story branch`);
+      return failed("step-failed", "reviewer committed");
+    }
+    if (isImplement) return finish((checked.output as ImplementOutput).result, { kind: "implemented", output: checked.output, session: reply.session });
+    return finish((checked.output as ReviewOutput).verdict, { kind: "reviewed", agent: step as ReviewerName, output: checked.output, session: reply.session });
+  }
+}
+
+function lastSession(attempts: Attempt[]): string | null {
+  for (let i = attempts.length - 1; i >= 0; i -= 1) {
+    const reply = attempts[i].reply;
+    if (reply?.session) return reply.session;
+  }
+  return null;
+}
