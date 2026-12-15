@@ -15,7 +15,8 @@ Status: a collection of ideas. The old `/marathon` gets no new features; what co
 | 5 | shares per kind of step and first-pass rate in T14 and T17; the trend and "cost on another model" are open |
 | 10 | **not pursued for now:** with `effort: medium` the acceptance tester found no tagged merge blocker in our measurement (`docs/analysis/reviews-nachweis.md`); the model per step is configurable anyway |
 | 12 | flaky tests in the run's summary: T08b, T11; the docs and the switch are open |
-| 6–9, 11, 13, 14 | open, independent of the orchestrator. The feature spec reaches a builder through `story-context.ts`, so no task has to wait for it |
+| 6–8 | planned in `docs/plans/feature-spec.md` (F1–F4); the part inside a run is T09b of the orchestrator plan |
+| 9, 11, 13, 14 | open, independent of the orchestrator. The feature spec is the readable version of idea 11; ADR hygiene is still open |
 
 ## Steps
 
@@ -38,20 +39,7 @@ Status: a collection of ideas. The old `/marathon` gets no new features; what co
 
 ## Feature spec (for 6–8 and 11)
 
-One file per feature, linked through the stories' existing `feature: <slug>`. A level between the initiative
-(`/shape`, before the decision) and the story.
-
-**In – only what exists nowhere else:** the goal in prose · interactions between stories · feature-level criteria ·
-cases deliberately deferred · references to feature-wide hotspots.
-
-**Out – stays at its source:** terms (glossary), rules and invariants (domain model, by ID), scenarios (story),
-decisions (ADR). The story list and its status are generated from the frontmatter.
-
-**Safeguards:** the linter forbids Gherkin in the spec and checks every ID; a size limit; the context pack shows the
-goal, the interactions this story touches and the feature-level criteria, and links the rest.
-
-**Open:** its own status, or derived? Who writes back an interaction found while building (orchestrator or person,
-never the worker)? How much goes into the pack? The 1-command rule stays as it is – the spec builds nothing.
+Decided on 2026-12-15 and planned in `docs/plans/feature-spec.md`.
 
 ## Confirmed – leave as is
 
