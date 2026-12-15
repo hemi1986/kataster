@@ -258,7 +258,7 @@ export async function main(argv: string[]): Promise<number> {
   const failed = report(issues);
   if (failed) return 1;
   if (args.flags.has("--check")) {
-    say("Checks passed – nothing was started.");
+    say("Checks passed – nothing was started. (The base is not verified here: that needs the integration worktree and a verify run; `kataster run` does it before the first story.)");
     return 0;
   }
   if (args.flags.has("--dry-run")) {
@@ -268,6 +268,7 @@ export async function main(argv: string[]): Promise<number> {
       return 1;
     }
     dryRun(probed.entries, only);
+    say("The base is not verified by --dry-run; `kataster run` does it before the first story.");
     return 0;
   }
 
@@ -309,7 +310,11 @@ export async function main(argv: string[]): Promise<number> {
     say();
     say(`Run ${started.state.run}: ${result.status}${result.stop ? ` – ${result.stop.reason}: ${result.stop.detail}` : ""}`);
     for (const s of Object.values(final?.stories ?? {})) say(`  ${s.id}  ${s.phase}${s.blocked ? ` (${s.blocked.kind}: ${s.blocked.detail})` : ""}`);
-    say(`The integration branch ${started.state.integrationBranch} is local${config.finish.push ? "; pushing it and the pull request come with T11" : ""}.`);
+    if (Object.keys(final?.stories ?? {}).length) {
+      say(`The integration branch ${started.state.integrationBranch} is local${config.finish.push ? "; pushing it and the pull request come with T11" : ""}.`);
+    }
+    // A red base is a finished run with nothing to resume – and an error: the user has something to fix.
+    if (result.status === "finished" && result.stop?.reason === "integration-red") return 1;
     return result.status === "finished" ? 0 : 3;
   } catch (e) {
     warn(`error: ${e instanceof Error ? e.message : String(e)}`);

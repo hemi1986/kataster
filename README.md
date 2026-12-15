@@ -563,7 +563,7 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
 `kataster run` is the marathon without a model steering it: a program in your terminal picks the stories, makes a
 worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
 Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
-it is built in tasks, and this is what runs today (T01–T08):
+it is built in tasks, and this is what runs today (T01–T08b):
 
 ```bash
 kataster run --check                # the checks before a run, no model call
@@ -579,6 +579,11 @@ kataster run status [--json]        # the latest run: story, phase, rounds, time
   unchanged, criteria, verify), rebase, gates again, `git merge --no-ff`, bookkeeping (`done`, backlog, repository map)
   in the commit `ST-NNN: done`. Stories of the `light` and `full` lane are skipped with a line – they need the reviews
   of T09. A builder that reports a risk the lane did not cover raises the lane and the story is blocked for the same reason.
+- **The base is checked first.** Before the first story the integration worktree is set up like a story's and `verify.ts`
+  runs there. A red base (or a failing install) ends the run at once – no story, no model call, exit 1 – because every
+  story would inherit the failure. Fix the base and start again. `--check` and `--dry-run` do not do this.
+- **The flaky log** (`docs/stories/metrics/flaky.jsonl`) is written by the orchestrator on the integration branch, with
+  `ST-NNN: done`; it is never on a story branch, so it cannot hold a worktree or make a rebase conflict.
 - **Nothing is pushed yet.** The run ends on the local integration branch; pushing it and the pull request come with T11.
   A merge conflict blocks the story (`step-failed`); the conflict round is T11 as well.
 - **Your checkout is never switched.** The worktrees live next to the repository (`../.<repo>-worktrees/<run>/`), the

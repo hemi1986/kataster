@@ -312,3 +312,53 @@ test("the OpenCode plugin gives an orchestrated step no status block and no idle
   const idle = text.slice(text.indexOf('"experimental.idle"'), text.indexOf('run("stop-gate.ts"'));
   assert.match(idle, /if \(orchestrated\) return;/, "before the gate runs");
 });
+
+/** A project whose suite fails once per checkout and passes on its own – a flaky file – committed. */
+function flakyProject() {
+  const dir = project({ test: "node scripts/suite.mjs", testFile: "node scripts/one.mjs {file}" });
+  write(dir, "test/a.test.mjs", "// a test file\n");
+  write(dir, "scripts/suite.mjs", [
+    "import { existsSync, writeFileSync } from 'node:fs';",
+    "if (existsSync('seen')) process.exit(0);",
+    "writeFileSync('seen', '1');",
+    "console.log('✗ FAIL test/a.test.mjs');",
+    "process.exit(1);",
+    "",
+  ].join("\n"));
+  write(dir, "scripts/one.mjs", "console.log('ran', process.argv[2]);\n");
+  write(dir, ".gitignore", `${readFileSync(join(dir, ".gitignore"), "utf8")}\nseen\n`);
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", "tests");
+  return dir;
+}
+
+test("KATASTER_ORCHESTRATED=1: a flaky file is in the JSON, but verify.ts does not write the shared log", () => {
+  const dir = flakyProject();
+  const out = join(dir, "verify.json");
+  const r = spawnSync(process.execPath, [join(dir, ".claude", "skills", "implement", "scripts", "verify.ts"), "--json", out], {
+    cwd: dir, encoding: "utf8", env: { ...clean(), KATASTER_ORCHESTRATED: "1" },
+  });
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.deepEqual(readJson(out).flaky, ["test/a.test.mjs"]);
+  assert.ok(!existsSync(join(dir, "docs", "stories", "metrics", "flaky.jsonl")), "the orchestrator writes the line, on the integration branch");
+});
+
+test("without KATASTER_ORCHESTRATED the shared log is still written, one line per flaky file", () => {
+  const dir = flakyProject();
+  assert.equal(verify(dir, "--json", join(dir, "verify.json")).status, 0);
+  const lines = readFileSync(join(dir, "docs", "stories", "metrics", "flaky.jsonl"), "utf8").trim().split("\n");
+  assert.equal(lines.length, 1);
+  assert.equal(JSON.parse(lines[0]).file, "test/a.test.mjs");
+});
+
+test("--json with --reuse: the flaky files of the reused run stay in the JSON", () => {
+  const dir = project({ lint: OK });
+  const head = git(dir, "rev-parse", "--short", "HEAD");
+  write(dir, ".claude/state/last-verify.json", JSON.stringify({ at: "2026-12-13T10:00:00.000Z", branch: "main", commit: head, dirty: false, ok: true, flaky: ["test/a.test.mjs"], steps: [{ name: "lint", ok: true }] }));
+  const out = join(dir, "verify.json");
+  const r = verify(dir, "--reuse", "--json", out);
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  const doc = readJson(out);
+  assert.equal(doc.reused, true);
+  assert.deepEqual(doc.flaky, ["test/a.test.mjs"]);
+});

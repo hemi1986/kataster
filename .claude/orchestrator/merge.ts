@@ -15,8 +15,9 @@
  */
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { appendFlaky, type FlakyEntry } from "../lib/flaky.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
-import { runGates } from "./gates.ts";
+import { FLAKY_LOG, runGates } from "./gates.ts";
 import type { CriterionEvidence, GateReport, RunState, StoryRun } from "./types.ts";
 
 export type MergeOutcome =
@@ -40,6 +41,8 @@ export interface MergeResult {
 }
 
 export interface MergeContext {
+  /** The main checkout: the flaky log goes there when git ignores it (`artifacts.commitMetrics: false`). */
+  root: string;
   run: Pick<RunState, "integrationBranch" | "integrationWorktree">;
   story: StoryRun;
   /** The story's worktree. */
@@ -52,6 +55,8 @@ export interface MergeContext {
   e2e: boolean;
   /** `--no-tracker` for `story-status.ts`: the tracker is Jira, which the orchestrator does not write to. */
   noTracker: boolean;
+  /** Lines of the check of the base that no story has logged yet – the first merge takes them along (5.8). */
+  baseFlaky: FlakyEntry[];
   signal: AbortSignal;
 }
 
@@ -81,8 +86,23 @@ function update(ctx: MergeContext): MergeOutcome | null {
   return { kind: "failed", detail: `git ${merge ? "merge" : "rebase"} ${run.integrationBranch}: ${tail(detail, 600)}` };
 }
 
+/**
+ * The lines for the flaky log: one per file the story's gates found flaky (the notes of the story, and the gate run of
+ * this merge), then those of the base check. The log is the integration branch's – a story branch never has it.
+ */
+function flakyEntries(ctx: MergeContext, gates: GateReport): FlakyEntry[] {
+  const fromNotes = ctx.story.notes.filter((n) => n.startsWith("flaky: ")).map((n) => n.slice("flaky: ".length));
+  const files = [...new Set([...fromNotes, ...gates.flaky])];
+  const at = new Date().toISOString();
+  const commit = git(ctx.worktree, ["rev-parse", "HEAD"]);
+  return [
+    ...files.map((file) => ({ at, file, branch: ctx.story.branch, commit: commit.ok ? commit.stdout.trim() : null })),
+    ...ctx.baseFlaky,
+  ];
+}
+
 /** Steps 3 and 4 in the integration worktree. */
-function integrate(ctx: MergeContext): MergeOutcome {
+function integrate(ctx: MergeContext, gates: GateReport): MergeOutcome {
   const { run, story } = ctx;
   const where = run.integrationWorktree;
   const branch = story.branch;
@@ -117,6 +137,15 @@ function integrate(ctx: MergeContext): MergeOutcome {
     const r = script(where, path, args, ctx.env);
     if (!r.ok) return red(`bookkeeping after the merge of ${story.id}: ${r.detail}`);
   }
+  const entries = flakyEntries(ctx, gates);
+  if (entries.length) {
+    try {
+      // Ignored (`artifacts.commitMetrics: false`): the main checkout keeps it and nothing is committed for it.
+      appendFlaky(git(where, ["check-ignore", "-q", FLAKY_LOG]).ok ? ctx.root : where, entries);
+    } catch (error) {
+      return red(`writing the flaky log: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   const dirty = dirtyPaths(where);
   if (!dirty.ok) return red(dirty.detail);
   const added = git(where, ["add", "-A"]);
@@ -147,5 +176,5 @@ export async function mergeStory(ctx: MergeContext): Promise<MergeResult> {
   });
   if (ctx.signal.aborted) return done({ kind: "aborted" }, gates);
   if (!gates.ok) return done({ kind: "gates", report: gates }, gates);
-  return done(integrate(ctx), gates);
+  return done(integrate(ctx, gates), gates);
 }

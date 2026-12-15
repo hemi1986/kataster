@@ -111,7 +111,8 @@ if (process.argv.includes("--reuse")) {
       reusedFrom: from,
       ...(last.flaky?.length ? { flaky: last.flaky } : {}),
     });
-    writeJson({ ok: true, reused: true, at, commit, steps: [] });
+    // The flaky files of the run it reuses stay named: a test that wobbled for the builder is not lost on the way.
+    writeJson({ ok: true, reused: true, at, commit, steps: [], ...(last.flaky?.length ? { flaky: last.flaky } : {}) });
     console.log(`✓ verify reused: the code is the code of the green run on ${from.branch ?? "?"}@${from.commit} (${from.at}) – nothing ran`);
     process.exit(0);
   }
@@ -274,7 +275,9 @@ const branch = e.git("rev-parse", "--abbrev-ref", "HEAD");
 const commit = e.git("rev-parse", "--short", "HEAD");
 // Collected metrics are bookkeeping: they do not make the verified code "dirty" – the flaky log is one of them.
 const dirty = changedPaths(d.ROOT).some((f) => !isMetricsPath(f));
-flaky.appendFlaky(d.ROOT, flakyFiles.map((file) => ({ at, file, branch, commit })));
+// An orchestrated run writes the log itself, on the integration branch: a line appended here could be committed by a
+// builder and would make the rebase of the next story conflict, even though the gates put the file back afterwards.
+if (process.env.KATASTER_ORCHESTRATED !== "1") flaky.appendFlaky(d.ROOT, flakyFiles.map((file) => ({ at, file, branch, commit })));
 e.writeVerifyState({ at, branch, commit, dirty, ok, steps, ...(flakyFiles.length ? { flaky: flakyFiles } : {}) });
 writeJson({ ok, at, commit, steps: report, ...(flakyFiles.length ? { flaky: flakyFiles } : {}) });
 const noted = flakyFiles.length ? ` – flaky: ${flakyFiles.join(", ")} (green on their own; do not run verify again for them)` : "";

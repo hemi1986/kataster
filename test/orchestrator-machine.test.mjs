@@ -43,7 +43,7 @@ const finding = (o = {}) => ({
 const record = (agent, o = {}) => ({ agent, round: 1, at: NOW, verdict: "pass", findings: [], questions: [], ...o });
 const gateResult = (name, ok, summary = "") => ({ name, ok, summary, excerpt: ok ? "" : "FAIL some test" });
 const report = (ok, o = {}) => ({
-  ok, at: NOW, commit: "abc123", durationMs: 10, logFile: "gates/st-001-01.log", unproven: [],
+  ok, at: NOW, commit: "abc123", durationMs: 10, logFile: "gates/st-001-01.log", unproven: [], flaky: [],
   results: ok ? [gateResult("committed", true), gateResult("verify", true)] : [gateResult("committed", true), gateResult("verify", false, "test: 2 files red")],
   ...o,
 });
@@ -690,4 +690,13 @@ test("no file or folder of the orchestrator is named like one the installer skip
   const names = readdirSync(orchestrator, { recursive: true }).map((p) => basename(String(p)));
   assert.ok(names.includes("machine.ts"));
   assert.deepEqual(names.filter((n) => skipped.has(n)), []);
+});
+
+test("gates: a flaky file becomes one note per file, once, green or red", () => {
+  const green = go(at("verifying", { pendingReviewers: [] }), { type: "gates", report: report(true, { flaky: ["test/a.test.mjs"] }) });
+  assert.deepEqual(green.notes, ["flaky: test/a.test.mjs"]);
+  const red = go(at("verifying", { notes: ["flaky: test/a.test.mjs"] }), { type: "gates", report: report(false, { flaky: ["test/a.test.mjs", "test/b.test.mjs"] }) });
+  assert.deepEqual(red.notes, ["flaky: test/a.test.mjs", "flaky: test/b.test.mjs"]);
+  assert.equal(red.phase, "implementing");
+  assert.deepEqual(go(at("verifying"), { type: "gates", report: report(true) }).notes, [], "no flaky file, no note");
 });
