@@ -14,6 +14,21 @@ yet and no command is added – this is the pure core `kataster run` will be bui
   `stopReason`. A test holds `decideReview` equal to the marathon's `reviewNext` on 14 review rounds.
 - The payload ships the new directory; `.claude/tsconfig.json` type-checks it.
 
+**Orchestrator, step 2 of 18 (T02 of `docs/plans/deterministic-orchestrator.md`): configuration and store.** Still no
+command – the run's settings and the one place that writes its state.
+
+- `orchestrator/config.ts`: `loadOrchestratorConfig` reads the `orchestrator` block of `project.json` over the plan's
+  defaults. An unknown key or a value of the wrong type is an error with its path
+  (`orchestrator.limits.maxFixRounds: …`); the result is always complete.
+- `orchestrator/store.ts`: `openStore(root, run)` – `read`, `update` (reads, applies, validates with `runStateErrors`
+  and writes under the lock, so two processes lose no change), `log`, `writeStep`, `gateLog`. A file that does not
+  parse or does not validate is an error and is never overwritten. `takeDriver` makes the process the driver
+  (`driver.json`: PID and host); a driver that lives is refused, the claim of a dead one is taken over with a warning.
+- `lib/state-file.ts`: the lock and the atomic write moved there from `lib/marathon.ts`, which re-exports them with its
+  own `MarathonError` – the marathon behaves as before.
+- `protect-files.ts` blocks hand edits under `.claude/state/orchestrator/`; `kataster doctor` reports the errors of
+  the `orchestrator` block.
+
 ## 0.14.0 – 2026-12-15
 
 A minor release: the marathon for solo developers – triage, lanes from the spec, batches, the flaky retry and list

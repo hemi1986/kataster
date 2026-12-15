@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { pathToFileURL } from "node:url";
 import { stdin, stdout } from "node:process";
 import { agentSettingProblems, AGENT_KEYS, frontmatterValue, validSettings } from "./agent-settings.mjs";
 import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, shippedAgents, staleOpencodeAgents, toolingInstall, toolingManager, VERSION } from "./install.mjs";
@@ -520,6 +521,28 @@ function staleSkillLayouts(root) {
   return out;
 }
 
+/**
+ * The problems of the `orchestrator` block in `project.json`, or null when there is nothing to check (no block, or an
+ * installation from before the orchestrator). The installed `config.ts` does the checking, run in the project: Node
+ * strips types only outside `node_modules`, so the CLI cannot import it from its own package.
+ */
+function orchestratorFindings(root, profile) {
+  const config = join(root, ".claude", "orchestrator", "config.ts");
+  if (!profile || !("orchestrator" in profile) || !existsSync(config)) return null;
+  const code = [
+    `import { loadOrchestratorConfig } from ${JSON.stringify(pathToFileURL(config).href)};`,
+    `import { readFileSync } from "node:fs";`,
+    `const profile = JSON.parse(readFileSync(${JSON.stringify(join(root, ".claude", "project.json"))}, "utf8"));`,
+    "console.log(JSON.stringify(loadOrchestratorConfig(profile).errors));",
+  ].join("\n");
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: root, encoding: "utf8" });
+  try {
+    return JSON.parse(r.stdout.trim().split("\n").pop() ?? "");
+  } catch {
+    return [`the check did not run: ${(r.stderr || "no output").trim().split("\n").slice(-1)[0]}`];
+  }
+}
+
 function doctor(options) {
   const root = resolve(options._[1] ?? ".");
   const checks = [];
@@ -583,6 +606,11 @@ function doctor(options) {
       `.claude/skills/${skill}/SKILL.md still has the sections from before the split (${old.join(", ")}), so a session reads those rules in two files – merge your edits into the new files next to it, or run \`kataster upgrade --force\` (a backup goes to .kataster/backup/) and make them again`,
       { warn: true },
     );
+  }
+
+  const orchestrator = orchestratorFindings(root, profile);
+  if (orchestrator) {
+    add("Orchestrator configuration", orchestrator.length === 0, orchestrator.length ? orchestrator.join("; ") : "orchestrator block in project.json is valid");
   }
 
   const agentNames = shippedAgents();

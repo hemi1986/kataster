@@ -109,3 +109,21 @@ test("the files of an adopt marathon are written by its scripts, never by hand",
   assert.equal(edit("docs/domain/adoption/questions-2026-12-07.md").status, 0);
   assert.equal(edit("docs/domain/adoption/2026-12-07-order.md").status, 0);
 });
+
+test("the state of an orchestrator run is written by `kataster run`, never by hand", () => {
+  const edit = (path) => spawnSync(process.execPath, [join(dir, ".claude", "hooks", "protect-files.ts")], {
+    input: JSON.stringify({ tool_name: "Write", tool_input: { file_path: join(dir, path), content: "{}" }, cwd: dir }),
+    encoding: "utf8",
+  });
+  for (const path of [
+    ".claude/state/orchestrator/2026-12-15/run.json",
+    ".claude/state/orchestrator/2026-12-15/log.jsonl",
+    ".claude/state/orchestrator/2026-12-15/steps/st-001-01-implement.json",
+    ".claude/state/orchestrator/driver.json",
+  ]) {
+    const r = edit(path);
+    assert.equal(r.status, 2, path);
+    assert.match(r.stderr, /only `kataster run` writes it/);
+  }
+  assert.equal(edit(".claude/state/other.json").status, 0);
+});

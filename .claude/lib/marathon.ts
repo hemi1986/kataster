@@ -11,13 +11,13 @@
  * Harness-neutral: Claude Code and OpenCode run the same script against the same file.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
 import { changedPaths, gitRaw, isMetricsPath } from "./git.ts";
 import { type Lane, LANE_REVIEWERS } from "./lane.ts";
+import { acquireLock as acquireStateLock, type LockOptions, withStateLock as withLock, writeJson } from "./state-file.ts";
 import { type KeptReport, type Lease, LEASE_FILE, readLease, readReport, reportFile, REPORTS_DIR } from "./lease.ts";
 import { describeHit, suspectHits, taggedHits } from "./merge-blockers.ts";
 import type { Entry, MetricsFile, ReviewRecord, ReviewVerdict } from "./metrics.ts";
@@ -56,121 +56,19 @@ export class MarathonStop extends Error {}
 // --------------------------------------------------------------------------
 // Lock and atomic write
 // --------------------------------------------------------------------------
-const sleep = (ms: number): void => {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-};
+// They moved to `state-file.ts`, which the orchestrator's store uses as well; the marathon keeps its error class and
+// the paths relative to the repository in the messages.
+export type { LockOptions };
+export { writeJson };
 
-export interface LockOptions {
-  /** How long to wait for a lock another writer holds. */
-  waitMs?: number;
-  /** A lock older than this belongs to a writer that hangs or died on another host. */
-  staleMs?: number;
-  warn?: (message: string) => void;
-  /** The script that writes the locked file, for the text of the error. */
-  owner?: string;
-}
-
-/** Why the lock file is stale, or null while its writer may still be at work. */
-function staleReason(lock: string, staleMs: number): { reason: string; content: string } | null {
-  let content: string;
-  let age: number;
-  try {
-    content = readFileSync(lock, "utf8");
-    age = Date.now() - statSync(lock).mtimeMs;
-  } catch {
-    return null; // gone in the meantime – the next attempt takes it
-  }
-  let holder: { pid?: unknown; host?: unknown; at?: unknown } | null = null;
-  try {
-    holder = JSON.parse(content);
-  } catch {
-    // a writer died between creating the file and writing who it is
-    return age > 2000 ? { reason: "no holder recorded", content } : null;
-  }
-  const who = `pid ${String(holder?.pid ?? "?")}, since ${String(holder?.at ?? "?")}`;
-  if (holder?.host === hostname() && Number.isInteger(holder?.pid)) {
-    try {
-      process.kill(holder.pid as number, 0);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ESRCH") return { reason: `${who} – that process is gone`, content };
-    }
-  }
-  return age > staleMs ? { reason: `${who} – held for ${Math.round(age / 1000)} s`, content } : null;
-}
-
-/**
- * Takes `<path>.lock` and returns the function that gives it back. The lock file is created exclusively and names
- * its holder; a lock whose process is gone, or that is older than `staleMs`, is broken with a warning. A live lock
- * is waited for; when it does not go away the call fails rather than write next to another writer.
- */
+/** The lock as the marathon's scripts have always had it: `MarathonError` (exit 1) when it stays taken. */
 export function acquireLock(path: string, opts: LockOptions = {}): () => void {
-  const waitMs = opts.waitMs ?? Number(process.env.KATASTER_MARATHON_LOCK_WAIT_MS ?? 10_000);
-  const staleMs = opts.staleMs ?? 60_000;
-  const warn = opts.warn ?? ((m: string) => console.error(`⚠ ${m}`));
-  const owner = opts.owner ?? "marathon-state.ts";
-  const lock = `${path}.lock`;
-  mkdirSync(dirname(lock), { recursive: true });
-  const deadline = Date.now() + waitMs;
-  for (;;) {
-    try {
-      const fd = openSync(lock, "wx");
-      try {
-        writeFileSync(fd, JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString() }));
-      } finally {
-        closeSync(fd);
-      }
-      break;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      const stale = staleReason(lock, staleMs);
-      if (stale) {
-        // Break only the lock that was judged: another process may have replaced it since.
-        let still = false;
-        try {
-          still = readFileSync(lock, "utf8") === stale.content;
-        } catch {
-          // gone already
-        }
-        if (still) {
-          warn(`stale lock ${d.rel(lock)} (${stale.reason}) – broken`);
-          rmSync(lock, { force: true });
-        }
-        continue;
-      }
-      if (Date.now() > deadline) {
-        throw new MarathonError(`${d.rel(path)} is locked by another writer – try again, or remove ${d.rel(lock)} when no ${owner} is running`);
-      }
-      sleep(25);
-    }
-  }
-  let held = true;
-  const release = (): void => {
-    if (!held) return;
-    held = false;
-    rmSync(lock, { force: true });
-    process.off("exit", release);
-  };
-  // A command that exits while it holds the lock must not leave it behind for the next one to break.
-  process.on("exit", release);
-  return release;
+  return acquireStateLock(path, { owner: "marathon-state.ts", rel: d.rel, fail: (m) => new MarathonError(m), ...opts });
 }
 
 /** Runs `fn` while holding `<path>.lock`. */
 export function withStateLock<T>(path: string, fn: () => T, opts: LockOptions = {}): T {
-  const release = acquireLock(path, opts);
-  try {
-    return fn();
-  } finally {
-    release();
-  }
-}
-
-/** Atomic JSON write: a temp file in the same directory, then a rename. */
-export function writeJson(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
-  renameSync(tmp, path);
+  return withLock(path, fn, { owner: "marathon-state.ts", rel: d.rel, fail: (m) => new MarathonError(m), ...opts });
 }
 
 /** Reads, changes and writes the lease under its own lock (always taken after the state's lock, never before). */

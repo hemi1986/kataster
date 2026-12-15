@@ -388,7 +388,8 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
     "expiryMonths": 12,
     "gate": { "risk": ["high"], "labels": ["security", "auth", "payment", "privacy"] }
   },
-  "stories": { "sentencePattern": "\\bEn tant que\\b.+?\\bje veux\\b.+?\\bafin de\\b" } // optional
+  "stories": { "sentencePattern": "\\bEn tant que\\b.+?\\bje veux\\b.+?\\bafin de\\b" }, // optional
+  "orchestrator": { "harness": "opencode", "maxParallel": 1, "limits": { "maxFixRounds": 3 } } // optional, names only what differs
 }
 ```
 
@@ -400,6 +401,11 @@ story's file name without `.md`, in lower case: the default `"{story}"` gives `s
 letters, digits and `. _ / -`, without `..` or `//`, a leading `/` or `-`, a trailing `/` or `.`, or a part between
 slashes that starts with `.` or ends with `.lock`; anything else counts as not set, and `doctor` fails on it. Change it between stories: a story already in progress is looked
 for under the new name, and its branch is not found.
+
+`orchestrator` configures `kataster run`, which is being built (`docs/plans/deterministic-orchestrator.md`) and does not
+run yet. The block names only what differs from the defaults in `.claude/orchestrator/config.ts`; an unknown key or a
+value of the wrong type is an error with its path (`orchestrator.limits.maxFixRounds: …`), and `doctor` reports it.
+Its state lives in `.claude/state/orchestrator/`, which the hooks keep sessions from editing.
 
 `glossary` lists the files that hold the project's glossary, as paths inside the repository. The context pack
 (`story-context.ts`) and the language check (`check-language.ts`) read every one of them in the `**Term**:` format of
