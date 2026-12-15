@@ -126,6 +126,25 @@ export interface Candidate {
   openDeps: string[];
 }
 
+/** One entry of `probe.ts backlog`: the candidate and the branch its story gets (`storyBranch`). */
+export interface BacklogEntry extends Candidate {
+  branch: string;
+}
+
+/** What `probe.ts story ST-NNN` prints: the facts of one story in the worktree it runs in. */
+export interface StoryProbe {
+  status: string;
+  lane: Lane;
+  /** Items of the acceptance criteria as `- [ ]` / `- [x]`. */
+  checklist: { done: boolean; text: string }[];
+  /** Gherkin scenarios with and without a test titled `ST-NNN: <scenario>`. */
+  coverage: { covered: string[]; missing: string[] };
+  /** What is left to build before `done` (`buildErrors`). */
+  buildErrors: string[];
+  /** Every test file of the worktree, repo-relative – what an `evidence` of kind `test` may point into. */
+  testFiles: string[];
+}
+
 // --------------------------------------------------------------------------
 // Gates
 // --------------------------------------------------------------------------
