@@ -1,0 +1,241 @@
+/**
+ * The orchestrator's data: the state of a run and of each story in it, the events that move a story, and what the
+ * steps hand back. Types and the two constant lists they are built from – no logic (`machine.ts` holds that).
+ *
+ * `OrchestratorConfig` and the scheduler's `Pick` are not here: they belong to the tasks that write `config.ts` and
+ * `scheduler.ts`. The harness adapter types are in `harness/types.ts`.
+ */
+import type { Lane } from "../lib/lane.ts";
+import type { StepUsage } from "./harness/types.ts";
+
+export type HarnessName = "opencode" | "claude";
+export type ReviewerName = "code-reviewer" | "acceptance-tester";
+export type StepName = "implement" | ReviewerName;
+
+/** The reviewers in the order a lane names them (`LANE_REVIEWERS`). */
+export const REVIEWERS: readonly ReviewerName[] = ["code-reviewer", "acceptance-tester"];
+
+export const PHASES = ["planned", "implementing", "verifying", "reviewing", "merging", "done", "blocked"] as const;
+export type Phase = (typeof PHASES)[number];
+
+export type BlockKind =
+  | "question"        // the builder needs a decision
+  | "spec"            // the story is wrong – the way back is /review-stories
+  | "review-block"    // a reviewer says: cannot be solved within this story
+  | "still-open"      // the same finding survived its fix round
+  | "fix-rounds"      // maxFixRounds reached
+  | "invalid-output"  // JSON still invalid after the retry
+  | "step-failed"     // crash or timeout on the second try as well
+  | "setup";          // worktree, installation or story status failed
+
+export interface BlockReason { kind: BlockKind; detail: string; from: Phase; at: string }
+
+/** What the next implement step has to do. */
+export type WorkOrder =
+  | { kind: "build" }
+  | { kind: "resume" }
+  | { kind: "gates"; failed: GateResult[] }
+  | { kind: "findings"; findings: Finding[] }
+  | { kind: "conflict"; files: string[] }
+  | { kind: "answers"; answers: AnsweredQuestion[] };
+
+export interface AnsweredQuestion { id: string; question: string; answer: string }
+
+export interface StoryRun {
+  id: string;
+  title: string;
+  type: string;
+  lane: Lane;
+  /** Set when `riskFound` raised the lane to `full`. */
+  laneRaised: string | null;
+  phase: Phase;
+  branch: string | null;
+  worktree: string | null;
+  slot: number | null;
+  touches: string[];
+  conflictKeys: string[];
+  order: WorkOrder;
+  fixRounds: number;
+  /** The one round for `fixNow` minors alone is used up. */
+  minorRound: boolean;
+  /** Reviewers that still have to run before the merge, in this order. */
+  pendingReviewers: ReviewerName[];
+  reviews: ReviewRecord[];
+  /** The branch holds a merge from a conflict resolution: from now on `merge` instead of `rebase` (E18). */
+  mergedIn: boolean;
+  builderSession: string | null;
+  decisions: Decision[];
+  newTerms: { term: string; meaning: string }[];
+  adrProposals: { title: string; why: string }[];
+  /** Minors without `fixNow`, unproven criteria, warnings – for the PR. */
+  notes: string[];
+  blocked: BlockReason | null;
+  mergeCommit: string | null;
+  steps: StepRecord[];
+}
+
+export interface RunState {
+  version: 1;
+  run: string;
+  /** `marathon/<date>` from runName(). */
+  integrationBranch: string;
+  integrationWorktree: string;
+  base: string;
+  baseCommit: string;
+  harness: HarnessName;
+  parallel: number;
+  limits: Limits;
+  /** running: the driver works or has crashed · stopped: `resume` goes on · finished: complete */
+  status: "running" | "stopped" | "finished";
+  startedAt: string;
+  /** Only these stories; null = all that can start. */
+  only: string[] | null;
+  stories: Record<string, StoryRun>;
+  consecutiveBlocked: number;
+  stop: { at: string; reason: StopReason; detail: string } | null;
+  pr: string | null;
+}
+
+export type StopReason =
+  | "nothing-left" | "max-stories" | "max-failures" | "budget" | "foundation-gate"
+  | "integration-red" | "harness-unavailable" | "interrupted";
+
+export interface Limits {
+  maxStories: number;
+  maxFixRounds: number;
+  /** Blocked stories in a row. */
+  maxFailures: number;
+  gateFoundation: boolean;
+  budgetUsd: number | null;
+  budgetTokens: number | null;
+  stepTimeoutMinutes: number;
+  gateTimeoutMinutes: number;
+  rateLimitWaitMinutes: number;
+}
+
+/** A story the backlog can hand out, in backlog order (`readyInOrder`), as `probe.ts backlog` prints it. */
+export interface Candidate {
+  id: string;
+  title: string;
+  type: string;
+  status: string;
+  lane: Lane;
+  aggregate: string | null;
+  touches: string[];
+  /** Dependencies that are not `done`. */
+  openDeps: string[];
+}
+
+// --------------------------------------------------------------------------
+// Gates
+// --------------------------------------------------------------------------
+export type GateName = "protected-paths" | "committed" | "spec-unchanged" | "criteria" | "verify";
+
+export interface GateResult {
+  name: GateName;
+  ok: boolean;
+  /** One line, e.g. "test: 2 files red". */
+  summary: string;
+  /** At most 12 000 characters, the end of the output; goes into the next prompt. */
+  excerpt: string;
+}
+
+export interface GateReport {
+  ok: boolean;
+  at: string;
+  commit: string;
+  durationMs: number;
+  /** In the order they ran; no gate runs after the first red one. */
+  results: GateResult[];
+  logFile: string;
+  /** Criteria that only a `note` proves. */
+  unproven: string[];
+}
+
+// --------------------------------------------------------------------------
+// Results of the LLM steps
+// --------------------------------------------------------------------------
+export interface CriterionEvidence {
+  criterion: string;
+  kind: "test" | "file" | "note";
+  /** test: `path#title` · file: path · note: the reason */
+  ref: string;
+}
+export interface Decision { question: string; decision: string; why: string }
+export interface StepQuestion {
+  question: string;
+  kind: "domain" | "product" | "technical";
+  evidence: string;
+  /** Keys A, B, C … */
+  options: { key: string; answer: string; consequence: string }[];
+  recommended: string;
+}
+
+export interface ImplementOutput {
+  result: "ready" | "blocked" | "spec-wrong";
+  summary: string;
+  criteria: CriterionEvidence[];
+  /** One entry per finding ID of the order. */
+  resolved: { id: string; action: "fixed" | "skipped" | "open"; note: string }[];
+  decisions: Decision[];
+  questions: StepQuestion[];
+  newTerms: { term: string; meaning: string }[];
+  adrProposals: { title: string; why: string }[];
+  /** Empty, or: what the change touches that the lane does not cover. */
+  riskFound: string;
+}
+
+export type MergeBlockerKind = "security" | "privacy" | "authorization" | "injection" | "server-error" | "rule-bypass";
+
+export interface ReviewOutput {
+  verdict: "pass" | "fix" | "block";
+  summary: string;
+  /** Re-review only: one entry per old finding ID. */
+  previous: { id: string; state: "fixed" | "still-open" }[];
+  findings: {
+    severity: "blocker" | "major" | "minor";
+    fixNow: boolean;
+    mergeBlocker: MergeBlockerKind | null;
+    area: string;
+    file: string;
+    line: number | null;
+    finding: string;
+    source: string;
+    suggestion: string;
+  }[];
+  questions: StepQuestion[];
+}
+
+/** A finding with the ID the orchestrator gives it: `CR-1`, `AT-1`, consecutive per story. */
+export type Finding = ReviewOutput["findings"][number] & { id: string; agent: ReviewerName; stillOpen: boolean };
+
+export interface ReviewRecord {
+  agent: ReviewerName;
+  /**
+   * The review round: the reviewers of one review phase share it, and the first review after a work pass takes the
+   * highest round of the story's earlier reviews plus one. `decideReview` judges the records of the highest round.
+   */
+  round: number;
+  at: string;
+  verdict: ReviewOutput["verdict"];
+  findings: Finding[];
+  questions: StepQuestion[];
+}
+
+// --------------------------------------------------------------------------
+// Metrics
+// --------------------------------------------------------------------------
+export interface StepRecord {
+  step: StepName | "gates" | "merge";
+  /** Running number per story, also in the file name under steps/. */
+  n: number;
+  round: number;
+  harness: HarnessName | null;
+  session: string | null;
+  model: string | null;
+  startedAt: string;
+  ms: number;
+  usage: StepUsage | null;
+  /** e.g. `ready`, `fix`, `red: test`, `invalid-output` */
+  result: string;
+}

@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["lib/**/*.ts", "hooks/**/*.ts", "skills/**/*.ts"]
+  "include": ["lib/**/*.ts", "hooks/**/*.ts", "skills/**/*.ts", "orchestrator/**/*.ts"]
 }
