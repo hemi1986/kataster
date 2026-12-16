@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   classifyError, createOpenCodeAdapter, describePermission, extractJson, finished, messageText, MIN_VERSION, parseModel,
   parseVersion, REQUIRED_AGENTS, sumUsage,
@@ -399,6 +400,17 @@ test("finished: busy after the prompt and idle since", () => {
   assert.equal(finished(t(800, 900), 900), false, "that is the previous prompt");
   assert.equal(finished({ time: { created: 1 } }, 0), false);
   assert.equal(finished({}, 0), false);
+});
+
+test("the process ends with the server, not with the grace period", () => {
+  const module = pathToFileURL(resolve(here, "..", ".claude", "orchestrator", "harness", "opencode.ts")).href;
+  const code = `const { createOpenCodeAdapter } = await import(${JSON.stringify(module)});
+    const a = createOpenCodeAdapter({ bin: process.execPath, args: [${JSON.stringify(fixture)}], closeGraceMs: 60_000 });
+    console.log(JSON.stringify(await a.preflight(${JSON.stringify(scratch())})));`;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 20_000 });
+  assert.equal(r.signal, null, "still running after 20 s: a timer holds the process");
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), []);
 });
 
 test("sumUsage counts only the messages since the prompt", () => {

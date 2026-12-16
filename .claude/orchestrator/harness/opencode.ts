@@ -262,7 +262,10 @@ function killGroup(proc: ChildProcess, signal: NodeJS.Signals): void {
 async function stopServer(server: Server, graceMs: number): Promise<void> {
   const gone = server.proc.exitCode !== null || server.proc.signalCode !== null;
   if (!gone) killGroup(server.proc, "SIGTERM");
-  const timedOut = await Promise.race([server.exited.then(() => false), sleep(graceMs).then(() => true)]);
+  // The grace period ends with the server: a timer left running would keep the process alive for the rest of it.
+  const waiting = new AbortController();
+  const timedOut = await Promise.race([server.exited.then(() => false), sleep(graceMs, waiting.signal).then(() => true)]);
+  waiting.abort();
   // The leader may have left while a tool it started has not, so the group is always sent SIGKILL at the end –
   // right after the leader's exit its group ID cannot belong to anyone else yet.
   killGroup(server.proc, "SIGKILL");
