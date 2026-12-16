@@ -394,7 +394,7 @@ test("build.md: the two paragraphs are those of WORKER.md – except the one cla
 
 test("build.md: the rules the plan lists, and no script of the marathon", () => {
   const build = loadRules("build");
-  for (const rule of [/`tdd`/, /exactly as the\s+context pack lists/, /characterization test first/, /One commit per scenario/, /Stage files by name/, /`- \[x\]`/, /No push, no branch switch/]) assert.match(build, rule);
+  for (const rule of [/`tdd`/, /exactly as the\s+context pack lists/, /characterization test first/, /plain titles, \*\*never\*\* `ST-NNN: …`/, /One commit per scenario/, /Stage files by name/, /`- \[x\]`/, /No push, no branch switch/]) assert.match(build, rule);
   for (const path of [".claude/", ".opencode/", "CONTEXT.md", "docs/adr/", "docs/stories/OPEN_QUESTIONS.md", "AGENTS.md", "CLAUDE.md"]) assert.ok(build.includes(path), path);
   assert.doesNotMatch(build, /worker\.ts|story-metrics\.ts|story-status\.ts/);
   assert.doesNotMatch(loadRules("review"), /worker\.ts|story-metrics\.ts/);

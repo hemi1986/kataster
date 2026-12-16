@@ -1391,6 +1391,8 @@ Nutzungslimit wartet er ab.
 3. `retry` nach 5.2.
 4. Budget: Summe aus `StepRecord.usage` vor jeder neuen Story und jedem Schritt prüfen. Fehlt `costUsd`, rechnet
    `resolvePrice`; ohne Preis gilt nur `budgetTokens`, und die Vorprüfung warnt.
+   **[Nachtrag, echter Lauf 2026-12-16]** OpenCode meldet mit einem Abo `cost: 0` bei jedem Schritt (gemessen mit 2.5.1). Ein `costUsd`
+   von 0 bei Tokens > 0 gilt deshalb wie ein fehlendes: `resolvePrice`, sonst kein Preis. Heute greift `--budget-usd` dort nie.
 5. Alle Grenzen aus `Limits` über `stopReason`.
 6. **[Nachtrag] Nutzungslimit.** Das Fünf-Stunden-Fenster eines Abos ist länger als `rateLimitWaitMinutes`; heute endet der
    Lauf dort und wartet auf einen Menschen. Neu ist `limits.usageLimitWaitMinutes` (Zahl ≥ 0, Default 330: ein Fenster und

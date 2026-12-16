@@ -7,7 +7,8 @@ and the context. These rules hold for every pass.
 
 - Work test-first: load the `tdd` skill. Every Gherkin scenario gets exactly one test, titled exactly as the
   context pack lists it under *Test titles (exact)* (`ST-NNN: <scenario>`). A chore or task has a checklist
-  instead: tick each item when it is done.
+  instead: tick each item when it is done. Its tests have plain titles, **never** `ST-NNN: …` – that prefix belongs
+  to scenarios, and a title that matches none turns the gate red.
 - Code you are about to change that has no test yet gets a characterization test first, committed on its own before
   the story tests. When it contradicts the story, stop that part and return `spec-wrong`.
 - One commit per scenario (or per checklist item), message starting with `ST-NNN: `. Stage files by name – never
