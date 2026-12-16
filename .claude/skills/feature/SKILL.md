@@ -135,7 +135,9 @@ With two or more stories, continue with the spec (a single story, a bug or a cho
    each interaction through `depends_on`, and give the story that builds it a scenario for it and the rule ID in `## Context`.
 4. Write the closing story (`type: feature-check`, *Feature spec and closing story* in the `user-stories` skill): what only
    the finished feature shows. Its criteria are product decisions – ask the user for them.
-5. `node .claude/skills/user-stories/scripts/lint-story.ts docs/features/<slug>.md` until it is green.
+5. `node .claude/skills/user-stories/scripts/lint-story.ts docs/features/<slug>.md` until it reports no error
+   **and no warning**: while the stories are in `review`, a missing order or rule ID is only a warning, but it blocks step 6.
+   Then lint the closing story and every story you changed for the spec.
 
 ## 6. Review
 Read `.claude/skills/review-stories/SKILL.md` and follow it with the story IDs from step 5 as the arguments (only this feature's stories, not everything in `review`). The spec linter must be green before a story reaches `ready-for-human-review`; the user approves every change and every `ready`. There is no separate review subagent.

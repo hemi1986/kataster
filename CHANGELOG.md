@@ -14,7 +14,8 @@
   lints the spec; `/review-stories` lints the spec and shows goal, limit, interactions and the closing story's scenarios
   above the approval table; the `user-stories` skill has a section *Feature spec and closing story*; the `implement` skill
   names `feature-check` beside `domain`. README, `guide/concepts.md`, `AGENTS.md`, `templates/docs/workflow.md` and
-  `templates/docs/stories/README.md` describe the spec; `kataster lint-story --help` says it takes a spec file.
+  `templates/docs/stories/README.md` describe the spec; `kataster lint-story --help` says it takes a spec file. The skills say
+  that a warning on the spec blocks the next status change, and that a closing story has `## Task` in place of `## Story`.
 - Follow-ups to F3: the comment on `featureStories` and the F3 entry no longer say that `q` uses it (`featureView` in
   `query.ts` builds the same shape from the story rows); the pack leaves out an empty goal or an empty limit with its label
   and blank lines; `q feature` is tested with a superseded and an open closing story; `q feature <slug>` is in the README

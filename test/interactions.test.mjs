@@ -338,3 +338,17 @@ test("the script changes no file", () => {
   const source = readFileSync(join(root, ".claude", "skills", "user-stories", "scripts", "interactions.ts"), "utf8");
   assert.doesNotMatch(source, /writeFileSync|appendFileSync|mkdirSync|rmSync|renameSync|unlinkSync|spawn|execSync/, "the directory is pre-approved: the script must stay read-only");
 });
+
+test("no shipped text points into `templates/docs/`: the installer copies it to `docs/`, the path does not exist there", () => {
+  const hits = [];
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.name === "node_modules" || e.name === "state") continue;
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith(".md") && readFileSync(p, "utf8").includes("templates/docs/")) hits.push(p);
+    }
+  };
+  for (const dir of [".claude", ".opencode", "templates"]) walk(join(root, dir));
+  assert.deepEqual(hits, []);
+});

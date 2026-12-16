@@ -106,8 +106,8 @@ uses `domain`.
 ## Feature spec and closing story
 
 A feature with two or more stories has `docs/features/<slug>.md`, written by `/feature` from
-`.claude/skills/user-stories/templates/feature-template.md` (grammar and rules: `templates/docs/features/README.md`, checked by
-the linter). It holds only what exists nowhere else – the goal, the limit and the **interactions** between stories. Single
+`.claude/skills/user-stories/templates/feature-template.md` (grammar and rules: `docs/features/README.md`, checked by the
+linter). It holds only what exists nowhere else – the goal, the limit and the **interactions** between stories. Single
 stories, bugs and chores have none.
 
 - A rule that lasts after the feature is done lives in `docs/domain/events.yaml`; the spec names its ID. An interaction
@@ -116,9 +116,10 @@ stories, bugs and chores have none.
   scenario for it and the rule ID in `## Context`. The earlier ones leave it alone.
 - `node .claude/skills/user-stories/scripts/interactions.ts <slug>` proposes pairs from the model (policy, read model,
   same aggregate). It finds candidates, not every interaction.
-- The **closing story** (`type: feature-check`, `feature` set) holds the criteria of the whole feature: 1 to 4 scenarios,
-  no checklist, no `aggregate`, `command` or `events`. Its tests are titled `ST-NNN: <scenario>`; a skipped test does not
-  count. Where a scenario is red it fixes the code as far as the documented rules say what is right; else it is `blocked`.
+- The **closing story** (`type: feature-check`, `feature` set) holds the criteria of the whole feature: a `## Task`
+  section in place of `## Story`, 1 to 4 scenarios, no checklist, no `aggregate`, `command` or `events`. Its tests
+  are titled `ST-NNN: <scenario>`; a skipped test does not count. Where a scenario is red it fixes the code as far as the
+  documented rules say what is right; else it is `blocked`.
 - The user approves the spec with the stories. It is final when the closing story is `done`; a later change is a new feature.
 
 ## Risk decides the lane
