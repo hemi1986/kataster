@@ -1630,11 +1630,21 @@ Nutzungslimit wartet er ab.
    halben Änderungen im Worktree. Darum wie bei `resume` in Schritt 2: neue Session und voller Prompt; `build` wird zu
    `order: resume`, bei `gates`, `findings`, `conflict` und `answers` bleibt der Auftrag. Ein Review beginnt von vorn. Ohne
    `reply.session` geht derselbe Prompt noch einmal hinaus.
+8. **[Addendum, review of T11b, 2026-12-16] Protect the run directory from a builder.** The story worktrees lie outside
+   the repository (`../.<repo>-worktrees`), and `protect-files.ts` judges a path relative to the project it runs in – for a
+   builder that is the worktree. The run directory in the main checkout (`.claude/state/orchestrator/`: `run.json`, the
+   log, the gate logs, `verify-<ID>.json` from T11b) is therefore not protected from a builder, and with `Edit(/**)` it may
+   write there; a forged `verify-<ID>.json` would let the merge gate reuse a run that never happened. `protect-files.ts`
+   also blocks every Write/Edit/MultiEdit whose **absolute** path contains `/.claude/state/orchestrator/`, whichever project
+   the hook runs in; the message names `kataster run` as the only writer. A shell write is out of reach of the hook, as for
+   every protected file. Test: from a worktree as the project, an absolute path into another checkout's run directory is
+   blocked; a path that only resembles it (`/.claude/state/orchestrator-notes/x`) is not.
 
 **Akzeptanzkriterien:** SIGKILL an jeder Phasengrenze, danach `resume`: gleicher Endzustand wie ohne Abbruch · kein
 doppelter Merge, kein doppelter Commit `ST-NNN: done` · `auth` mitten im Lauf → `stopped`, nach `resume` fertig ·
 **[Nachtrag]** ein Limit mit Reset in vier Stunden mitten im Bauen: Der Lauf wartet, baut mit `order: resume` weiter und
-endet mit `done`, `fixRounds` unverändert · Reset in drei Tagen: `stopped`, Detail nennt die Zeit.
+endet mit `done`, `fixRounds` unverändert · Reset in drei Tagen: `stopped`, Detail nennt die Zeit · **[Addendum]** a
+builder cannot edit a file in the main checkout's run directory.
 **Tests:** Abbruch nach jedem Ereignis (Fake-Adapter beendet den Prozess), jede Grenze einzeln. Nutzungslimit mit falscher Uhr
 und falschem `sleep`: warten, zu lang, `0`, zweimal in Folge, Strg+C beim Warten, Uhr springt vor, alte `run.json` ohne das
 Feld.
