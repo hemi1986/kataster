@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**Orchestrator, fix found in the first real OpenCode run: the preflight waits for the agents.**
+
+- `kataster run --check` (and the start of every run) reported `OpenCode agent story-builder is missing … run kataster
+  upgrade` in a repository that has the agent files. OpenCode 2.4.1 answers the first `GET /api/agent` of a fresh
+  server with `[]` and lists the project's agents about three seconds later; the adapter asked once. It now asks again
+  (every 0.5 s, up to 30 s) until `story-builder`, `code-reviewer` and `acceptance-tester` are listed, and `open` does
+  the same before the first session so the first step does not meet a server that has not loaded them. Only a list that
+  stays short is reported.
+
 **Orchestrator, step 8b of 18 (T08b of `docs/plans/deterministic-orchestrator.md`): the base is checked, the flaky log stays off the branches.**
 
 - **The base is verified before the first story.** Once per new run, and only when a story can start: the integration

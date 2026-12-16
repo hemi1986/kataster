@@ -44,6 +44,10 @@ export interface OpenCodeOptions {
   closeGraceMs?: number;
   /** One HTTP call that is not a step. Default 30 s. */
   requestTimeoutMs?: number;
+  /** How long a fresh server may take to list the project's agents (it loads them after its first request). Default 30 s. */
+  agentWaitMs?: number;
+  /** Between two looks at that list. Default 0.5 s. */
+  agentPollMs?: number;
 }
 
 const ZERO: StepUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: null };
@@ -189,6 +193,8 @@ interface Settings {
   startTimeoutMs: number;
   closeGraceMs: number;
   requestTimeoutMs: number;
+  agentWaitMs: number;
+  agentPollMs: number;
 }
 
 const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -317,9 +323,27 @@ export function createOpenCodeAdapter(options: OpenCodeOptions = {}): HarnessAda
     startTimeoutMs: options.startTimeoutMs ?? 30_000,
     closeGraceMs: options.closeGraceMs ?? 5000,
     requestTimeoutMs: options.requestTimeoutMs ?? 30_000,
+    agentWaitMs: options.agentWaitMs ?? 30_000,
+    agentPollMs: options.agentPollMs ?? 500,
   };
   let server: Server | null = null;
   let openEnv: Record<string, string> = {};
+
+  /**
+   * A fresh server answers `[]` to its first request and lists the project's agents a few seconds later (measured with
+   * 2.4.1: ~3 s). Ask again until the required three are there; only a list that stays short is a finding.
+   */
+  const awaitAgents = async (srv: Server): Promise<{ missing: string[]; error: string | null }> => {
+    const deadline = Date.now() + settings.agentWaitMs;
+    for (;;) {
+      const a = await call(srv, "GET", "/api/agent", undefined, settings.requestTimeoutMs);
+      if (!ok(a)) return { missing: [], error: errorText(a) };
+      const known = new Set(asArray(data(a)).map((x) => str(asObject(x).id)));
+      const missing: string[] = REQUIRED_AGENTS.filter((agent) => !known.has(agent));
+      if (missing.length === 0 || Date.now() >= deadline) return { missing, error: null };
+      await new Promise((r) => setTimeout(r, settings.agentPollMs));
+    }
+  };
 
   const failed = (
     session: string | null, failure: FailureKind, detail: string, usage: StepUsage = ZERO, retryAfterMs: number | null = null,
@@ -503,16 +527,10 @@ export function createOpenCodeAdapter(options: OpenCodeOptions = {}): HarnessAda
         return issues;
       }
       try {
-        const a = await call(probe, "GET", "/api/agent", undefined, settings.requestTimeoutMs);
-        if (!ok(a)) {
-          issues.push({ level: "error", message: `opencode serve does not list its agents: ${errorText(a)}` });
-        } else {
-          const known = new Set(asArray(data(a)).map((x) => str(asObject(x).id)));
-          for (const agent of REQUIRED_AGENTS) {
-            if (!known.has(agent)) {
-              issues.push({ level: "error", message: `OpenCode agent \`${agent}\` is missing in ${root} – run \`kataster upgrade\`` });
-            }
-          }
+        const { missing, error } = await awaitAgents(probe);
+        if (error) issues.push({ level: "error", message: `opencode serve does not list its agents: ${error}` });
+        for (const agent of missing) {
+          issues.push({ level: "error", message: `OpenCode agent \`${agent}\` is missing in ${root} – run \`kataster upgrade\`` });
         }
       } finally {
         await stopServer(probe, settings.closeGraceMs);
@@ -524,6 +542,8 @@ export function createOpenCodeAdapter(options: OpenCodeOptions = {}): HarnessAda
       if (server) return;
       openEnv = { ...env };
       server = await startServer(settings, root, env);
+      // The first step must not meet a server that has not loaded the agents yet; if they never show, the step says so.
+      await awaitAgents(server).catch(() => undefined);
     },
 
     async run(request) {

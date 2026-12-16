@@ -237,7 +237,8 @@ test("a model without a provider is refused before anything starts", async () =>
     const r = await a.run(request(dir, { model: { model: "no-slash", effort: null } }));
     assert.equal(r.failure, "crash");
     assert.match(r.detail, /provider\/model/);
-    assert.equal(log().filter((e) => e.method).length, 0);
+    // `open` looked at the agent list; no session was made and nothing was prompted.
+    assert.equal(log().filter((e) => e.method && e.path !== "/api/agent").length, 0);
   });
 });
 
@@ -313,11 +314,19 @@ test("preflight: a current OpenCode with the three agents has no issue", async (
 });
 
 test("preflight names the agents the repository lacks", async () => {
-  const issues = await preflightOn({ agents: ["code-reviewer"] });
+  const issues = await preflightOn({ agents: ["code-reviewer"] }, { agentWaitMs: 300, agentPollMs: 50 });
   assert.deepEqual(issues.map((i) => i.level), ["error", "error"]);
   assert.match(issues[0].message, /story-builder/);
   assert.match(issues[1].message, /acceptance-tester/);
   assert.deepEqual(REQUIRED_AGENTS, ["story-builder", "code-reviewer", "acceptance-tester"]);
+});
+
+test("preflight waits for a server that lists the project's agents late", async () => {
+  // 2.4.1 answers `[]` to its first request and lists the agents about three seconds later.
+  assert.deepEqual(await preflightOn({ agentsAfterMs: 400 }, { agentWaitMs: 5000, agentPollMs: 50 }), []);
+  const issues = await preflightOn({ agentsAfterMs: 60_000 }, { agentWaitMs: 300, agentPollMs: 50 });
+  assert.equal(issues.length, 3);
+  assert.match(issues[0].message, /is missing in/);
 });
 
 test("preflight refuses a version before 2.4 and a program that is not there", async () => {

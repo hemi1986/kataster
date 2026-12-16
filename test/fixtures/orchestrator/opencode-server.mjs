@@ -3,7 +3,9 @@
 // OpenCode 2.4.1 (see the header of `.claude/orchestrator/harness/opencode.ts`) and records what it was asked.
 //
 // Scenario, as JSON in FAKE_OPENCODE_SCENARIO:
-//   { version?, agents?: [id], steps: [step] }       one step per prompt, in order
+//   { version?, agents?: [id], agentsAfterMs?, steps: [step] }       one step per prompt, in order
+//   agentsAfterMs: the project's agents show in GET /api/agent only this long after the first request (2.4.1 answers `[]`
+//   to the first one and lists them ~3 s later); the built-in `build` agent is there at once.
 //   step: { delayMs?, hang?, permissions?: [{ action, resource }], messages?: [message], outcome?, error?, promptStatus?,
 //           promptHeaders? }
 //   message: { text?, tokens?: {input,output,reasoning,cacheRead,cacheWrite}, cost?, error? }
@@ -28,6 +30,7 @@ if (argv[0] !== "serve") {
 
 const password = process.env.OPENCODE_SERVER_PASSWORD;
 const agents = scenario.agents ?? ["story-builder", "code-reviewer", "acceptance-tester"];
+let firstRequestAt = null;
 const steps = [...(scenario.steps ?? [])];
 const sessions = new Map();
 let counter = 0;
@@ -102,7 +105,9 @@ const server = createServer((req, res) => {
 
     if (url.pathname.includes("experimental")) return json(res, 404, { message: "no such endpoint" });
     if (req.method === "GET" && url.pathname === "/api/agent") {
-      return json(res, 200, { location: { directory: process.cwd() }, data: agents.map((id) => ({ id, mode: "subagent" })) });
+      firstRequestAt ??= Date.now();
+      const loaded = !scenario.agentsAfterMs || Date.now() - firstRequestAt >= scenario.agentsAfterMs;
+      return json(res, 200, { location: { directory: process.cwd() }, data: loaded ? agents.map((id) => ({ id, mode: "subagent" })) : [] });
     }
     if (req.method === "POST" && url.pathname === "/api/session") {
       const id = `ses_fake${++counter}`;
