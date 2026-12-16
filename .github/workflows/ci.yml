@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  test:
+  suite:
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -26,3 +26,15 @@ jobs:
       - run: node --import ./test/setup.mjs --test --test-shard=${{ matrix.shard }}/3 test/*.test.mjs
       - run: npm pack --dry-run
         if: matrix.shard == 1
+
+  # The branch rules require the checks `test (22)` and `test (24)`. `always()`: a job skipped because the suite failed
+  # would count as passed.
+  test:
+    needs: suite
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - run: test "${{ needs.suite.result }}" = success
