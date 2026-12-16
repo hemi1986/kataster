@@ -596,9 +596,12 @@ kataster run status [--json]        # the latest run: story, phase, rounds, time
   `--check` tells you what is missing: Claude Code 2.1.259 or newer; the three agents in `.claude/agents`, the two
   reviewers with `StructuredOutput` in their `tools:` list (`kataster upgrade` brings it – without it `--json-schema` gives
   no structured answer); the repository trusted (start `claude` once in it and accept the dialog – an untrusted repository
-  ignores the allow rules, and a worktree counts as the main checkout); allow rules for `git add`, `git commit` and your
-  test commands in `.claude/settings.json` or your own settings (`.claude/settings.local.json` is not in a worktree, so
-  it does not count). A step loads no MCP server of yours except the `.mcp.json` of the repository. The adapter never
+  ignores the allow rules; only the entry of the Git main folder counts, so a trusted folder above the repository does not,
+  and for a project in a subfolder the folder of the repository does, not the subfolder; a worktree of a trusted
+  repository is trusted); allow rules for `Edit(/**)` (needed with `dontAsk`, which refuses every write without it; not
+  with `acceptEdits`), `git add`, `git commit` and your test commands in `.claude/settings.json` or your own settings.
+  `.claude/settings.local.json` is not in a worktree, so it does not count, and `.claude/settings.json` must be committed:
+  the worktrees see the committed state. A step loads no MCP server of yours except the `.mcp.json` of the repository. The adapter never
   writes a permission or a setting. `orchestrator.claude.permissionMode` is `dontAsk` (default) or `acceptEdits`;
   `orchestrator.limits.budgetUsd` is enforced per call by `--max-budget-usd`, with what is left of it.
 - **Every lane.** A story goes from `ready` to `done` on the integration branch `marathon/<date>`: worktree, builder

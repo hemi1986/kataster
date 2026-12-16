@@ -14,12 +14,15 @@ serves a whole run.
   refused, a limit (waiting until the reported reset time and a minute more – only for `status: "rejected"`), a used-up
   budget, a session that is not there, a timeout, an abort, a crash with the end of stderr. A step loads no MCP server of
   the user (`--strict-mcp-config`, plus the repository's `.mcp.json`) and starts no subagent, question or scheduler. The
-  cost is the cost of the call, never the cumulative total of a resumed session. The adapter writes no permission or setting.
+  cost is the cost of the call, never the cumulative total of a resumed session. A remaining budget of zero starts no
+  process and is `budget` (the program refuses `--max-budget-usd 0`). The output is decoded as a stream, so a character
+  that falls between two chunks stays whole. The adapter writes no permission or setting.
 - `code-reviewer` and `acceptance-tester` list `StructuredOutput` in `tools:` (Claude Code agents only): with a `tools:` list
   and without it, `--json-schema` returns no structured answer. Existing projects get it with `kataster upgrade`.
 - `kataster run --check` for Claude: version 2.1.259 or newer, the three agents (and the tools list), the repository
-  trusted, and a warning for missing allow rules for `git add`, `git commit` and the test commands – the settings of the
-  repository and of the user count, `.claude/settings.local.json` does not (a worktree has no such file).
+  trusted (the entry of the Git main folder; a trusted folder above it does not count), and a warning for missing allow
+  rules for `Edit(/**)` (with `dontAsk` only; any `Edit` entry counts, `Write` does not), `git add`, `git commit` and the
+  test commands – the settings of the repository and of the user count, `.claude/settings.local.json` does not (a worktree has no such file).
 - The test suite runs four flows of the run over the real adapter and a stand-in program: the fast lane to `done`, a light
   story with a fix round and a re-review, a bad answer with its retry, and a session that is not found. The other flows of
   T08 and T09 run over the fake harness only.

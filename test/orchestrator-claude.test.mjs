@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -106,13 +107,38 @@ test("a continued step passes --resume, takes the mode of the configuration, loa
   assert.ok(r.includes("--strict-mcp-config") && !r.includes("--mcp-config"));
 });
 
-test("the budget is passed on as it is, also zero; the tools that wait for a person or start a second worker are refused", async () => {
-  const [call] = await withClaude([{ result: success() }], async (a, { dir, log }) => { await a.run(request(dir, { budgetUsd: 0 })); return log(); });
-  assert.equal(flag(call.argv, "--max-budget-usd"), "0");
+test("a budget above zero is passed on as it is; the tools that wait for a person or start a second worker are refused", async () => {
+  const [call] = await withClaude([{ result: success() }], async (a, { dir, log }) => { await a.run(request(dir, { budgetUsd: 0.37 })); return log(); });
+  assert.equal(flag(call.argv, "--max-budget-usd"), "0.37");
   assert.deepEqual(flag(call.argv, "--disallowedTools").split(","), [...DISALLOWED_TOOLS]);
   for (const tool of ["Agent", "AskUserQuestion", "SendMessage", "CronCreate", "RemoteTrigger", "ScheduleWakeup", "Workflow", "EnterWorktree", "ExitWorktree", "Monitor", "PushNotification"]) {
     assert.ok(DISALLOWED_TOOLS.includes(tool), tool);
   }
+});
+
+test("a budget that is used up starts no process: zero is `budget`, with the session of the request", async () => {
+  for (const [session, budgetUsd] of [[null, 0], ["sess-1", 0], ["sess-1", -0.5]]) {
+    const [r, calls] = await withClaude([{ result: success() }], async (a, { dir, log }) => [await a.run(request(dir, { budgetUsd, session })), log()]);
+    assert.equal(r.ok, false);
+    assert.equal(r.failure, "budget");
+    assert.equal(r.session, session);
+    assert.equal(r.detail, "the budget of the run is used up");
+    assert.equal(r.retryAfterMs, null);
+    assert.equal(calls.length, 0, "the program was not called");
+  }
+});
+
+test("a character cut between two chunks of the output arrives whole", async () => {
+  const text = "Grüße aus Köln";
+  const r = await answer({ result: success({ structured_output: { result: "ready", summary: text }, result: JSON.stringify({ summary: text }) }), splitAt: "ü" });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.output, { result: "ready", summary: text });
+  assert.ok(!r.text.includes("\uFFFD"));
+  // The same for what the program writes on stderr.
+  const e = await answer({ stderr: "Fehler: Größe\n", exit: 1 });
+  assert.equal(e.failure, "crash");
+  assert.match(e.detail, /Größe/);
+  assert.match(source(), /setEncoding\("utf8"\)/);
 });
 
 test("a result without structured_output is searched for JSON, and one without any has output undefined", async () => {
@@ -322,7 +348,7 @@ function setup({ trust = true, settings = {}, local, user, profile } = {}) {
   const root = join(dir, "shop");
   mkdirSync(join(root, ".claude", "agents"), { recursive: true });
   for (const agent of REQUIRED_AGENTS) cpSync(join(repo, ".claude", "agents", `${agent}.md`), join(root, ".claude", "agents", `${agent}.md`));
-  const allow = ["Bash(git add *)", "Bash(git commit *)", "Bash(npm test)"];
+  const allow = ["Edit(/**)", "Bash(git add *)", "Bash(git commit *)", "Bash(npm test)"];
   writeFileSync(join(root, ".claude", "settings.json"), JSON.stringify({ permissions: { allow, ...settings } }));
   writeFileSync(join(root, ".claude", "project.json"), JSON.stringify(profile ?? { commands: { test: "npm test" } }));
   if (local) writeFileSync(join(root, ".claude", "settings.local.json"), JSON.stringify({ permissions: { allow: local } }));
@@ -413,32 +439,95 @@ test("preflight: a repository that does not trust the project is an error that s
   assert.equal((await preflightOn(p)).length, 1, "no configuration file: not trusted");
   const parent = setup();
   writeFileSync(join(parent.config, ".claude.json"), JSON.stringify({ projects: { [dirname(parent.root)]: { hasTrustDialogAccepted: true } } }));
-  assert.deepEqual(await preflightOn(parent), [], "a folder above the repository that is trusted covers it");
+  const above = await preflightOn(parent);
+  assert.deepEqual(above.map((i) => i.level), ["error"], "a trusted folder above the repository does not cover it");
+  assert.match(above[0].message, /start `claude` once in .*accept the trust dialog/);
+});
+
+/** `git init` in the folder; `-c` keeps a configured default branch out of it. */
+const gitInit = (cwd) => { const r = spawnSync("git", ["init", "-q"], { cwd, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+const trust = (p, dir) => writeFileSync(join(p.config, ".claude.json"), JSON.stringify({ projects: { [dir]: { hasTrustDialogAccepted: true } } }));
+
+test("preflight: only the entry of the Git main folder counts – also for a project in a subfolder and for a worktree", async () => {
+  // The project in a subfolder of the repository: the entry of the repository, not the one of the subfolder.
+  const sub = setup();
+  const top = dirname(sub.root);
+  gitInit(top);
+  trust(sub, top);
+  assert.deepEqual(await preflightOn(sub), [], "the entry at the Git main folder covers the project in its subfolder");
+  trust(sub, sub.root);
+  const only = await preflightOn(sub);
+  assert.deepEqual(only.map((i) => i.level), ["error"], "the entry of the subfolder alone is not enough");
+  assert.match(only[0].message, /accept the trust dialog/);
+  // A project that is its own repository.
+  const own = setup();
+  gitInit(own.root);
+  assert.deepEqual(await preflightOn(own), []);
+  trust(own, dirname(own.root));
+  assert.equal((await preflightOn(own)).length, 1, "a folder above a repository is not trusted by it");
+  // A worktree of a trusted repository is trusted.
+  const main = setup();
+  gitInit(main.root);
+  const git = (...args) => { const r = spawnSync("git", ["-c", "user.email=t@example.test", "-c", "user.name=T", ...args], { cwd: main.root, encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+  git("add", "-A");
+  git("commit", "-q", "-m", "one");
+  const tree = join(dirname(main.root), "tree");
+  git("worktree", "add", "-q", tree, "-b", "other");
+  assert.deepEqual(await preflightOn({ root: tree, config: main.config }), [], "the worktree has the main folder of its repository");
+  trust(main, tree);
+  assert.equal((await preflightOn({ root: tree, config: main.config })).filter((i) => i.level === "error").length, 1, "its own entry does not count");
 });
 
 test("preflight warns about missing allow rules, counts the user's settings, and says when a rule is only in settings.local.json", async () => {
   const none = setup({ settings: { allow: [] } });
   const [w] = await preflightOn(none);
   assert.equal(w.level, "warning");
-  assert.match(w.message, /no allow rule for `git add`, `git commit`, `npm test`/);
+  assert.match(w.message, /no allow rule for `Edit\(\/\*\*\)`, `git add`, `git commit`, `npm test`/);
   // The user's own settings count.
-  assert.deepEqual(await preflightOn(setup({ settings: { allow: [] }, user: ["Bash(git add:*)", "Bash(git commit:*)", "Bash(npm test:*)"] })), []);
+  assert.deepEqual(await preflightOn(setup({ settings: { allow: [] }, user: ["Edit(/**)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(npm test:*)"] })), []);
   // A plain `Bash` allows every command.
-  assert.deepEqual(await preflightOn(setup({ settings: { allow: ["Bash"] } })), []);
+  assert.deepEqual(await preflightOn(setup({ settings: { allow: ["Bash", "Edit"] } })), []);
   // settings.local.json does not count: a worktree has none – and the warning says that it is the only place.
-  const local = setup({ settings: { allow: ["Bash(git add *)"] }, local: ["Bash(git commit *)", "Bash(npm test)"] });
+  const local = setup({ settings: { allow: ["Edit(/**)", "Bash(git add *)"] }, local: ["Bash(git commit *)", "Bash(npm test)"] });
   const issues = await preflightOn(local);
   assert.equal(issues.length, 1);
   assert.equal(issues[0].level, "warning");
   assert.match(issues[0].message, /`git commit`, `npm test` is only in \.claude\/settings\.local\.json – the worktrees of the run do not have that file/);
   // Both kinds at once are two warnings; the test commands come from the profile.
-  const both = setup({ settings: { allow: [] }, local: ["Bash(git add *)"], profile: { commands: { lint: "npx eslint .", test: "npx vitest run" } } });
+  const both = setup({ settings: { allow: ["Edit(/**)"] }, local: ["Bash(git add *)"], profile: { commands: { lint: "npx eslint .", test: "npx vitest run" } } });
   const two = await preflightOn(both);
   assert.equal(two.length, 2);
   assert.match(two[0].message, /no allow rule for `git commit`, `npx eslint \.`, `npx vitest run`/);
   assert.match(two[1].message, /`git add` is only in \.claude\/settings\.local\.json/);
   // Nothing configured, nothing to ask for beyond git.
-  assert.deepEqual(await preflightOn(setup({ profile: {}, settings: { allow: ["Bash(git add *)", "Bash(git commit *)"] } })), []);
+  assert.deepEqual(await preflightOn(setup({ profile: {}, settings: { allow: ["Edit(/**)", "Bash(git add *)", "Bash(git commit *)"] } })), []);
+});
+
+test("preflight: with dontAsk the rule to edit files is needed – `Edit` in any form, not `Write`, not in settings.local.json; acceptEdits needs none", async () => {
+  const shell = ["Bash(git add *)", "Bash(git commit *)", "Bash(npm test)"];
+  const w = await preflightOn(setup({ settings: { allow: shell } }));
+  assert.deepEqual(w.map((i) => i.level), ["warning"]);
+  assert.match(w[0].message, /^no allow rule for `Edit\(\/\*\*\)` in \.claude\/settings\.json or in the settings of the user/);
+  assert.doesNotMatch(w[0].message, /git add/);
+  for (const edit of ["Edit", "Edit(/**)", "Edit(src/**)"]) assert.deepEqual(await preflightOn(setup({ settings: { allow: [edit, ...shell] } })), [], edit);
+  assert.equal((await preflightOn(setup({ settings: { allow: ["Write(/**)", ...shell] } }))).length, 1, "`Write(...)` alone is no edit rule");
+  assert.equal((await preflightOn(setup({ settings: { allow: ["Write", ...shell] } }))).length, 1);
+  assert.equal((await preflightOn(setup({ settings: { allow: ["Editor(/**)", ...shell] } }))).length, 1, "another tool name is no edit rule");
+  // The user's settings count; settings.local.json alone gives the second warning.
+  assert.deepEqual(await preflightOn(setup({ settings: { allow: shell }, user: ["Edit(/**)"] })), []);
+  const local = await preflightOn(setup({ settings: { allow: shell }, local: ["Edit(/**)"] }));
+  assert.deepEqual(local.map((i) => i.level), ["warning"]);
+  assert.match(local[0].message, /^the allow rule for `Edit\(\/\*\*\)` is only in \.claude\/settings\.local\.json/);
+  // Both kinds at once: the edit rule leads in each warning it belongs to.
+  const mixed = await preflightOn(setup({ settings: { allow: [] }, local: ["Edit(/**)", "Bash(git add *)"] }));
+  assert.equal(mixed.length, 2);
+  assert.match(mixed[0].message, /no allow rule for `git commit`, `npm test`/);
+  assert.match(mixed[1].message, /the allow rule for `Edit\(\/\*\*\)`, `git add` is only in \.claude\/settings\.local\.json/);
+  // acceptEdits writes without a rule and says nothing about it.
+  assert.deepEqual(await preflightOn(setup({ settings: { allow: shell } }), {}, { permissionMode: "acceptEdits" }), []);
+  const accept = await preflightOn(setup({ settings: { allow: [] } }), {}, { permissionMode: "acceptEdits" });
+  assert.equal(accept.length, 1);
+  assert.doesNotMatch(accept[0].message, /`Edit/);
 });
 
 test("the adapter writes nothing: no file API of the standard library that writes is used", () => {

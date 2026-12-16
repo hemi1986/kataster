@@ -14,7 +14,9 @@
  *     checks the three agents; without the field the text is searched for the JSON (`extractJson`).
  *   - `usage` is the use of this call, also after `--resume`. `model_usage_since_last_result` holds the cost of this
  *     call per model (`costUSD`); `total_cost_usd` and `modelUsage` are cumulative after `--resume`.
- *   - `--max-budget-usd` counts one call, also after `--resume`; the request's remaining budget goes in unchanged.
+ *   - `--max-budget-usd` counts one call, also after `--resume`; a remaining budget above zero goes in unchanged. Zero or
+ *     less is refused by the program itself ("must be a number greater than 0", exit 1, no result line), so the adapter
+ *     starts no process and answers `budget`.
  *   - A call that fails before the model: exit 1, no result line, the reason on stderr only (an unknown agent). A
  *     resume of an unknown session: `startup_failure_reason: "resume_target_not_found"` or an `errors` entry that starts
  *     with "No conversation found with session ID". An unknown model: `subtype: "success"` with `is_error: true` and
@@ -23,6 +25,11 @@
  *     (`rejected` itself is [not measured]: it needs a full limit).
  *   - After SIGTERM no result line comes.
  *
+ *   - With `--permission-mode dontAsk` and no `Edit` rule every write (`Write` and `Edit`) is refused; `Edit(/**)` in
+ *     `.claude/settings.json` allows both, also in a worktree. `acceptEdits` writes without a rule.
+ *   - Trust (`hasTrustDialogAccepted`) counts for the main folder of the Git repository only: a trusted folder above it
+ *     does not, and for a project in a subfolder the entry of the subfolder does not. A worktree of a trusted repository is trusted.
+ *
  * The adapter writes no permission and no setting – it reads them for `preflight` and says what is missing.
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -30,7 +37,7 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { readJsonc } from "../../lib/jsonc.ts";
 import { matchesRule } from "../../lib/permission-rules.ts";
 import type { HarnessName } from "../types.ts";
@@ -207,19 +214,27 @@ export function agentTools(text: string): string[] | null {
 const versionAtLeast = (v: { major: number; minor: number; patch: number }, min: typeof MIN_CLAUDE_VERSION): boolean =>
   v.major !== min.major ? v.major > min.major : v.minor !== min.minor ? v.minor > min.minor : v.patch >= min.patch;
 
-/** The shell rules `Bash(...)` of a settings file, `:*` read as ` *`; a plain `Bash` allows everything. */
-function allowedShell(file: string): string[] {
+/** The `permissions.allow` entries of a settings file as texts. */
+function allowEntries(file: string): string[] {
   const allow = existsSync(file) ? readJsonc(file)?.permissions?.allow : undefined;
+  return asArray(allow).map(String);
+}
+
+/** The shell rules `Bash(...)` of the entries, `:*` read as ` *`; a plain `Bash` allows everything. */
+function allowedShell(entries: string[]): string[] {
   const rules: string[] = [];
-  for (const entry of asArray(allow)) {
+  for (const entry of entries) {
     if (entry === "Bash") rules.push("*");
     else {
-      const m = /^Bash\((.*)\)$/s.exec(String(entry));
+      const m = /^Bash\((.*)\)$/s.exec(entry);
       if (m) rules.push(m[1].replace(/:\*$/, " *"));
     }
   }
   return rules;
 }
+
+/** Whether the entries allow editing files: `Edit` or `Edit(...)`, whatever is in the brackets; `Write` alone does not count. */
+const allowsEdit = (entries: string[]): boolean => entries.some((e) => e === "Edit" || e.startsWith("Edit("));
 
 // --------------------------------------------------------------------------
 // The process
@@ -290,6 +305,8 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
 
   async function step(request: StepRequest): Promise<StepReply> {
     if (request.signal.aborted) return failed(request.session, "aborted", "the run was stopped");
+    // The program refuses `--max-budget-usd 0` without a result line; a used-up budget is `budget`, not two crashes.
+    if (request.budgetUsd !== null && request.budgetUsd <= 0) return failed(request.session, "budget", "the budget of the run is used up");
     const sessionId = request.session ?? randomUUID();
     const mcp = join(request.cwd, ".mcp.json");
     const args = [
@@ -318,14 +335,17 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
     let pending = "";
     let errput = "";
     const state: { startError: Error | null; abortedByUs: boolean; timedOut: boolean } = { startError: null, abortedByUs: false, timedOut: false };
-    proc.stdout?.on("data", (chunk: Buffer) => {
-      pending += chunk.toString("utf8");
+    // Decoded by the stream: a character cut between two chunks stays whole.
+    proc.stdout?.setEncoding("utf8");
+    proc.stderr?.setEncoding("utf8");
+    proc.stdout?.on("data", (chunk: string) => {
+      pending += chunk;
       const cut = pending.lastIndexOf("\n");
       if (cut < 0) return;
       for (const line of pending.slice(0, cut).split("\n")) takeLine(stream, line);
       pending = pending.slice(cut + 1);
     });
-    proc.stderr?.on("data", (chunk: Buffer) => { errput = (errput + chunk.toString("utf8")).slice(-4000); });
+    proc.stderr?.on("data", (chunk: string) => { errput = (errput + chunk).slice(-4000); });
     proc.stdin?.on("error", () => { /* the process ended before it read the prompt: its exit says why */ });
     const closed = new Promise<void>((resolve) => { proc.once("close", () => resolve()); });
     const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
@@ -419,9 +439,14 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
 
       // The allow rules: the repository's and the user's settings count; `settings.local.json` does not – a worktree has none.
       const shared = [join(root, ".claude", "settings.json"), join(settingsDir(), "settings.json")];
-      const local = join(root, ".claude", "settings.local.json");
-      const rules = shared.flatMap(allowedShell);
-      const localRules = allowedShell(local);
+      const entries = shared.flatMap(allowEntries);
+      const localEntries = allowEntries(join(root, ".claude", "settings.local.json"));
+      const rules = allowedShell(entries);
+      const localRules = allowedShell(localEntries);
+      // `dontAsk` refuses every write without an `Edit` rule; `acceptEdits` needs none. The path in the brackets is not judged.
+      const EDIT = "Edit(/**)";
+      const editMissing = permissionMode === "dontAsk" && !allowsEdit(entries);
+      const editOnlyLocal = editMissing && allowsEdit(localEntries);
       const needed: [string, string][] = [["git add", "git add -- file"], ["git commit", "git commit -m message"]];
       const commands = asObject(readJsonc(join(root, ".claude", "project.json"))?.commands);
       for (const key of ["lint", "typecheck", "test"]) {
@@ -431,12 +456,14 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
       const allows = (list: string[], probe: string): boolean => list.some((rule) => matchesRule(rule, probe));
       const missing = needed.filter(([, probe]) => !allows(rules, probe));
       const onlyLocal = missing.filter(([, probe]) => allows(localRules, probe));
-      const nowhere = missing.filter((m) => !onlyLocal.includes(m));
+      const nowhere = missing.filter((m) => !onlyLocal.includes(m)).map(([label]) => label);
+      const localOnly = onlyLocal.map(([label]) => label);
+      if (editMissing) (editOnlyLocal ? localOnly : nowhere).unshift(EDIT);
       if (nowhere.length) {
-        warning(`no allow rule for ${nowhere.map(([label]) => `\`${label}\``).join(", ")} in .claude/settings.json or in the settings of the user – a step is refused the command (mode ${permissionMode}) and the story cannot be built`);
+        warning(`no allow rule for ${nowhere.map((label) => `\`${label}\``).join(", ")} in .claude/settings.json or in the settings of the user – a step is refused the command or the edit (mode ${permissionMode}) and the story cannot be built`);
       }
-      if (onlyLocal.length) {
-        warning(`the allow rule for ${onlyLocal.map(([label]) => `\`${label}\``).join(", ")} is only in .claude/settings.local.json – the worktrees of the run do not have that file; move it to .claude/settings.json`);
+      if (localOnly.length) {
+        warning(`the allow rule for ${localOnly.map((label) => `\`${label}\``).join(", ")} is only in .claude/settings.local.json – the worktrees of the run do not have that file; move it to .claude/settings.json`);
       }
       return issues;
     },
@@ -467,19 +494,37 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
     return options.configDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
   }
 
-  /** `hasTrustDialogAccepted` for the repository or a folder above it, in `.claude.json` of the configuration folder. */
+  /**
+   * `hasTrustDialogAccepted` for the main folder of the Git repository of `root`, in `.claude.json` of the configuration
+   * folder – that one entry and none else (measured): a trusted folder above the repository does not count, and for a
+   * project in a subfolder the entry of the subfolder does not. A worktree has the main folder of its repository. Where
+   * `root` is no repository, `root` itself is looked up. The path and its `realpath` are tried.
+   */
   function trusted(root: string): boolean {
     const configured = options.configDir ?? process.env.CLAUDE_CONFIG_DIR;
     const file = configured ? join(configured, ".claude.json") : join(homedir(), ".claude.json");
     const projects = asObject(readJsonc(file)?.projects);
-    const starts = [root];
-    try { starts.push(realpathSync(root)); } catch { /* a root that is gone is no repository */ }
-    for (const start of starts) {
-      for (let dir = start; ; dir = dirname(dir)) {
-        if (asObject(projects[dir]).hasTrustDialogAccepted === true) return true;
-        if (dirname(dir) === dir) break;
-      }
-    }
-    return false;
+    const main = gitMainFolder(root);
+    const folders = [main];
+    try { folders.push(realpathSync(main)); } catch { /* a folder that is gone is no repository */ }
+    return folders.some((dir) => asObject(projects[dir]).hasTrustDialogAccepted === true);
   }
+}
+
+/** The git output of `args` in `cwd` as one line, or null where git fails. */
+function gitLine(cwd: string, args: string[]): string | null {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 10_000 });
+  const line = r.status === 0 ? r.stdout.trim() : "";
+  return line || null;
+}
+
+/**
+ * The main folder of the repository of `root`: where the shared `.git` lives (a worktree has its own top folder but the
+ * `.git` of its repository), else the top folder; `root` itself where it is no repository.
+ */
+function gitMainFolder(root: string): string {
+  const top = gitLine(root, ["rev-parse", "--show-toplevel"]);
+  if (top === null) return root;
+  const common = gitLine(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  return common !== null && basename(common) === ".git" ? dirname(common) : top;
 }

@@ -16,6 +16,9 @@
 //   stderr?: string, exit?: number           what a process that fails before the model does
 //   hang?: true, ignoreTerm?: true           never answers; SIGTERM ends it unless ignoreTerm; `grandchild: true` starts a tool
 //   delayMs?: number                         answers only after this long
+//   splitAt?: string, splitDelayMs?: number  writes the result line in two parts, cut after the first byte of the first
+//                                            occurrence of this text (a multi-byte character such as "ü" is cut in the
+//                                            middle), `splitDelayMs` (default 200) apart – two chunks on the pipe
 // }
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -91,7 +94,15 @@ async function main() {
     const session = at("--session-id") ?? at("--resume");
     const result = { type: "result", ...call.result };
     if (result.session_id === undefined) result.session_id = session;
-    console.log(JSON.stringify(result));
+    const line = Buffer.from(`${JSON.stringify(result)}\n`, "utf8");
+    const cut = call.splitAt ? line.indexOf(call.splitAt) + 1 : 0;
+    if (cut > 0) {
+      process.stdout.write(line.subarray(0, cut));
+      await sleep(call.splitDelayMs ?? 200);
+      process.stdout.write(line.subarray(cut));
+    } else {
+      process.stdout.write(line);
+    }
   }
   process.exitCode = call.exit ?? 0;
 }
