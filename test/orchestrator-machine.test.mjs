@@ -185,6 +185,16 @@ test("step-failed blocks an implementing, reviewing or merging story with the ki
   }
 });
 
+test("a review that fails half way: the reviewers who gave theirs are due again, so the next round holds their findings", () => {
+  const fix = finding({ severity: "major" });
+  const story = at("reviewing", { pendingReviewers: ["acceptance-tester"], reviews: [record("code-reviewer", { verdict: "fix", findings: [fix] })] });
+  const blocked = go(story, { type: "step-failed", step: "acceptance-tester", kind: "step-failed", detail: "timeout twice" });
+  assert.deepEqual(blocked.pendingReviewers, ["code-reviewer", "acceptance-tester"]);
+  assert.equal(blocked.reviews.length, 1, "the review stays");
+  const first = go(at("reviewing", { pendingReviewers: ["code-reviewer", "acceptance-tester"] }), { type: "step-failed", step: "code-reviewer", kind: "step-failed", detail: "x" });
+  assert.deepEqual(first.pendingReviewers, ["code-reviewer", "acceptance-tester"], "nobody reviewed yet: nothing changes");
+});
+
 test("verifying: green gates go to reviewing, or to merging when no reviewer is due; unproven criteria become notes once", () => {
   const green = report(true, { unproven: ["docs updated"] });
   const reviewing = go(at("verifying", { pendingReviewers: ["code-reviewer"] }), { type: "gates", report: green });

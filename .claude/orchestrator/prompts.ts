@@ -12,7 +12,7 @@
  *   state           resume, answers, fresh     –                               yes
  *   detail          answers (and the order)    yes                             –
  *   diff            –                          –                               yes
- *   earlier         –                          –                               re-review
+ *   earlier         –                          –                               re-review (and the changes since)
  *   output          yes                        yes                             yes
  *
  * A builder whose session is gone or was never opened gets the full prompt for every order; a review always starts a
@@ -47,6 +47,8 @@ export interface PromptFacts extends Brief {
   /** `git status --short`. */
   status: string;
   diff: DiffFacts;
+  /** A re-review: the diff since the reviewer's last review, when it can be shown (see `fixDiffPart`). */
+  fixDiff?: string;
 }
 
 /** The whole diff, or – when it is too long – its summary and the command that prints it. */
@@ -161,6 +163,16 @@ export function previousPart(previous: readonly PreviousFinding[]): string {
   return section("Earlier findings", `${rows.join("\n")}\n\nName the state of every finding above in \`previous\` – \`fixed\` or \`still-open\` – and nothing else there.`);
 }
 
+/** Said under the heading, word for word (plan T09, step 6). */
+export const FIX_DIFF_NOTE =
+  "This is where to look first, not the limit of the review: the whole diff above is still under review, and a new finding outside these changes counts like any other.";
+
+/** What changed since the reviewer's last review. Nothing for a diff that is empty, too long, or no longer a straight line. */
+export function fixDiffPart(diff: string | undefined): string {
+  if (diff === undefined || !diff.trim() || diff.length > MAX_DIFF) return "";
+  return section("Changes since your last review", `${FIX_DIFF_NOTE}\n\n${fence(diff, "diff")}`);
+}
+
 // --------------------------------------------------------------------------
 // Output
 // --------------------------------------------------------------------------
@@ -179,7 +191,7 @@ const REVIEW_FIELDS = [
   "- `verdict`: `pass`, `fix` or `block`. `fix` needs at least one blocker, major, merge blocker or `fixNow` finding (or a `still-open` one); `block` needs a question.",
   "- `summary`: the verdict in one or two sentences, and the most important finding.",
   "- `previous`: only in a re-review – one entry per earlier finding ID, `fixed` or `still-open`. Otherwise empty.",
-  "- `findings`: only what is open now. `severity` is `blocker`, `major` or `minor`; `fixNow` is for a minor the builder should fix in this pass; `mergeBlocker` is `security`, `privacy`, `authorization`, `injection`, `server-error` or `rule-bypass`, else `null`. `area`, `file`, `line` (or `null`), `finding`, `source` (what it rests on: a scenario, an ADR, a convention) and `suggestion`.",
+  "- `findings`: only what is new in this review – a finding of the earlier review is named in `previous`, never repeated here. `severity` is `blocker`, `major` or `minor`; `fixNow` is for a minor the builder should fix in this pass; `mergeBlocker` is `security`, `privacy`, `authorization`, `injection`, `server-error` or `rule-bypass`, else `null`. `area`, `file`, `line` (or `null`), `finding`, `source` (what it rests on: a scenario, an ADR, a convention) and `suggestion`.",
   "- `questions`: a decision that is not yours or the builder's – each as described in the rules, with options and a recommended key.",
 ];
 
@@ -234,6 +246,7 @@ export function reviewPrompt(agent: ReviewerName, facts: PromptFacts, opts: { ha
     statePart(facts.base, facts.log, facts.status),
     diffPart(facts.base, facts.diff),
     previousPart(opts.previous),
+    opts.previous.length ? fixDiffPart(facts.fixDiff) : "",
     outputPart(agent, opts.harness, opts.schema),
   ]);
 }

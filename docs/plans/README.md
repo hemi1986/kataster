@@ -6,7 +6,7 @@ nowhere else. The pull request of a task ticks its line here; a new idea becomes
 Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](feature-spec.md) (`F…`) ·
 [feedback from issues](issue-feedback.md) (`I…`, `D…`)
 
-- [ ] **T09** – reviews as JSON
+- [x] **T09** – reviews as JSON
 - [ ] **I1** – the heading of the ADR log in the artifact language (#76). Before F1, because there is no release between F1 and F4
 - [ ] **F1** – the type `feature-check`
 - [ ] **F2** – the spec: parser, rules, gate

@@ -238,7 +238,11 @@ export interface ReviewRecord {
    */
   round: number;
   at: string;
+  /** The `HEAD` the reviewer looked at – a re-review shows what changed since (`## Changes since your last review`). */
+  commit: string;
   verdict: ReviewOutput["verdict"];
+  /** The reviewer's own words for the verdict; the rendered review file ends with them. */
+  summary?: string;
   findings: Finding[];
   questions: StepQuestion[];
 }

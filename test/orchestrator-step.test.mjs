@@ -241,7 +241,7 @@ const facts = (over = {}) => ({
   diff: { kind: "full", text: "diff --git a/x b/x\n+line" }, ...over,
 });
 const OUT = { harness: "claude", schema: IMPLEMENT_SCHEMA };
-const PARTS = new Set(["Task", "Rules", "Context pack", "Files", "State of the branch", "What the checks found", "Findings to fix", "Merge conflict", "Answers", "Earlier findings", "Output"]);
+const PARTS = new Set(["Task", "Rules", "Context pack", "Files", "State of the branch", "What the checks found", "Findings to fix", "Merge conflict", "Answers", "Earlier findings", "Changes since your last review", "Output"]);
 /** The parts of a prompt in order. Headings inside a fence (the story file in the pack) and those of the pack or the rules are not parts. */
 const sections = (prompt) => {
   const out = [];
@@ -428,6 +428,43 @@ test("the exact test titles of a domain story are in the pack", () => {
   const g = gatherFacts({ worktree: s.wt, story: { ...s.story, type: "domain" }, base: s.state.integrationBranch, rules: "build", diff: false });
   assert.ok(g.ok, g.detail);
   assert.match(g.facts.contextPack, /`ST-001: Order is placed`/);
+});
+
+test("gatherFacts for a re-review: the changes since the last review, without reviews and metrics – and none after a rebase or a merge", () => {
+  const s = setup();
+  const base = s.state.integrationBranch;
+  const facts = (since) => gatherFacts({ worktree: s.wt, story: s.story, base, rules: "review", diff: true, since });
+  commit(s.wt, "src/helper.ts", "export const helper = 1;\n", "ST-001: helper");
+  const reviewed1 = sh(s.wt, "rev-parse", "HEAD");
+  assert.equal(facts(null).facts.fixDiff, undefined, "a first review has none");
+
+  commit(s.wt, "src/helper.ts", "export const helper = 2;\n", "ST-001: fix");
+  write(s.wt, "docs/reviews/ST-001-code-review.md", "review\n");
+  sh(s.wt, "add", "-A");
+  sh(s.wt, "commit", "-q", "-m", "ST-001: review round 1");
+  const after = facts(reviewed1);
+  assert.ok(after.ok, after.detail);
+  assert.match(after.facts.fixDiff, /-export const helper = 1;\n\+export const helper = 2;/);
+  assert.doesNotMatch(after.facts.fixDiff, /docs\/reviews/);
+  assert.match(after.facts.diff.text, /\+export const helper = 2;/, "the whole diff is there as well");
+
+  // A merge commit between the two: no section.
+  const reviewed2 = sh(s.wt, "rev-parse", "HEAD");
+  sh(s.wt, "checkout", "-q", "-b", "side", reviewed2);
+  commit(s.wt, "src/side.ts", "export const side = 1;\n", "side work");
+  sh(s.wt, "checkout", "-q", "st-001-extract-helper");
+  commit(s.wt, "src/main-side.ts", "export const mainSide = 1;\n", "ST-001: more");
+  sh(s.wt, "merge", "-q", "--no-edit", "side");
+  assert.equal(facts(reviewed2).facts.fixDiff, undefined, "a merge commit lies between them");
+
+  // A rebase: the reviewed commit is no ancestor of HEAD any more.
+  const sha = sh(s.wt, "rev-parse", "HEAD");
+  commit(s.dir, "base-news.txt", "news\n", "news on main");
+  sh(s.wt, "rebase", "-q", "main");
+  assert.notEqual(sh(s.wt, "rev-parse", "HEAD"), sha);
+  assert.equal(facts(sha).facts.fixDiff, undefined, "the reviewed commit is gone after a rebase");
+
+  assert.equal(facts("0000000000000000000000000000000000000000").facts.fixDiff, undefined, "a commit that does not exist");
 });
 
 test("gatherFacts for a review: the diff against the merge base, without reviews and metrics", () => {

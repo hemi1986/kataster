@@ -6,8 +6,11 @@
  * what a step may return is `runStep`, what a gate says is `runGates`. The driver only builds the event and saves.
  * `store.update` is the only way the state changes; the driver itself holds no state that a restart would lose.
  *
- * Not yet (later tasks): reviews (T09 – a story that reaches `reviewing` is blocked with a line saying so), the
- * conflict round and the pull request (T11), questions and answers (T12), `resume` and the limits' details (T13),
+ * Reviews (T09): a story of the light or full lane goes through its reviewers one after the other, each in a new
+ * session; `recordReview` turns the answer into a record, `transition` applies `decideReview`, and once the round is
+ * decided `writeReviews` renders the review files into the story's worktree.
+ *
+ * Not yet (later tasks): the conflict round and the pull request (T11), questions and answers (T12), `resume` and the limits' details (T13),
  * metrics (T14), parallelism and the scheduler (T16).
  */
 import { readFileSync } from "node:fs";
@@ -17,12 +20,13 @@ import { stopReason } from "./decide.ts";
 import type { StopFacts } from "./decide.ts";
 import { newStory, type StoryEvent, transition } from "./machine.ts";
 import { mergeStory } from "./merge.ts";
+import { nextRound, recordReview, writeReviews } from "./reviews.ts";
 import { resetFlakyLog, runGates, runVerify } from "./gates.ts";
 import type { FlakyEntry } from "../lib/flaky.ts";
 import type { HarnessAdapter } from "./harness/types.ts";
 import { runStep, type StepDone } from "./step.ts";
 import type { Store } from "./store.ts";
-import type { BacklogEntry, CriterionEvidence, GateReport, RunState, StepRecord, StopReason, StoryRun } from "./types.ts";
+import type { BacklogEntry, CriterionEvidence, GateReport, ImplementOutput, RunState, StepRecord, StopReason, StoryRun } from "./types.ts";
 import { createIntegration, createStoryWorktree, markStarted, type Outcome, prepareWorktree, probeBacklog, removeWorktree } from "./worktree.ts";
 
 export interface DriverDeps {
@@ -40,10 +44,6 @@ export interface RunResult { status: RunState["status"]; stop: RunState["stop"];
 
 /** Phases in which a story has work the driver does. `planned` counts: it has to be set up. */
 const WORK_PHASES: readonly StoryRun["phase"][] = ["planned", "implementing", "verifying", "reviewing", "merging"];
-
-/** The lane this version builds. The others need the reviews of T09. */
-const BUILDS_LANE = "fast";
-const NEEDS_REVIEWS = "needs reviews (T09)";
 
 type Obj = Record<string, unknown>;
 
@@ -144,7 +144,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   const profile = readProfile(root);
   const backlog = profile.backlog;
   const noTracker = backlog !== null && typeof backlog === "object" && (backlog as Obj).provider === "jira";
-  const skipped = new Set<string>();
+  const commitReviews = (profile.artifacts as Obj | undefined)?.commitReviews !== false;
   /** Flaky files the check of the base found; the first merge writes them to the log (5.8) and clears this. */
   let baseFlaky: FlakyEntry[] = [];
   let baseChecked = false;
@@ -176,19 +176,31 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
 
   const leftovers = (step: StepDone): string[] => [...step.notes, ...step.denials.map((d) => `the harness refused: ${d}`)];
 
+  /** What the builder said in a finished pass (`ready`), from its step file; null when the file cannot be read. */
+  const builderOutput = (story: StoryRun, n: number): Partial<ImplementOutput> | null => {
+    try {
+      const file = join(store.dir, "steps", `${story.id.toLowerCase()}-${String(n).padStart(2, "0")}-implement.json`);
+      return (JSON.parse(readFileSync(file, "utf8")) as { output?: Partial<ImplementOutput> }).output ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const readyPasses = (story: StoryRun): StepRecord[] => story.steps.filter((s) => s.step === "implement" && s.result === "ready");
+
   /** The criteria the builder named in its last finished pass – what the gates check against (E10). */
   const criteriaOf = (story: StoryRun): CriterionEvidence[] => {
-    for (const step of [...story.steps].reverse()) {
-      if (step.step !== "implement" || step.result !== "ready") continue;
-      try {
-        const file = join(store.dir, "steps", `${story.id.toLowerCase()}-${String(step.n).padStart(2, "0")}-implement.json`);
-        const parsed = JSON.parse(readFileSync(file, "utf8")) as { output?: { criteria?: CriterionEvidence[] } };
-        return parsed.output?.criteria ?? [];
-      } catch {
-        return [];
-      }
+    const last = readyPasses(story).at(-1);
+    return (last && builderOutput(story, last.n)?.criteria) || [];
+  };
+
+  /** What the builder said about the findings since the last review – a later pass overrides an earlier one. */
+  const resolvedOf = (story: StoryRun): ImplementOutput["resolved"] => {
+    const lastReview = Math.max(0, ...story.steps.filter((s) => s.step === "code-reviewer" || s.step === "acceptance-tester").map((s) => s.n));
+    const byId = new Map<string, ImplementOutput["resolved"][number]>();
+    for (const pass of readyPasses(story).filter((s) => s.n > lastReview)) {
+      for (const r of builderOutput(story, pass.n)?.resolved ?? []) byId.set(r.id, r);
     }
-    return [];
+    return [...byId.values()];
   };
 
   const gatesRecord = (story: StoryRun, n: number, report: GateReport): StepRecord => ({
@@ -306,9 +318,34 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
       }
 
       case "reviewing": {
-        // The reviewers come with T09. A story gets here only when `riskFound` raised its lane.
-        const why = story.laneRaised ? `the builder reported a risk the lane did not cover (${story.laneRaised}) and the story needs its reviews` : "the story needs its reviews";
-        apply(id, { type: "step-failed", step: story.pendingReviewers[0] ?? "code-reviewer", kind: "step-failed", detail: `${why} – ${NEEDS_REVIEWS}` });
+        const agent = story.pendingReviewers[0];
+        if (!agent) {
+          apply(id, { type: "step-failed", step: "code-reviewer", kind: "step-failed", detail: "the story is in review and no reviewer is due" });
+          return;
+        }
+        const round = nextRound(story);
+        say(`${id}: ${agent} (review round ${round})`);
+        const result = await runStep(deps2, { step: agent, run, story, round, resolved: resolvedOf(story) });
+        const extra = { record: result.record, notes: leftovers(result) };
+        switch (result.kind) {
+          case "reviewed": {
+            const record = recordReview(story, agent, result.output, { round, at: iso(), commit: result.commit });
+            const after = apply(id, { type: "reviewed", review: record }, extra);
+            // Still `reviewing` means the round goes on with the next reviewer; the files are written when it is decided.
+            if (after.phase === "reviewing" || !after.worktree) return;
+            const written = writeReviews(after.worktree, after, { base: run.integrationBranch, commit: commitReviews, message: `${id}: review round ${round}` });
+            // The merge renders them again (5.8, step 1) and fails there if it cannot – a line is enough here.
+            if (!written.ok) apply(id, null, { notes: [`the review files were not written: ${written.detail}`] });
+            return;
+          }
+          case "failed":
+            apply(id, { type: "step-failed", step: agent, kind: result.failure, detail: result.detail }, extra);
+            return;
+          case "stop":
+            apply(id, null, extra);
+            stopped.halt = { reason: result.reason, detail: result.detail };
+            return;
+        }
         return;
       }
 
@@ -328,6 +365,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
           gateLog: store.gateLog(id, n),
           e2e: config.gates.e2e,
           noTracker,
+          commitReviews,
           signal,
         });
         const record: StepRecord = {
@@ -398,21 +436,13 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   };
 
   // ---- the next story -------------------------------------------------------
-  /** The first story that can start; the ones this version does not build are named once and passed over. */
+  /** The first story that can start. */
   const pickNext = (run: RunState): { entry: BacklogEntry | null; red: string | null } => {
     const probed = probeBacklog(run.integrationWorktree);
     if (!probed.ok) return { entry: null, red: `the backlog of ${run.integrationBranch} cannot be read: ${probed.detail}` };
     for (const entry of probed.entries) {
       if (run.stories[entry.id] || entry.openDeps.length) continue;
       if (run.only && !run.only.includes(entry.id)) continue;
-      if (entry.lane !== BUILDS_LANE) {
-        if (!skipped.has(entry.id)) {
-          skipped.add(entry.id);
-          say(`${entry.id}: skipped – lane ${entry.lane}: ${NEEDS_REVIEWS}`);
-          store.log({ type: "skip", story: entry.id, reason: NEEDS_REVIEWS });
-        }
-        continue;
-      }
       return { entry, red: null };
     }
     return { entry: null, red: null };

@@ -152,6 +152,9 @@ export function transition(story: StoryRun, event: StoryEvent, limits: Limits, n
     case "step-failed":
       // `merging` is not in plan 5.2: until the conflict round exists (T11) a conflict in the merge queue ends here.
       only("implementing", "reviewing", "merging");
+      // A round that stopped half way is judged as a whole after a retry or an answer: the reviewers who gave their review
+      // look at the story again, or the next round would not hold their findings.
+      if (story.phase === "reviewing") s.pendingReviewers = REVIEWERS.filter((a) => s.pendingReviewers.includes(a) || currentRound(s).some((r) => r.agent === a));
       return block(s, event.kind, event.detail, now);
 
     case "gates": {

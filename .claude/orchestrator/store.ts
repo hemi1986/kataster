@@ -63,7 +63,7 @@ const findingOk = (f: unknown): boolean =>
   && text(f.area) && text(f.file) && (f.line === null || count(f.line)) && text(f.finding) && text(f.source) && text(f.suggestion);
 
 const reviewOk = (r: unknown): boolean =>
-  obj(r) && member(new Set(REVIEWERS), r.agent) && count(r.round) && str(r.at) && member(VERDICTS, r.verdict)
+  obj(r) && member(new Set(REVIEWERS), r.agent) && count(r.round) && str(r.at) && str(r.commit) && member(VERDICTS, r.verdict)
   && list(r.findings, findingOk) && list(r.questions, questionOk);
 
 const usageOk = (u: unknown): boolean =>
@@ -125,7 +125,7 @@ function storyErrors(raw: unknown, key: string): string[] {
   if (!count(raw.fixRounds)) bad("fixRounds", "must be a whole number ≥ 0");
   if (typeof raw.minorRound !== "boolean") bad("minorRound", "must be true or false");
   if (!list(raw.pendingReviewers, (r) => member(new Set(REVIEWERS), r))) bad("pendingReviewers", "must be a list of code-reviewer / acceptance-tester");
-  if (!list(raw.reviews, reviewOk)) bad("reviews", "every review needs agent, round, at, verdict, findings and questions");
+  if (!list(raw.reviews, reviewOk)) bad("reviews", "every review needs agent, round, at, commit, verdict, findings and questions");
   if (typeof raw.mergedIn !== "boolean") bad("mergedIn", "must be true or false");
   if (!strOrNull(raw.builderSession)) bad("builderSession", "must be a string or null");
   if (!list(raw.decisions, (x) => obj(x) && str(x.question) && str(x.decision) && str(x.why))) bad("decisions", "every decision needs question, decision and why");
