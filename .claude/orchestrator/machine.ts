@@ -7,7 +7,7 @@
 import { LANE_REVIEWERS } from "../lib/lane.ts";
 import { currentRound, decideReview, isMinorRound } from "./decide.ts";
 import type {
-  AnsweredQuestion, BlockKind, Candidate, Finding, GateReport, ImplementOutput, Limits, ReviewerName, ReviewRecord, StepName, StepQuestion, StoryRun, WorkOrder,
+  AnsweredQuestion, BlockKind, Candidate, Finding, GateReport, ImplementOutput, Interaction, Limits, ReviewerName, ReviewRecord, StepName, StepQuestion, StoryRun, WorkOrder,
 } from "./types.ts";
 import { REVIEWERS } from "./types.ts";
 
@@ -54,6 +54,8 @@ export function newStory(candidate: Candidate): StoryRun {
     decisions: [],
     newTerms: [],
     adrProposals: [],
+    feature: candidate.feature ?? null,
+    interactions: [],
     notes: [],
     blocked: null,
     mergeCommit: null,
@@ -97,6 +99,13 @@ function restart(s: StoryRun): StoryRun {
   return s;
 }
 
+/** The findings of a pass join the story's, once each: the same story and the same text is one finding. */
+function addInteractions(s: StoryRun, found: Interaction[]): void {
+  const have = s.interactions ?? [];
+  for (const f of found) if (!have.some((h) => h.story === f.story && h.effect === f.effect)) have.push({ ...f });
+  s.interactions = have;
+}
+
 function addNotes(s: StoryRun, lines: string[]): void {
   for (const line of lines) if (!s.notes.includes(line)) s.notes.push(line);
 }
@@ -133,6 +142,8 @@ export function transition(story: StoryRun, event: StoryEvent, limits: Limits, n
     case "implemented": {
       only("implementing");
       const out = event.output;
+      // Every result carries them – a blocked story's findings are no less true, and the run's other stories read them.
+      addInteractions(s, out.interactions ?? []);
       if (out.result === "blocked") return block(s, "question", out.summary, now);
       if (out.result === "spec-wrong") return block(s, "spec", out.summary, now);
       s.decisions.push(...out.decisions);

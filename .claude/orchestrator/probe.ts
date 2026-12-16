@@ -27,6 +27,7 @@ export function backlog(): BacklogEntry[] {
     status: String(s.meta.status),
     lane: storyLane(s.meta).lane,
     aggregate: typeof s.meta.aggregate === "string" && s.meta.aggregate ? s.meta.aggregate : null,
+    feature: d.featureOf(s.meta),
     touches: strings(s.meta.touches),
     openDeps: e.openDeps(s, stories),
     branch: storyBranch(s.path),

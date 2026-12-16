@@ -37,10 +37,11 @@ export const sh = (dir, ...args) => {
   return r.stdout.trim();
 };
 
-export const storyFile = (id, slug, { risk = "low", dependsOn = [] } = {}) =>
+export const storyFile = (id, slug, { risk = "low", dependsOn = [], feature = null } = {}) =>
   [
     "---", `id: ${id}`, `title: ${slug.replace(/-/g, " ")}`, "type: chore", "priority: should", "status: ready", `risk: ${risk}`,
     ...(dependsOn.length ? [`depends_on: [${dependsOn.join(", ")}]`] : []),
+    ...(feature ? [`feature: ${feature}`] : []),
     "---", "", "## Task", "Keep the order module tidy.", "", "## Acceptance Criteria", "", "- [ ] The helper is extracted", "- [ ] The notes are updated", "",
   ].join("\n");
 

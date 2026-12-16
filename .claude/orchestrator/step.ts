@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { matchesAny } from "../lib/glob.ts";
 import { schemaErrors } from "../lib/json-schema.ts";
 import type { OrchestratorConfig } from "./config.ts";
+import { siblingFindings } from "./decide.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import type { FailureKind, HarnessAdapter, StepReply, StepRequest, StepUsage } from "./harness/types.ts";
 import {
@@ -64,6 +65,8 @@ export function normalizeReview(output: unknown): unknown {
 export interface SemanticContext {
   /** An implement step: the order it works on. */
   order?: WorkOrder;
+  /** An implement step: the story it builds – a finding about the story itself is no interaction. */
+  story?: string;
   /** A review: the IDs of the earlier findings it has to name in `previous`; empty for a first review. */
   previousIds?: string[];
 }
@@ -85,6 +88,11 @@ export function semanticErrors(step: StepName, output: unknown, ctx: SemanticCon
       if (out.resolved.some((r) => r.action === "open")) errs.push("result is ready, but a finding in resolved is still open");
     } else if (!out.questions.length) {
       errs.push(`result is ${out.result}: name the question that blocks you in questions`);
+    }
+    if (ctx.story !== undefined) {
+      for (const [i, x] of out.interactions.entries()) {
+        if (x.story === ctx.story) errs.push(`interactions[${i}].story: ${x.story} is the story you are building – a finding about it does not belong in interactions, only about another story of the feature`);
+      }
     }
     if (ctx.order?.kind === "findings") {
       const ids = ctx.order.findings.map((f) => f.id);
@@ -149,7 +157,7 @@ function node(worktree: string, script: string, args: string[]): { ok: true; std
  * The facts of a full prompt. The context pack and the characterization come from processes in the worktree (E9),
  * the rest from git. The files are read for a builder, the diff for a reviewer.
  */
-export function gatherFacts(opts: { worktree: string; story: StoryRun; base: string; rules: "build" | "review"; diff: boolean; since?: string | null }): Gathered {
+export function gatherFacts(opts: { worktree: string; story: StoryRun; base: string; rules: "build" | "review"; diff: boolean; since?: string | null; fromSiblings?: PromptFacts["fromSiblings"] }): Gathered {
   const { worktree, story, base } = opts;
   const pack = node(worktree, ".claude/skills/implement/scripts/story-context.ts", [story.id]);
   if (!pack.ok) return { ok: false, detail: `context pack: ${pack.detail}` };
@@ -196,6 +204,7 @@ export function gatherFacts(opts: { worktree: string; story: StoryRun; base: str
       log: log.stdout,
       status: status.stdout,
       diff,
+      fromSiblings: opts.fromSiblings ?? [],
       ...(fixDiff === undefined ? {} : { fixDiff }),
     },
   };
@@ -366,7 +375,7 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
   const build = (full: boolean): { ok: true; prompt: string } | { ok: false; detail: string } => {
     if (isImplement && !full) return { ok: true, prompt: implementPrompt(order, story, { harness, schema, full: false }) };
     const since = isImplement || !previous.length ? null : lastReview(story, step as ReviewerName)?.commit ?? null;
-    const gathered = gatherFacts({ worktree, story, base: run.integrationBranch, rules: isImplement ? "build" : "review", diff: !isImplement, since });
+    const gathered = gatherFacts({ worktree, story, base: run.integrationBranch, rules: isImplement ? "build" : "review", diff: !isImplement, since, fromSiblings: siblingFindings(run, story) });
     if (!gathered.ok) return { ok: false, detail: gathered.detail };
     return {
       ok: true,
@@ -483,7 +492,7 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
 
     session = reply.session;
     for (const d of reply.denials) denials.add(d);
-    const checked = checkOutput(step, reply.output, isImplement ? { order } : { previousIds: previous.map((p) => p.finding.id) });
+    const checked = checkOutput(step, reply.output, isImplement ? { order, story: story.id } : { previousIds: previous.map((p) => p.finding.id) });
     attempt.errors = checked.errors;
     if (checked.errors.length) {
       invalid += 1;

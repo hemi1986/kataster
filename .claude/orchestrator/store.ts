@@ -131,6 +131,9 @@ function storyErrors(raw: unknown, key: string): string[] {
   if (!list(raw.decisions, (x) => obj(x) && str(x.question) && str(x.decision) && str(x.why))) bad("decisions", "every decision needs question, decision and why");
   if (!list(raw.newTerms, (x) => obj(x) && str(x.term) && str(x.meaning))) bad("newTerms", "every term needs term and meaning");
   if (!list(raw.adrProposals, (x) => obj(x) && str(x.title) && str(x.why))) bad("adrProposals", "every proposal needs title and why");
+  // Written from T09b on; a state from before has neither, which is no error. Present and misshapen is.
+  if (raw.feature !== undefined && !strOrNull(raw.feature)) bad("feature", "must be a string or null");
+  if (raw.interactions !== undefined && !list(raw.interactions, (x) => obj(x) && str(x.story) && str(x.effect))) bad("interactions", "every entry needs story and effect");
   if (!list(raw.notes, text)) bad("notes", "must be a list of strings");
   const blocked = raw.blocked;
   if (blocked !== null && !(obj(blocked) && member(BLOCK_KINDS, blocked.kind) && text(blocked.detail) && (PHASES as readonly unknown[]).includes(blocked.from) && str(blocked.at))) {
