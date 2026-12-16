@@ -584,7 +584,7 @@ it is built in tasks, and this is what runs today (T01–T08b):
 
 ```bash
 kataster run --check                # the checks before a run, no model call
-kataster run --dry-run              # … and the order the stories would be built in
+kataster run --dry-run              # … then the rehearsal: order, end of the run, stories left, open questions
 kataster run --stories ST-001 --no-push
 kataster run status [--json]        # the latest run: story, phase, rounds, time, tokens, reason
 ```
@@ -607,6 +607,14 @@ kataster run status [--json]        # the latest run: story, phase, rounds, time
 - **The base is checked first.** Before the first story the integration worktree is set up like a story's and `verify.ts`
   runs there. A red base (or a failing install) ends the run at once – no story, no model call, exit 1 – because every
   story would inherit the failure. Fix the base and start again. `--check` and `--dry-run` do not do this.
+- **`--dry-run` is a rehearsal.** It plays the run with the run's own decisions and calls no model, creates no branch or
+  worktree and changes no file. It prints the order the stories would be built in *if each of them ends done* (a chain
+  A → B → C is whole, a closing `feature-check` story stands last), where the run would end (`max-stories`,
+  `foundation-gate`, `nothing-left`), the stories it leaves with the reason (`waits for ST-005 (not in --stories)`,
+  `is draft, not ready`, …) and the open hotspots of the model that the stories on the way name – a builder may not decide
+  those and could stop there. `--stories`, `--max-stories` and `--budget-usd` count as in a run; a budget cannot be
+  predicted, so a line says so. It is a hint, not a gate: exit 0 whatever it shows. It reads your checkout, a run starts
+  from the base.
 - **The flaky log** (`docs/stories/metrics/flaky.jsonl`) is written by the orchestrator on the integration branch, with
   `ST-NNN: done`; it is never on a story branch, so it cannot hold a worktree or make a rebase conflict.
 - **Nothing is pushed yet.** The run ends on the local integration branch; pushing it and the pull request come with T11.

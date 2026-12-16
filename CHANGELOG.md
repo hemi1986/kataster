@@ -24,6 +24,26 @@ the feature, the next story of the same run knows it – nobody edits a file.
   that `docs/features/` is never changed; the review rules are unchanged.
 - Not yet: the run's summary does not list the findings for the user – that part comes with the summary of T11.
 
+**The rehearsal (T09c of `docs/plans/deterministic-orchestrator.md`, issue #75).** `kataster run --dry-run` plays the run
+through instead of listing the backlog: you see before the start which stories the run builds, where it ends, what it
+leaves and why. No model call, no branch, no worktree, no file changed; exit 0, also with stories left or open questions.
+
+- The output has up to four parts: the **order** the stories would be built in, if each of them ends `done` – a chain
+  A → B → C appears whole, although B and C wait for A today – and the line where the run would end (`max-stories`,
+  `foundation-gate`, `nothing-left`, with the detail the real run gives); **Not built by this run**, one line per story with
+  the reason (`does not exist`, `is draft, not ready`, `waits for ST-005 (not in --stories)`, `waits for ST-005 (does not
+  exist)`, `waits for ST-005 (draft)`, `after the stop`); **open questions in the model** – the open hotspots whose ID, or
+  whose `refs`, stand in the file of a story of the order, where a builder may not decide and could stop. An empty section is
+  left out, except the order.
+- It uses the decisions of the real run, not copies of them: `nextEntry` picks the story (the driver uses it too, the
+  behaviour of the run is unchanged), `stopReason` decides whether it may start, `runLimits` forms the limits from the
+  configuration and `--max-stories` / `--budget-usd` for `startRun` and the rehearsal alike. A budget cannot be predicted;
+  with one set, a line says so. `--stories` selects as in a run. A dependency a story waits for is played first, so a
+  `feature-check` story stands after the stories of its feature.
+- `probe.ts rehearsal` reads the checkout once (the ready stories, the status of every story, the hotspots per ready
+  story); `rehearse` and `renderRehearsal` (`orchestrator/rehearsal.ts`) are pure. The rehearsal reads your checkout, a
+  run starts from the base: the warning about uncommitted stories stays, the base is still not verified.
+
 ## 0.15.0 – 2026-12-16
 
 A minor release: the feature spec, and the first version of `kataster run`.

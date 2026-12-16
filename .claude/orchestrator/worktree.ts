@@ -15,7 +15,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { runName } from "../lib/marathon.ts";
 import type { OrchestratorConfig } from "./config.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
-import type { BacklogEntry, RunState, StoryProbe } from "./types.ts";
+import type { BacklogEntry, RehearsalProbe, RunState, StoryProbe } from "./types.ts";
 
 type Obj = Record<string, unknown>;
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; detail: string };
@@ -283,6 +283,12 @@ function probe<T>(worktree: string, args: string[]): Outcome<{ value: T }> {
 export function probeBacklog(worktree: string): Outcome<{ entries: BacklogEntry[] }> {
   const r = probe<BacklogEntry[]>(worktree, ["backlog"]);
   return r.ok ? { ok: true, entries: r.value } : r;
+}
+
+/** What the rehearsal of a run needs: the ready stories, every story's status and the open hotspots (`probe.ts rehearsal`). */
+export function probeRehearsal(worktree: string): Outcome<{ probe: RehearsalProbe }> {
+  const r = probe<RehearsalProbe>(worktree, ["rehearsal"]);
+  return r.ok ? { ok: true, probe: r.value } : r;
 }
 
 export function probeStory(worktree: string, id: string): Outcome<{ story: StoryProbe }> {

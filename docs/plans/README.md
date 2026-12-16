@@ -13,7 +13,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **F3** – context pack and `q feature`
 - [x] **F4** – candidates, skills and docs
 - [x] **T09b** – findings for other stories of the feature
-- [ ] **T09c** – `--dry-run` rehearses the run (#75)
+- [x] **T09c** – `--dry-run` rehearses the run (#75)
 - [ ] **I2** – simulation and property tests, architecture questions (#75; ideas 9 and 13)
 - [ ] **D1** – decide with the user: may a model read the stories of a run side by side before it starts? (#75)
 - [ ] **T10** – Claude adapter

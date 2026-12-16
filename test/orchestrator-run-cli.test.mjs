@@ -61,7 +61,9 @@ test("kataster run --dry-run lists the order and the lane of every story", () =>
   assert.match(r.stdout, /1\. ST-001 {2}extract helper {2}\[chore, lane fast\]/);
   assert.match(r.stdout, /ST-002 {2}check stock {2}\[chore, lane light\]/);
   assert.doesNotMatch(r.stdout, /skipped|needs reviews/);
-  assert.match(r.stdout, /ST-003 .*waits for ST-001/);
+  // ST-003 waits for ST-001 today, but the rehearsal plays ST-001 first: it is in the order, and nothing is left.
+  assert.match(r.stdout, /3\. ST-003 {2}use helper/);
+  assert.doesNotMatch(r.stdout, /waits for|Not built by this run/);
   assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "", "a dry run creates nothing");
 });
 
