@@ -39,7 +39,7 @@ test("a profile without the block gets the defaults of the plan", () => {
     maxParallel: 1,
     limits: {
       maxStories: 6, maxFixRounds: 3, maxFailures: 3, gateFoundation: true, budgetUsd: null, budgetTokens: null,
-      stepTimeoutMinutes: 60, gateTimeoutMinutes: 20, rateLimitWaitMinutes: 60,
+      stepTimeoutMinutes: 60, gateTimeoutMinutes: 20, rateLimitWaitMinutes: 60, usageLimitWaitMinutes: 330,
     },
     steps: {
       implement: { opencode: null, claude: null },

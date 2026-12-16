@@ -22,8 +22,8 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **T11** – conflicts, finish, push, pull request
 - [x] **T11b** – the builder runs no gate; the gate reuses only its own run
 - [x] **T12** – questions document and answers
-- [ ] **T13** – resume, interrupt, retry
-- [ ] **T13b** – budget, limits, usage limit
+- [x] **T13** – resume, interrupt, retry
+- [x] **T13b** – usage limit, rate limit, cost without a harness price (shortened)
 - [ ] **T14** – metrics and run export
 - [ ] **T15** – `touches` in story and skills
 - [ ] **T16** – parallel stories

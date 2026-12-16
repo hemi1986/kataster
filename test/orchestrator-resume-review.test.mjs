@@ -17,7 +17,7 @@ const fixes = (request) => {
       { criterion: "The helper is extracted", kind: "file", ref: "src/helper.ts" },
       { criterion: "The notes are updated", kind: "note", ref: "the story has no notes to update" },
     ],
-    resolved: [{ id: "CR-1", action: "fixed", note: "" }],
+    resolved: [{ id: "CR-1", action: "fixed", note: "the helper returns two now" }],
   }), { session: "ses_b" });
 };
 const passes = () => ok(reviewed({ previous: [{ id: "CR-1", state: "fixed" }] }), { session: "ses_r" });
@@ -31,6 +31,7 @@ async function finishesInRound2(p, r) {
   assert.equal(story.phase, "done", JSON.stringify(story));
   assert.equal(story.fixRounds, 1);
   assert.deepEqual(next.adapter.calls.map((c) => c.agent), ["code-reviewer"], "the builder is not called again");
+  assert.match(next.adapter.calls[0].prompt, /the helper returns two now/, "the stopped re-review is no review: what the builder said still stands");
   assert.deepEqual(story.reviews.map((x) => x.round), [1, 2]);
 }
 

@@ -21,7 +21,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { isLane } from "../lib/lane.ts";
 import { type LockOptions, withStateLock, writeJson } from "../lib/state-file.ts";
-import { limitsErrors, MAX_PARALLEL } from "./config.ts";
+import { DEFAULT_ORCHESTRATOR_CONFIG, limitsErrors, MAX_PARALLEL } from "./config.ts";
 import type { BlockKind, HarnessName, QuestionStore, RunState, StepRecord, StopReason } from "./types.ts";
 import { PHASES, REVIEWERS } from "./types.ts";
 
@@ -87,6 +87,7 @@ export function stepRecordErrors(raw: unknown, path = "step"): string[] {
   if (!strOrNull(raw.model)) errs.push(`${path}.model: must be a string or null`);
   if (!str(raw.startedAt)) errs.push(`${path}.startedAt: is missing`);
   if (!count(raw.ms)) errs.push(`${path}.ms: must be a whole number ≥ 0`);
+  if (raw.waitedMs !== undefined && !count(raw.waitedMs)) errs.push(`${path}.waitedMs: must be a whole number ≥ 0`);
   if (!usageOk(raw.usage)) errs.push(`${path}.usage: must be null or { input, output, cacheRead, cacheWrite, costUsd }`);
   if (!text(raw.result)) errs.push(`${path}.result: must be a string`);
   return errs;
@@ -192,6 +193,12 @@ export function runStateErrors(raw: unknown): string[] {
   return errs;
 }
 
+/** A state written before a limit existed gets its default when it is read; anything else is left to the check. */
+function withLimitDefaults(raw: unknown): unknown {
+  if (!obj(raw) || !obj(raw.limits) || raw.limits.usageLimitWaitMinutes !== undefined) return raw;
+  return { ...raw, limits: { ...raw.limits, usageLimitWaitMinutes: DEFAULT_ORCHESTRATOR_CONFIG.limits.usageLimitWaitMinutes } };
+}
+
 const EFFECTS = new Set(["round", "accept", "replan"]);
 
 const storeQuestionOk = (q: unknown): boolean =>
@@ -278,7 +285,7 @@ export function listRuns(root: string): RunState[] {
   const runs: RunState[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory())) {
     try {
-      const raw: unknown = JSON.parse(readFileSync(join(dir, entry.name, "run.json"), "utf8"));
+      const raw = withLimitDefaults(JSON.parse(readFileSync(join(dir, entry.name, "run.json"), "utf8")));
       if (!runStateErrors(raw).length) runs.push(raw as RunState);
     } catch {
       continue;
@@ -297,7 +304,7 @@ export function openStore(root: string, run: string, options: StoreOptions = {})
     if (!existsSync(file)) return null;
     let raw: unknown;
     try {
-      raw = JSON.parse(readFileSync(file, "utf8"));
+      raw = withLimitDefaults(JSON.parse(readFileSync(file, "utf8")));
     } catch (err) {
       throw new StoreError(`${file} cannot be read: ${(err as Error).message}. It is left as it is – fix or remove it by hand.`);
     }

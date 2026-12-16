@@ -10,7 +10,10 @@
  * Failure handling, in the order of the plan:
  *   auth               the run stops (`harness-unavailable`); no story is blocked for it
  *   rate-limit         wait (`retryAfterMs`, else 1, 2, 4, 8 … minutes) up to `rateLimitWaitMinutes` in all, then stop;
- *                      it is no attempt
+ *                      it is no attempt. A reply that had a session goes on in a new one with the full prompt (`build`
+ *                      as `resume`, a review from scratch), else the same prompt is sent again
+ *   usage limit        a rate limit whose `retryAfterMs` is longer than what is left of that: wait until the reset, up
+ *                      to `usageLimitWaitMinutes`; longer, 0, or back right after such a wait: stop
  *   unavailable        the provider is down: waits like a rate limit, on the same limit, and is no attempt; then the same
  *                      session goes on with a short prompt – or the same prompt again when no session has it yet
  *   budget / aborted   the run stops (`budget` / `interrupted`); the story stays in its phase
@@ -22,11 +25,13 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { matchesAny } from "../lib/glob.ts";
+import { costOf, resolvePrice, totalTokens } from "../lib/metrics.ts";
+import type { Price, PriceTable } from "../lib/metrics.ts";
 import { schemaErrors } from "../lib/json-schema.ts";
 import type { OrchestratorConfig } from "./config.ts";
 import { siblingFindings } from "./decide.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
-import type { FailureKind, HarnessAdapter, StepReply, StepRequest, StepUsage } from "./harness/types.ts";
+import type { FailureKind, HarnessAdapter, ModelChoice, StepReply, StepRequest, StepUsage } from "./harness/types.ts";
 import {
   chooseDiff, continuePrompt, decidedAnswers, DIFF_EXCLUDES, implementPrompt, isFullPrompt, loadRules, MAX_DIFF, retryPrompt, reviewPrompt, sayOf,
 } from "./prompts.ts";
@@ -34,7 +39,7 @@ import type { PreviousFinding, PromptFacts } from "./prompts.ts";
 import { lastReview } from "./reviews.ts";
 import { IMPLEMENT_SCHEMA, REVIEW_SCHEMA } from "./schemas.ts";
 import type { Store } from "./store.ts";
-import type { Finding, ImplementOutput, ReviewerName, ReviewOutput, RunState, StepName, StepRecord, StoryRun, WorkOrder } from "./types.ts";
+import type { Finding, HarnessName, ImplementOutput, ReviewerName, ReviewOutput, RunState, StepName, StepRecord, StoryRun, WorkOrder } from "./types.ts";
 
 type Obj = Record<string, unknown>;
 const isObject = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -146,6 +151,35 @@ export function previousFindings(story: Pick<StoryRun, "reviews" | "accepted">, 
 export const backoffMs = (k: number): number => 2 ** k * MINUTE;
 
 // --------------------------------------------------------------------------
+// Prices and times
+// --------------------------------------------------------------------------
+/** The price of the model a step names (`provider/model` for OpenCode), or null. */
+export function priceOfChoice(choice: ModelChoice, harness: HarnessName, prices: PriceTable): Price | null {
+  const slash = harness === "opencode" ? choice.model.indexOf("/") : -1;
+  return slash > 0
+    ? resolvePrice(prices, choice.model.slice(slash + 1), choice.model.slice(0, slash)).price
+    : resolvePrice(prices, choice.model, "anthropic").price;
+}
+
+/**
+ * The cost of one reply where the harness names none, or 0 for tokens it used (OpenCode with a subscription): from the
+ * price of the step's model. Without a model or a price the reply stays as it is.
+ */
+function withCost(usage: StepUsage, choice: ModelChoice | null, harness: HarnessName, prices: PriceTable): StepUsage {
+  if (!choice || (usage.costUsd !== null && usage.costUsd !== 0)) return usage;
+  const tokens = { input: usage.input, output: usage.output, reasoning: 0, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite, cacheWrite1h: 0 };
+  if (totalTokens(tokens) === 0) return usage;
+  const costUsd = costOf(tokens, priceOfChoice(choice, harness, prices));
+  return costUsd === null ? usage : { ...usage, costUsd };
+}
+
+/** `2026-12-15 14:30` in the time of this machine. */
+export function localTime(date: Date): string {
+  const two = (n: number): string => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+}
+
+// --------------------------------------------------------------------------
 // What a prompt is made from, read in the worktree
 // --------------------------------------------------------------------------
 type Gathered = { ok: true; facts: PromptFacts } | { ok: false; detail: string };
@@ -253,6 +287,8 @@ export interface StepDeps {
   config: OrchestratorConfig;
   now: () => Date;
   signal: AbortSignal;
+  /** The project's `metrics.prices`; the built-in list applies where they name nothing. */
+  prices?: PriceTable;
   /** Ctrl+C once: the step in hand ends, but nothing new starts – a wait ends at once. */
   drain?: AbortSignal;
   /** Waits for a rate limit or a provider that is down; ends at once when the signal fires. Default: a timer. */
@@ -369,8 +405,12 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
   let firstPrompt = "";
   let crashes = 0;
   let invalid = 0;
+  /** The short waits, which count against `rateLimitWaitMinutes`, and the waits for a usage limit, which do not. */
   let waitedMs = 0;
+  let usageWaitedMs = 0;
   let backoffs = 0;
+  /** A usage limit was waited for and no call has succeeded since. */
+  let afterUsageWait = false;
   let headBefore: string | null = null;
 
   const previous: PreviousFinding[] = isImplement ? [] : previousFindings(story, step as ReviewerName).map((finding) => ({ finding, says: sayOf(job.resolved, finding) }));
@@ -385,6 +425,7 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
       model: model?.model ?? null,
       startedAt: startedAt.toISOString(),
       ms: Math.max(0, now().getTime() - startedAt.getTime()),
+      ...(waitedMs + usageWaitedMs > 0 ? { waitedMs: Math.round(waitedMs + usageWaitedMs) } : {}),
       usage,
       result,
     };
@@ -455,6 +496,24 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
     return { committed };
   };
 
+  /**
+   * Waits for the reset of a usage limit, against the clock and in slices: one long timer runs wrong after the machine
+   * slept. A clock that is set back ends it too, once the slices add up to the whole wait.
+   */
+  const waitForReset = async (until: number, ms: number): Promise<void> => {
+    const stopped = AbortSignal.any([signal, drain]);
+    const from = now().getTime();
+    let slept = 0;
+    while (!stopped.aborted && slept < ms) {
+      const rest = until - now().getTime();
+      if (rest <= 0) break;
+      const slice = Math.min(MINUTE, rest, ms - slept);
+      await sleep(slice, stopped);
+      slept += slice;
+    }
+    usageWaitedMs += Math.max(slept, now().getTime() - from);
+  };
+
   for (;;) {
     if (signal.aborted) {
       afterReview();
@@ -471,7 +530,7 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
     } catch (error) {
       reply = { ok: false, session, failure: "crash", detail: `the adapter threw: ${error instanceof Error ? error.message : String(error)}`, retryAfterMs: null, usage: NO_USAGE };
     }
-    usage = addUsage(usage, reply.usage);
+    usage = addUsage(usage, withCost(reply.usage, model, harness, deps.prices ?? {}));
     const attempt: Attempt = { prompt: attempts.length ? prompt : "", reply, errors: [] };
     attempts.push(attempt);
 
@@ -497,27 +556,60 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
           return stop("interrupted", `the run was interrupted: ${what}`);
         }
         const left = limits.rateLimitWaitMinutes * MINUTE - waitedMs;
-        const wait = reply.retryAfterMs ?? backoffMs(backoffs);
-        if (left <= 0 || (reply.retryAfterMs !== null && reply.retryAfterMs > left)) {
-          afterReview();
-          return stop("harness-unavailable", `${what}: waited ${Math.round(waitedMs / MINUTE)} min of ${limits.rateLimitWaitMinutes}, and the harness still says ${failure === "rate-limit" ? "wait" : reply.detail}${reply.retryAfterMs !== null ? `${failure === "rate-limit" ? "" : " – wait"} ${Math.ceil(reply.retryAfterMs / MINUTE)} min` : ""}`);
+        // A `Retry-After: 0` is no hint: taken at its word, the waits would never add up to the limit.
+        const hint = reply.retryAfterMs !== null && reply.retryAfterMs > 0 ? reply.retryAfterMs : null;
+        if (failure === "rate-limit" && hint !== null && hint > left) {
+          const ms = hint;
+          const until = now().getTime() + ms;
+          const at = localTime(new Date(until));
+          const max = limits.usageLimitWaitMinutes;
+          const refused = max === 0 ? "limits.usageLimitWaitMinutes is 0"
+            : ms > max * MINUTE ? `that is longer than limits.usageLimitWaitMinutes (${max}) allows`
+            : afterUsageWait ? "it is back right after the wait for it"
+            : null;
+          if (refused) {
+            afterReview();
+            return stop("harness-unavailable", `usage limit until ${at}: ${refused} – go on after that with \`kataster run resume\` (${reply.detail})`);
+          }
+          store.log({ type: "usage-limit", story: story.id, step, until: new Date(until).toISOString() });
+          deps.say?.(`${story.id}: usage limit reached – waiting until ${at}`);
+          await waitForReset(until, ms);
+          afterUsageWait = true;
+        } else {
+          const wait = hint ?? backoffMs(backoffs);
+          if (left <= 0 || (hint !== null && hint > left)) {
+            afterReview();
+            return stop("harness-unavailable", `${what}: waited ${Math.round(waitedMs / MINUTE)} min of ${limits.rateLimitWaitMinutes}, and the harness still says ${failure === "rate-limit" ? "wait" : reply.detail}${hint !== null ? `${failure === "rate-limit" ? "" : " – wait"} ${Math.ceil(hint / MINUTE)} min` : ""}`);
+          }
+          const ms = Math.min(wait, left);
+          if (hint === null) backoffs += 1;
+          waitedMs += ms;
+          store.log({ type: failure, story: story.id, step, waitMs: ms, waitedMs, detail: reply.detail });
+          deps.say?.(`${story.id}: ${what} – waiting ${Math.ceil(ms / MINUTE)} min (${reply.detail})`);
+          await sleep(ms, AbortSignal.any([signal, drain]));
         }
-        const ms = Math.min(wait, left);
-        if (reply.retryAfterMs === null) backoffs += 1;
-        waitedMs += ms;
-        store.log({ type: failure, story: story.id, step, waitMs: ms, waitedMs, detail: reply.detail });
-        deps.say?.(`${story.id}: ${what} – waiting ${Math.ceil(ms / MINUTE)} min (${reply.detail})`);
-        await sleep(ms, AbortSignal.any([signal, drain]));
-        if (drain.aborted) {
+        if (signal.aborted || drain.aborted) {
           afterReview();
           return stop("interrupted", `the run was interrupted while waiting: ${what}`);
         }
-        if (failure === "unavailable" && reply.session !== null) {
-          session = reply.session;
-          prompt = continuePrompt();
-          // Should that session be gone, a new one has to know that there is work in the tree.
-          if (isImplement && order.kind === "build") order = { kind: "resume" };
+        if (failure === "unavailable") {
+          if (reply.session !== null) {
+            session = reply.session;
+            prompt = continuePrompt();
+            // Should that session be gone, a new one has to know that there is work in the tree.
+            if (isImplement && order.kind === "build") order = { kind: "resume" };
+          }
+          continue;
         }
+        // After a rate limit, a call that reached a session may have left half its work: a new session with the full
+        // prompt, as after `resume`. Without one the same prompt goes out again.
+        if (reply.session === null) continue;
+        afterReview();
+        session = null;
+        if (isImplement && order.kind === "build") order = { kind: "resume" };
+        const again = build(true);
+        if (!again.ok) return await rebuildFailed(again.detail);
+        prompt = again.prompt;
         continue;
       }
       if (failure === "session-not-found" && session !== null) {
@@ -542,6 +634,7 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
     }
 
     session = reply.session;
+    afterUsageWait = false;
     for (const d of reply.denials) denials.add(d);
     const checked = checkOutput(step, reply.output, isImplement ? { order, story: story.id } : { story: story.id, previousIds: previous.map((p) => p.finding.id) });
     attempt.errors = checked.errors;

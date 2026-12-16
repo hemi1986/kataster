@@ -30,6 +30,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "../lib/args.ts";
+import { loadPrices, type PriceTable } from "../lib/metrics.ts";
 import { ADOPT_STATE_FILE, runningRun, STATE_FILE } from "../lib/lease.ts";
 import { applyAnswers, runWithOpenQuestions } from "./answers.ts";
 import { loadOrchestratorConfig, type OrchestratorConfig } from "./config.ts";
@@ -43,6 +44,7 @@ import { driverAlive, listRuns, openStore, readDriver, takeDriver, type Store, t
 import { questionsDocPath } from "./questions.ts";
 import { rehearse, renderPlan, renderRehearsal } from "./rehearsal.ts";
 import { resumeRun, retryStory, type ResumeOptions, type Resumed } from "./resume.ts";
+import { localTime, priceOfChoice } from "./step.ts";
 import type { HarnessName, RunState } from "./types.ts";
 import { probeRehearsal } from "./worktree.ts";
 
@@ -104,8 +106,25 @@ const versionAtLeast = (version: string, min: readonly [number, number]): boolea
   return major > min[0] || (major === min[0] && minor >= min[1]);
 };
 
+/**
+ * With a cost budget: the OpenCode steps whose cost cannot be computed. OpenCode reports 0 with a subscription, and then
+ * the budget would count nothing for them.
+ */
+export function unpricedWarning(config: OrchestratorConfig, budgetUsd: number | null, prices: PriceTable): string | null {
+  if (budgetUsd === null || config.harness !== "opencode") return null;
+  const unpriced = Object.entries(config.steps).flatMap(([step, choice]) => {
+    if (!choice.opencode) return [`${step} (names no model)`];
+    return priceOfChoice(choice.opencode, "opencode", prices) ? [] : [`${step} (${choice.opencode.model})`];
+  });
+  if (!unpriced.length) return null;
+  return `the budget of ${budgetUsd} USD may not count these steps, no price is known for them: ${unpriced.join(", ")} – name the model in orchestrator.steps and its price in metrics.prices`;
+}
+
 /** Everything that keeps a run from starting (`error`) or is worth knowing (`warning`), without a model call. */
-export async function preflight(root: string, profile: Record<string, unknown>, adapter: HarnessAdapter | null, configErrors: string[]): Promise<PreflightIssue[]> {
+export async function preflight(
+  root: string, profile: Record<string, unknown>, adapter: HarnessAdapter | null, configErrors: string[],
+  budget?: { config: OrchestratorConfig; usd: number | null },
+): Promise<PreflightIssue[]> {
   const issues: PreflightIssue[] = [];
   const error = (message: string): void => void issues.push({ level: "error", message });
   const warning = (message: string): void => void issues.push({ level: "warning", message });
@@ -159,6 +178,9 @@ export async function preflight(root: string, profile: Record<string, unknown>, 
   }
   if (!hasCommand && !hasScript) warning("no lint, typecheck or test command is configured (commands in .claude/project.json) – the verify gate checks nothing");
 
+  const unpriced = budget ? unpricedWarning(budget.config, budget.usd, loadPrices(root).prices) : null;
+  if (unpriced) warning(unpriced);
+
   if (adapter) issues.push(...(await adapter.preflight(root)));
   return issues;
 }
@@ -174,6 +196,24 @@ function report(issues: PreflightIssue[]): boolean {
 const minutes = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
 const tokens = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
+/** When the usage limit a run waited for last resets, as long as that is still ahead; else null. */
+function usageLimitUntil(run: string): Date | null {
+  let log: string;
+  try {
+    log = readFileSync(join(openStore(ROOT, run).dir, "log.jsonl"), "utf8");
+  } catch {
+    return null;
+  }
+  const last = log.split("\n").filter((l) => l.includes('"usage-limit"')).at(-1);
+  if (!last) return null;
+  try {
+    const until = new Date((JSON.parse(last) as { until?: string }).until ?? "");
+    return until.getTime() > Date.now() ? until : null;
+  } catch {
+    return null;
+  }
+}
+
 function statusCommand(json: boolean): number {
   const run = listRuns(ROOT)[0];
   if (!run) {
@@ -188,11 +228,13 @@ function statusCommand(json: boolean): number {
     tokens: s.steps.reduce((sum, st) => sum + (st.usage ? st.usage.input + st.usage.output + st.usage.cacheRead + st.usage.cacheWrite : 0), 0),
     reason: s.blocked ? `${s.blocked.kind}: ${s.blocked.detail}` : "",
   }));
+  const limit = usageLimitUntil(run.run);
   if (json) {
-    say(JSON.stringify({ run: run.run, status: run.status, branch: run.integrationBranch, stop: run.stop, pr: run.pr, stories: rows }, null, 2));
+    say(JSON.stringify({ run: run.run, status: run.status, branch: run.integrationBranch, stop: run.stop, pr: run.pr, usageLimitUntil: limit?.toISOString() ?? null, stories: rows }, null, 2));
     return 0;
   }
   say(`Run ${run.run} on ${run.integrationBranch} – ${run.status}${run.stop ? ` (${run.stop.reason}: ${run.stop.detail})` : ""}`);
+  if (limit) say(`Usage limit: resets at ${localTime(limit)}`);
   if (!rows.length) return 0;
   const cells = [["Story", "Phase", "Rounds", "Time", "Tokens", "Reason"], ...rows.map((r) => [r.story, r.phase, String(r.rounds), minutes(r.ms), tokens(r.tokens), r.reason])];
   const width = cells[0].map((_, i) => Math.max(...cells.map((c) => c[i].length)));
@@ -313,7 +355,7 @@ async function answersCommand(argv: string[]): Promise<number> {
   const loaded = loadOrchestratorConfig(profile);
   const config: OrchestratorConfig = { ...loaded.config, harness: run.harness };
   const adapter = adapterFor(config.harness, config);
-  if (report(await preflight(ROOT, profile, adapter, loaded.errors))) return 1;
+  if (report(await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? run.limits.budgetUsd }))) return 1;
 
   return asDriver(adapter, async () => {
     const answered = applyAnswers({ root: ROOT, config, profile, now: () => new Date(), run, budgetUsd });
@@ -348,7 +390,7 @@ async function goOn(run: RunState, budgetUsd: number | undefined, prepare: (opti
   // Harness, limits and `finish` are the run's (the last two are in its state), not the configuration's of today.
   const config: OrchestratorConfig = { ...loaded.config, harness: run.harness, finish: run.finish ?? loaded.config.finish };
   const adapter = adapterFor(config.harness, config);
-  if (report(await preflight(ROOT, profile, adapter, loaded.errors))) return 1;
+  if (report(await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? run.limits.budgetUsd }))) return 1;
 
   return asDriver(adapter, async () => {
     // Read again: what the driver before this one still wrote counts.
@@ -445,7 +487,7 @@ export async function main(argv: string[]): Promise<number> {
   if (args.flags.has("--no-push")) config.finish.push = false;
   const adapter = adapterFor(config.harness, config);
 
-  const issues = await preflight(ROOT, profile, adapter, loaded.errors);
+  const issues = await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? config.limits.budgetUsd });
   const failed = report(issues);
   if (failed) return 1;
   if (args.flags.has("--check")) {

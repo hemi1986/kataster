@@ -22,7 +22,7 @@
  * gate that uses `spawnSync` can fail because of it – while draining, such a failure is no event and the story stays
  * in its phase. `resume` and `retry` (`resume.ts`) prepare a run and start this loop again.
  *
- * Not yet (later tasks): the limits' details (T13b), metrics (T14), parallelism and the scheduler (T16).
+ * Not yet (later tasks): metrics (T14), parallelism and the scheduler (T16).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -36,6 +36,7 @@ import { writeQuestions } from "./questions.ts";
 import { nextRound, recordReview, writeReviews } from "./reviews.ts";
 import { resetFlakyLog, runGates, runVerify } from "./gates.ts";
 import type { FlakyEntry } from "../lib/flaky.ts";
+import { loadPrices } from "../lib/metrics.ts";
 import type { HarnessAdapter } from "./harness/types.ts";
 import { runStep, settle, type StepDone } from "./step.ts";
 import type { Store } from "./store.ts";
@@ -167,6 +168,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   const say = deps.say ?? ((line: string): void => void process.stdout.write(`${line}\n`));
   const iso = (): string => now().toISOString();
   const profile = readProfile(root);
+  const { prices } = loadPrices(root);
   const backlog = profile.backlog;
   const noTracker = backlog !== null && typeof backlog === "object" && (backlog as Obj).provider === "jira";
   const commitReviews = (profile.artifacts as Obj | undefined)?.commitReviews !== false;
@@ -253,7 +255,9 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
    * due again although the acceptance tester ran after it, and what the builder said to its findings must not be lost.
    */
   const resolvedOf = (story: StoryRun, agent: StepRecord["step"]): ImplementOutput["resolved"] => {
-    const lastReview = Math.max(0, ...story.steps.filter((s) => s.step === agent).map((s) => s.n));
+    // Only a step with a verdict is a review: one that was stopped or failed has answered none of the findings.
+    const reviews = story.steps.filter((s) => s.step === agent && ["pass", "fix", "block"].includes(s.result));
+    const lastReview = Math.max(0, ...reviews.map((s) => s.n));
     const byId = new Map<string, ImplementOutput["resolved"][number]>();
     for (const pass of readyPasses(story).filter((s) => s.n > lastReview)) {
       for (const r of builderOutput(story, pass.n)?.resolved ?? []) byId.set(r.id, r);
@@ -311,7 +315,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     const run = read();
     const story = run.stories[id];
     const env = stepEnv(run.run, id, story.slot);
-    const deps2 = { adapter, store, config, now, signal, drain, say, sleep: deps.sleep };
+    const deps2 = { adapter, store, config, now, signal, drain, say, sleep: deps.sleep, prices };
 
     switch (story.phase) {
       case "planned": {

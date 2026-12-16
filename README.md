@@ -580,7 +580,7 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
 `kataster run` is the marathon without a model steering it: a program in your terminal picks the stories, makes a
 worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
 Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
-it is built in tasks, and this is what runs today (T01–T13, apart from what is named below):
+it is built in tasks, and this is what runs today (T01–T13b, apart from what is named below):
 
 ```bash
 kataster run --check                # the checks before a run, no model call
@@ -595,7 +595,17 @@ kataster run retry ST-001           # try a blocked story again without an answe
 
 - **One story at a time, one harness per run.** `--harness opencode` (the default) or `--harness claude`, also
   `orchestrator.harness` in `.claude/project.json`. `--parallel` above 1 (T16) is named when asked for and does
-  nothing yet. What a rate limit that is longer than the run waits for and a budget without prices do is T13b.
+  nothing yet.
+- **Rate limits and usage limits.** A rate limit is waited out (the harness's hint, else 1, 2, 4 … minutes) up to
+  `orchestrator.limits.rateLimitWaitMinutes` (60) in all. A limit whose reset is further away than that is a subscription's
+  usage limit: the run waits until the reset, up to `usageLimitWaitMinutes` (330; `0` never waits), says so in the terminal
+  and in `run status`, and Ctrl+C ends the wait at once. A later reset, or a limit that is back right after the wait, stops
+  the run with the reset time – go on with `kataster run resume`. After either limit a step that had reached a session
+  starts in a new one with the full prompt: the builder finds its work in the worktree, a review begins again.
+- **Cost and budget.** `--budget-usd` (`limits.budgetUsd`) is checked before a new story starts, not between the steps of
+  one. Where the harness reports no cost, or 0 for tokens it used (OpenCode with a subscription), the cost is computed
+  from `metrics.prices` or the built-in Claude list, for the model `orchestrator.steps` names. A step without a named model
+  or a price does not count; `--check` warns about those when a budget is set.
 - **With Claude Code** a step is one `claude -p` process (`--output-format stream-json --json-schema`, the prompt on stdin).
   `--check` tells you what is missing: Claude Code 2.1.259 or newer; the three agents in `.claude/agents`, the two
   reviewers with `StructuredOutput` in their `tools:` list (`kataster upgrade` brings it – without it `--json-schema` gives
