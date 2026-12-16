@@ -574,11 +574,19 @@ kataster run status [--json]        # the latest run: story, phase, rounds, time
 
 - **One story at a time, OpenCode only.** `--parallel` above 1 (T16), `--harness claude` (T10), `resume`, `answers` and
   `retry` (T12, T13) are named when asked for and do nothing yet.
-- **Fast lane only.** A story of the `fast` lane (`chore`/`task` with `risk: low`) goes from `ready` to `done` on the
-  integration branch `marathon/<date>`: worktree, builder step, the five gates (protected paths, committed, spec
-  unchanged, criteria, verify), rebase, gates again, `git merge --no-ff`, bookkeeping (`done`, backlog, repository map)
-  in the commit `ST-NNN: done`. Stories of the `light` and `full` lane are skipped with a line – they need the reviews
-  of T09. A builder that reports a risk the lane did not cover raises the lane and the story is blocked for the same reason.
+- **Every lane.** A story goes from `ready` to `done` on the integration branch `marathon/<date>`: worktree, builder
+  step, the five gates (protected paths, committed, spec unchanged, criteria, verify), the reviews of its lane, rebase,
+  gates again, `git merge --no-ff`, bookkeeping (`done`, backlog, repository map) in the commit `ST-NNN: done`. The
+  `fast` lane (`chore`/`task` with `risk: low`) has no review; `light` has the code reviewer, `full` the code reviewer
+  and then the acceptance tester, each in a new session. A builder that reports a risk the lane did not cover raises
+  the lane to `full`.
+- **Reviews are JSON.** A reviewer answers with one JSON object (`code-reviewer` and `acceptance-tester` write no file
+  in this mode); the orchestrator numbers the findings (`CR-1`, `AT-1`, …), decides what follows (`decideReview`: fix
+  pass, merge, or blocked) and renders `docs/reviews/ST-NNN-code-review.md` / `-acceptance.md` in the table form of
+  the marathon from its own state – committed as `ST-NNN: review round <n>` (only written with
+  `artifacts.commitReviews: false`) and rendered again before the merge. A re-review gets the whole diff, the
+  earlier findings with what the builder said, and – when the branch was neither rebased nor merged since – what
+  changed since the reviewer's last review.
 - **The base is checked first.** Before the first story the integration worktree is set up like a story's and `verify.ts`
   runs there. A red base (or a failing install) ends the run at once – no story, no model call, exit 1 – because every
   story would inherit the failure. Fix the base and start again. `--check` and `--dry-run` do not do this.

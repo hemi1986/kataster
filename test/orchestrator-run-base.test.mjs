@@ -55,7 +55,7 @@ test("--check and --dry-run say that they do not verify the base", () => {
 });
 
 test("a run without a startable story verifies nothing", async () => {
-  for (const stories of [[], [["ST-001", "extract-helper", { risk: "medium" }]]]) {
+  for (const stories of [[], [["ST-001", "extract-helper", { dependsOn: ["ST-009"] }]]]) {
     const p = project({ check: true, stories });
     const r = await launch(p, []);
     assert.equal(r.result.status, "finished");

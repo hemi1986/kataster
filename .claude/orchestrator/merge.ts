@@ -7,7 +7,8 @@
  *   3. merge     `git merge --no-ff` in the integration worktree; the tree must equal the story branch's tree
  *   4. books     status `done`, the backlog, the repo map, the checks – one commit `ST-NNN: done`
  *
- * What is not here yet: the review files (T09) and the conflict round (T11) – a conflict is reported with its files,
+ * Before the first step the review files are rendered again from the run's state (`reviews.ts`) and committed when they
+ * differ. What is not here yet: the conflict round (T11) – a conflict is reported with its files,
  * the branch is left as it was, and the driver blocks the story. Nothing here repairs a red integration branch: a
  * merge whose tree differs or a bookkeeping call that fails is `integration-red`, and the run stops.
  *
@@ -18,6 +19,7 @@ import { join } from "node:path";
 import { appendFlaky, type FlakyEntry } from "../lib/flaky.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import { FLAKY_LOG, runGates } from "./gates.ts";
+import { writeReviews } from "./reviews.ts";
 import type { CriterionEvidence, GateReport, RunState, StoryRun } from "./types.ts";
 
 export type MergeOutcome =
@@ -55,6 +57,8 @@ export interface MergeContext {
   e2e: boolean;
   /** `--no-tracker` for `story-status.ts`: the tracker is Jira, which the orchestrator does not write to. */
   noTracker: boolean;
+  /** `artifacts.commitReviews`: the review files are committed (default); `false`: only written, git ignores them. */
+  commitReviews: boolean;
   /** Lines of the check of the base that no story has logged yet – the first merge takes them along (5.8). */
   baseFlaky: FlakyEntry[];
   signal: AbortSignal;
@@ -159,6 +163,12 @@ function integrate(ctx: MergeContext, gates: GateReport): MergeOutcome {
 export async function mergeStory(ctx: MergeContext): Promise<MergeResult> {
   const started = Date.now();
   const done = (outcome: MergeOutcome, gates: GateReport | null): MergeResult => ({ outcome, gates, ms: Math.max(0, Date.now() - started) });
+
+  // The review files are a view of the run's state: render them again and commit what differs (5.8, step 1).
+  if (ctx.story.reviews.length) {
+    const written = writeReviews(ctx.worktree, ctx.story, { base: ctx.run.integrationBranch, commit: ctx.commitReviews, message: `${ctx.story.id}: review round ${Math.max(...ctx.story.reviews.map((r) => r.round))}` });
+    if (!written.ok) return done({ kind: "failed", detail: written.detail }, null);
+  }
 
   const updated = update(ctx);
   if (updated) return done(updated, null);

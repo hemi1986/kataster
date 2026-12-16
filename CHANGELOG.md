@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**Orchestrator, step 9 of 18 (T09 of `docs/plans/deterministic-orchestrator.md`): reviews as JSON.**
+
+- `kataster run` builds stories of every lane. The lane's reviewers run one after the other, each in a new session, and answer
+  with JSON; code decides what follows (`decideReview`): merge, a fix round, or the story waits for the user. Stories of the
+  light and the full lane are no longer skipped.
+- `orchestrator/reviews.ts`: findings get an ID per story (`CR-n`, `AT-n`), an old one that is `still-open` is taken over, and
+  `docs/reviews/ST-NNN-code-review.md` and `-acceptance.md` are rendered from the run's state, committed as `ST-NNN: review
+  round <n>` and rendered again at the merge. With `artifacts.commitReviews: false` they are only written.
+- A re-review sees the whole diff and, behind the old findings, what changed since the last review – not after a rebase, with
+  a merge commit in between, or when that part is too long.
+- A review step that fails puts the reviewers of the round back, so a retry judges all of them together.
+- The agent files of `code-reviewer` and `acceptance-tester` end with a section `## Structured output` in both harnesses; it
+  applies only when the task asks for JSON. Nothing else in them changed.
+
 **Orchestrator, fix found in the first real OpenCode run: the preflight waits for the agents.**
 
 - `kataster run --check` (and the start of every run) reported `OpenCode agent story-builder is missing … run kataster

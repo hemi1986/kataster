@@ -114,27 +114,3 @@ test("output that is not valid twice blocks the story with invalid-output", asyn
   assert.equal(r.state.stories["ST-001"].blocked.kind, "invalid-output");
   assert.equal(r.adapter.calls.length, 2, "exactly one retry");
 });
-
-// --------------------------------------------------------------------------
-// Lanes this version does not build
-// --------------------------------------------------------------------------
-test("a story of the light or the full lane is skipped with a line, and no step is started for it", async () => {
-  const p = project({ stories: [["ST-001", "extract-helper", { risk: "medium" }]] });
-  const r = await launch(p, []);
-  assert.ok(r.lines.some((l) => /ST-001: skipped – lane light: needs reviews \(T09\)/.test(l)), r.lines.join("\n"));
-  assert.deepEqual(r.state.stories, {});
-  assert.equal(r.result.status, "finished");
-  assert.equal(r.result.stop.reason, "nothing-left");
-  assert.equal(r.adapter.calls.length, 0);
-});
-
-test("a builder that reports a risk raises the lane, and the story waits for the reviews of T09 as blocked", async () => {
-  const p = project();
-  const r = await launch(p, [builds({ riskFound: "the helper is used by the payment path" })]);
-  const story = r.state.stories["ST-001"];
-  assert.equal(story.lane, "full");
-  assert.equal(story.phase, "blocked");
-  assert.equal(story.blocked.kind, "step-failed");
-  assert.match(story.blocked.detail, /needs reviews \(T09\)/);
-  assert.deepEqual(subjects(p.dir, BRANCH), ["base"]);
-});

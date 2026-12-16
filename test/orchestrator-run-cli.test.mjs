@@ -54,12 +54,13 @@ test("kataster run --check warns about uncommitted stories and a missing check c
   assert.match(r.stderr, /warning: no lint, typecheck or test command is configured/);
 });
 
-test("kataster run --dry-run lists the order, the lane and what is not built yet", () => {
+test("kataster run --dry-run lists the order and the lane of every story", () => {
   const p = project({ stories: [["ST-001", "extract-helper", {}], ["ST-002", "check-stock", { risk: "medium" }], ["ST-003", "use-helper", { dependsOn: ["ST-001"] }]] });
   const r = run(p, ["--dry-run"]);
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
   assert.match(r.stdout, /1\. ST-001 {2}extract helper {2}\[chore, lane fast\]/);
-  assert.match(r.stdout, /ST-002 .*lane light.*skipped.*needs reviews \(T09\)/);
+  assert.match(r.stdout, /ST-002 {2}check stock {2}\[chore, lane light\]/);
+  assert.doesNotMatch(r.stdout, /skipped|needs reviews/);
   assert.match(r.stdout, /ST-003 .*waits for ST-001/);
   assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "", "a dry run creates nothing");
 });

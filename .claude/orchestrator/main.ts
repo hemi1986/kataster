@@ -194,10 +194,9 @@ function dryRun(entries: BacklogEntry[], only: string[] | null): void {
   let n = 0;
   for (const e of entries) {
     if (only && !only.includes(e.id)) continue;
-    const lane = e.lane === "fast" ? "" : `  – skipped: lane ${e.lane}, needs reviews (T09)`;
     const waits = e.openDeps.length ? `  – waits for ${e.openDeps.join(", ")}` : "";
     n += 1;
-    say(`  ${n}. ${e.id}  ${e.title}  [${e.type}, lane ${e.lane}]  touches: ${e.touches.length ? e.touches.join(", ") : "(not stated)"}${lane}${waits}`);
+    say(`  ${n}. ${e.id}  ${e.title}  [${e.type}, lane ${e.lane}]  touches: ${e.touches.length ? e.touches.join(", ") : "(not stated)"}${waits}`);
   }
   if (!n) say("  (no ready story)");
   say("Conflict keys come with the scheduler (T16); this version builds one story at a time.");

@@ -4,7 +4,7 @@
  * say, and returns either a result the driver turns into an event, or the reason the run has to stop.
  *
  * What it does not do: it applies no event (`machine.ts` does), writes no `run.json` (the caller appends the
- * `StepRecord` it returns), sets no metrics marker (T14) and renders no review file (T09). It writes the step file
+ * `StepRecord` it returns), sets no metrics marker (T14) and renders no review file (`reviews.ts` does, T09). It writes the step file
  * under `steps/` – first with the prompt, at the end with everything.
  *
  * Failure handling, in the order of the plan:
@@ -25,9 +25,10 @@ import type { OrchestratorConfig } from "./config.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import type { FailureKind, HarnessAdapter, StepReply, StepRequest, StepUsage } from "./harness/types.ts";
 import {
-  chooseDiff, DIFF_EXCLUDES, implementPrompt, isFullPrompt, loadRules, retryPrompt, reviewPrompt, sayOf,
+  chooseDiff, DIFF_EXCLUDES, implementPrompt, isFullPrompt, loadRules, MAX_DIFF, retryPrompt, reviewPrompt, sayOf,
 } from "./prompts.ts";
 import type { PreviousFinding, PromptFacts } from "./prompts.ts";
+import { lastReview } from "./reviews.ts";
 import { IMPLEMENT_SCHEMA, REVIEW_SCHEMA } from "./schemas.ts";
 import type { Store } from "./store.ts";
 import type { Finding, ImplementOutput, ReviewerName, ReviewOutput, RunState, StepName, StepRecord, StoryRun, WorkOrder } from "./types.ts";
@@ -148,7 +149,7 @@ function node(worktree: string, script: string, args: string[]): { ok: true; std
  * The facts of a full prompt. The context pack and the characterization come from processes in the worktree (E9),
  * the rest from git. The files are read for a builder, the diff for a reviewer.
  */
-export function gatherFacts(opts: { worktree: string; story: StoryRun; base: string; rules: "build" | "review"; diff: boolean }): Gathered {
+export function gatherFacts(opts: { worktree: string; story: StoryRun; base: string; rules: "build" | "review"; diff: boolean; since?: string | null }): Gathered {
   const { worktree, story, base } = opts;
   const pack = node(worktree, ".claude/skills/implement/scripts/story-context.ts", [story.id]);
   if (!pack.ok) return { ok: false, detail: `context pack: ${pack.detail}` };
@@ -180,6 +181,8 @@ export function gatherFacts(opts: { worktree: string; story: StoryRun; base: str
     diff = chooseDiff(text.stdout, stat.stdout, ["git", "diff", from, "HEAD", "--", ".", ...exclude.map((e) => `'${e}'`)].join(" "));
   }
 
+  const fixDiff = opts.diff && opts.since ? changesSince(worktree, opts.since) : undefined;
+
   return {
     ok: true,
     facts: {
@@ -193,8 +196,24 @@ export function gatherFacts(opts: { worktree: string; story: StoryRun; base: str
       log: log.stdout,
       status: status.stdout,
       diff,
+      ...(fixDiff === undefined ? {} : { fixDiff }),
     },
   };
+}
+
+/**
+ * What changed between the commit a reviewer looked at and `HEAD`, with the exceptions of the whole diff – or undefined
+ * when that is no clear answer: the commit is no ancestor of `HEAD` (a rebase), a merge commit lies between them, git
+ * fails, or the diff is longer than `MAX_DIFF`. The whole diff stays in the prompt either way.
+ */
+function changesSince(worktree: string, since: string): string | undefined {
+  if (!git(worktree, ["merge-base", "--is-ancestor", since, "HEAD"]).ok) return undefined;
+  const merges = git(worktree, ["rev-list", "--merges", `${since}..HEAD`]);
+  if (!merges.ok || lines(merges.stdout).length) return undefined;
+  const exclude = DIFF_EXCLUDES.map((d) => `:(exclude)${d}`);
+  const text = git(worktree, ["diff", since, "HEAD", "--", ".", ...exclude]);
+  if (!text.ok || text.stdout.length > MAX_DIFF) return undefined;
+  return text.stdout;
 }
 
 /** Source files `characterize.ts --story` finds without a test. A failing script is no reason to stop a step. */
@@ -246,7 +265,8 @@ export interface StepDone {
 
 export type StepResult =
   | ({ kind: "implemented"; output: ImplementOutput; session: string } & StepDone)
-  | ({ kind: "reviewed"; agent: ReviewerName; output: ReviewOutput; session: string } & StepDone)
+  /** `commit` is the `HEAD` the reviewer looked at (it goes into the `ReviewRecord`). */
+  | ({ kind: "reviewed"; agent: ReviewerName; output: ReviewOutput; session: string; commit: string } & StepDone)
   /** The story cannot go on: the event `step-failed`. */
   | ({ kind: "failed"; failure: "invalid-output" | "step-failed"; detail: string; session: string | null } & StepDone)
   /** The run has to stop; the story stays where it is. */
@@ -345,7 +365,8 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
   /** The prompt of this step for the current order and session, or the reason it could not be made. */
   const build = (full: boolean): { ok: true; prompt: string } | { ok: false; detail: string } => {
     if (isImplement && !full) return { ok: true, prompt: implementPrompt(order, story, { harness, schema, full: false }) };
-    const gathered = gatherFacts({ worktree, story, base: run.integrationBranch, rules: isImplement ? "build" : "review", diff: !isImplement });
+    const since = isImplement || !previous.length ? null : lastReview(story, step as ReviewerName)?.commit ?? null;
+    const gathered = gatherFacts({ worktree, story, base: run.integrationBranch, rules: isImplement ? "build" : "review", diff: !isImplement, since });
     if (!gathered.ok) return { ok: false, detail: gathered.detail };
     return {
       ok: true,
@@ -481,7 +502,7 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
       return failed("step-failed", "reviewer committed");
     }
     if (isImplement) return finish((checked.output as ImplementOutput).result, { kind: "implemented", output: checked.output, session: reply.session });
-    return finish((checked.output as ReviewOutput).verdict, { kind: "reviewed", agent: step as ReviewerName, output: checked.output, session: reply.session });
+    return finish((checked.output as ReviewOutput).verdict, { kind: "reviewed", agent: step as ReviewerName, output: checked.output, session: reply.session, commit: headBefore ?? "" });
   }
 }
 
