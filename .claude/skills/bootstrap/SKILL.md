@@ -57,7 +57,9 @@ aggregates with testable invariants, and the logical data model. The agent propo
 Then the architecture, in this order:
 
 1. **Shape** – the simplest architecture that meets the documented requirements. A monolith is the default;
-   anything distributed needs a cited requirement.
+   anything distributed needs a cited requirement. Ask the three questions of the architect skill, *Ask what keeps it
+   testable and affordable*; an answer that passes its three ADR criteria becomes an ADR, every other one a line in
+   `docs/engineering/conventions.md`.
 2. **Tech stack** – only now, following `.claude/skills/architect/TECH-STACK.md`. One ADR
    (`docs/adr/0001-tech-stack.md`, `status: proposed`), with the driving requirements cited from
    `docs/product/vision.md` and `docs/domain/events.yaml`. **Only the user sets `accepted`.**

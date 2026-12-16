@@ -15,7 +15,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **T09b** – findings for other stories of the feature
 - [x] **T09c** – `--dry-run` rehearses the run (#75)
 - [x] **T09d** – reviewers report findings for other stories; minors alone are a `pass`
-- [ ] **I2** – simulation and property tests, architecture questions (#75; ideas 9 and 13)
+- [x] **I2** – simulation and property tests, architecture questions (#75; ideas 9 and 13)
 - [ ] **D1** – decide with the user: may a model read the stories of a run side by side before it starts? (#75)
 - [ ] **T10** – Claude adapter
 - [ ] **T11** – conflicts, finish, push, pull request

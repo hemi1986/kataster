@@ -75,8 +75,8 @@ property tests, and `/bootstrap` never asks whether the core can be run determin
 1. `tdd/simulation.md`, at most 400 words, examples from a neutral domain (orders, bookings). It says:
    - **When:** many commands in many orders on the same state (rounds, queues, schedules, state machines), or a rule of the form
      "whatever happens, X holds". Not for a single calculation or plain CRUD: there an example says more.
-   - **Property test:** generated input, and an assertion about an invariant of the aggregate in `events.yaml`, named by its ID.
-     Never a second copy of the calculation.
+   - **Property test:** generated input, and an assertion about an invariant of the aggregate in `events.yaml`. The title names
+     the aggregate's ID and the rule (an invariant has no ID of its own). Never a second copy of the calculation.
    - **Simulation:** a seeded random source plays valid commands through the public interface until the process ends or a step
      limit is reached. It checks the invariants after every step and that the process **ends**; reaching the limit is a failure,
      because that is how a hang shows.

@@ -54,6 +54,14 @@ When the user states how something works, check `docs/` (and the code, once it e
 
 The simplest architecture that meets the documented requirements is the default. Distributed systems, separate apps or microservices each need a concrete, documented requirement as justification.
 
+### Ask what keeps it testable and affordable
+
+Ask these three; "not needed here" is a valid answer to each.
+
+1. Can the domain core run without clock, randomness, network and database, so that a whole process can be replayed in a test?
+2. Which boundaries between modules should a tool check, and from when on?
+3. How long may the checks of one change take, and what do they cost once the suite is ten times as large?
+
 ### Offer ADRs sparingly
 
 Only offer to create an ADR when all three are true:
