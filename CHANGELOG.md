@@ -4,6 +4,24 @@
 
 Over 0.15.0.
 
+**Resume, interrupt, retry (T13 of `docs/plans/deterministic-orchestrator.md`).** A `kataster run` that was cut off or
+stopped can be taken up again, and a blocked story tried again.
+
+- `kataster run resume [<run>]` goes on with a run after Ctrl+C, a crash, a `kill -9`, an expired login or a failed push.
+  It brings the worktrees back to what the state says (nothing is reset or cleaned; what is in the way is stashed), does
+  not merge a merged story again and refuses once the integration branch is merged.
+- `kataster run retry ST-NNN` tries a blocked story again. The builder is told again what it still owes, so findings are
+  not merged unfixed.
+- Ctrl+C once lets the step in hand end, twice stops it, a third time quits. A setup or merge that the Ctrl+C broke does
+  not block the story. The `kataster` command now waits for the run; before, the first Ctrl+C gave the terminal back while
+  the run went on.
+- The processes a run starts are recorded while they run; the next run ends what a killed one left behind.
+- A step that crashes or times out is tried again with the same order: only a first build becomes `resume`.
+- `protect-files` blocks a hand edit of any checkout's `.claude/state/orchestrator/`, so a builder in a worktree cannot
+  reach the run's state in the main checkout.
+- In OpenCode, `protect-files` is now asked about every file a `patch` names; before, a `patch` was not checked at all.
+- The limits' details (budget without prices, the usage limit of a subscription) became task T13b.
+
 **A provider outage blocks no story.** When the provider was down for a few minutes, `kataster run` blocked one story after
 the other as `step-failed` and ended as `nothing-left`.
 

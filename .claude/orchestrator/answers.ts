@@ -13,19 +13,18 @@
  * The loop itself is `drive` (`driver.ts`), which the caller starts with what this returns. An answer is applied once:
  * the store says so, and writing a row that is there adds nothing.
  */
-import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { classifyAnswer } from "../lib/questions-doc.ts";
 import type { OrchestratorConfig } from "./config.ts";
 import { startRun } from "./driver.ts";
-import { dirtyPaths, git, lines, why } from "./git.ts";
+import { dirtyPaths, git, why } from "./git.ts";
 import { LIMIT_BLOCKS, newStory, transition, type StoryEvent } from "./machine.ts";
 import { addOpenQuestions, norm, OPEN_QUESTIONS_FILE, questionsDocPath, readTyped, row, syncQuestions, writeQuestions, type OpenQuestionRow } from "./questions.ts";
-import { spentUsd } from "./step.ts";
+import { budgetRefusal, ensureIntegration, isMerged } from "./resume.ts";
 import { listRuns, openStore, type Store } from "./store.ts";
 import { openFindings } from "./decide.ts";
 import { type AnsweredQuestion, type OptionEffect, REVIEWERS, type RunState, type StoreQuestion, type StoryRun, type UserAnswer } from "./types.ts";
-import { defaultBranch, prepareWorktree, probeBacklog, removeWorktree } from "./worktree.ts";
+import { probeBacklog, removeWorktree } from "./worktree.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -63,6 +62,7 @@ interface Read { question: StoreQuestion; typed: string; effect: OptionEffect | 
 /** A blocked story the answers continue (`round`, `accept`) or send back to planning (`replan`). */
 interface Decision { story: StoryRun; action: OptionEffect; reads: Read[] }
 
+/** A story in one of these is half way; a `planned` one only in a run that has not ended (a red base leaves some). */
 const WORKING: readonly StoryRun["phase"][] = ["implementing", "verifying", "reviewing", "merging"];
 
 const asAnswered = (read: Read): AnsweredQuestion => ({ id: read.question.id, question: read.question.question, answer: read.answer });
@@ -74,34 +74,6 @@ const asUserAnswer = (read: Read, recorded: boolean): UserAnswer => ({
 });
 
 const rowOf = (story: string, a: UserAnswer): OpenQuestionRow => ({ story, question: a.question, askedAt: a.askedAt, answer: a.answer });
-
-/** Whether the run's integration branch is merged into the default branch, or gone. */
-function isMerged(root: string, run: RunState, profile: Obj, warnings: string[]): { ok: true; merged: boolean } | { ok: false; detail: string } {
-  const main = defaultBranch(profile);
-  const remotes = git(root, ["remote"]);
-  if (!remotes.ok) return { ok: false, detail: `git remote: ${why(remotes)}` };
-  const origin = lines(remotes.stdout).includes("origin");
-  if (origin) {
-    const fetched = git(root, ["fetch", "origin", main]);
-    if (!fetched.ok) warnings.push(`git fetch origin ${main} failed – whether the branch is merged is read from the last fetched state`);
-  }
-  const tip = git(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${run.integrationBranch}^{commit}`]);
-  if (!tip.ok) return { ok: true, merged: true };
-  const target = origin && git(root, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${main}`]).ok ? `origin/${main}` : main;
-  // A branch without a commit of its own is an ancestor of everything: it is not merged, it has nothing to merge.
-  if (tip.stdout.trim() !== run.baseCommit && git(root, ["merge-base", "--is-ancestor", tip.stdout.trim(), target]).ok) return { ok: true, merged: true };
-  // A squash or rebase merge leaves no ancestor – the pull request knows.
-  if (run.pr === null) return { ok: true, merged: false };
-  const viewed = spawnSync("gh", ["pr", "view", run.pr, "--json", "state"], { cwd: root, encoding: "utf8", env: { ...process.env, GH_PROMPT_DISABLED: "1" } });
-  if (viewed.error || viewed.status !== 0) {
-    return { ok: false, detail: `cannot tell whether ${run.pr} is merged (gh pr view): ${viewed.error?.message ?? `${viewed.stdout}${viewed.stderr}`.trim()}` };
-  }
-  try {
-    return { ok: true, merged: (JSON.parse(viewed.stdout) as { state?: unknown }).state === "MERGED" };
-  } catch {
-    return { ok: false, detail: `gh pr view printed no JSON: ${viewed.stdout.slice(0, 300)}` };
-  }
-}
 
 // --------------------------------------------------------------------------
 // Reading
@@ -243,12 +215,8 @@ interface Applying extends AnswersOptions {
 function sameRun(ctx: Applying): Answered {
   const { root, config, profile, run, store, reading } = ctx;
   const where = run.integrationWorktree;
-  if (!existsSync(where)) {
-    const added = git(root, ["worktree", "add", where, run.integrationBranch]);
-    if (!added.ok) return { ok: false, detail: `git worktree add ${where}: ${why(added)}` };
-    const prepared = prepareWorktree({ root, worktree: where, config, profile });
-    if (!prepared.ok) return { ok: false, detail: `integration worktree: ${prepared.detail}` };
-  }
+  const there = ensureIntegration(root, run, config, profile);
+  if (!there.ok) return there;
   const clean = dirtyPaths(where);
   if (!clean.ok) return { ok: false, detail: clean.detail };
   if (clean.paths.length) return { ok: false, detail: `the integration worktree ${where} is not clean: ${clean.paths.slice(0, 10).join(", ")}` };
@@ -263,9 +231,9 @@ function sameRun(ctx: Applying): Answered {
   const applied = [...reading.record, ...decisions.flatMap((d) => d.reads)];
   if (!applied.length) return ctx.out({ go: null });
   const budget = ctx.budgetUsd ?? run.limits.budgetUsd;
-  const spent = spentUsd(run);
-  if (budget !== null && spent >= budget && decisions.some((d) => d.action !== "replan")) {
-    return { ok: false, detail: `the cost budget of run ${run.run} is used up: $${spent.toFixed(2)} of $${budget.toFixed(2)} – nothing is applied. Give the whole run a higher limit: kataster run answers ${run.run} --budget-usd <n>` };
+  if (decisions.some((d) => d.action !== "replan")) {
+    const refused = budgetRefusal(run, budget, `kataster run answers ${run.run}`, "nothing is applied");
+    if (refused) return { ok: false, detail: refused };
   }
   const written = record(where, rowsByStory(now));
   if (!written.ok) return written;
@@ -394,9 +362,9 @@ function newRun(ctx: Applying): Answered {
 export function applyAnswers(options: AnswersOptions): Answered {
   const { root, run, now } = options;
   const store = openStore(root, run.run);
-  const working = Object.values(run.stories).filter((s) => WORKING.includes(s.phase));
+  const working = Object.values(run.stories).filter((s) => WORKING.includes(s.phase) || (s.phase === "planned" && run.status !== "finished"));
   if (working.length) {
-    return { ok: false, detail: `run ${run.run} is in the middle of ${working.map((s) => s.id).join(", ")} – \`kataster run resume\` comes with T13; until then the answers wait` };
+    return { ok: false, detail: `run ${run.run} is in the middle of ${working.map((s) => s.id).join(", ")} – \`kataster run resume ${run.run}\` goes on with it first, then the answers` };
   }
   const warnings: string[] = [];
   const docPath = questionsDocPath(root, run.run);

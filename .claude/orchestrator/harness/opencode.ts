@@ -21,6 +21,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { trackChild } from "../store.ts";
 import type { HarnessName } from "../types.ts";
 import type {
   FailureKind, HarnessAdapter, ModelChoice, PreflightIssue, StepReply, StepRequest, StepUsage,
@@ -198,6 +199,8 @@ interface Server {
   exited: Promise<void>;
   /** What the server printed last, for an error message. */
   tail: () => string;
+  /** Takes the server out of the driver's records once its group is gone. */
+  untrack: () => void;
 }
 
 interface Settings {
@@ -230,6 +233,7 @@ function startServer(settings: Settings, root: string, env: Record<string, strin
     detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "pipe"],
   });
+  const untrack = trackChild(proc.pid);
   let output = "";
   let listening = false;
   const exited = new Promise<void>((resolve) => { proc.once("exit", () => resolve()); proc.once("error", () => resolve()); });
@@ -237,6 +241,7 @@ function startServer(settings: Settings, root: string, env: Record<string, strin
   return new Promise<Server>((resolve, reject) => {
     const fail = (message: string) => {
       killGroup(proc, "SIGKILL");
+      untrack();
       reject(new Error(`${message}${tail() ? `: ${tail()}` : ""}`));
     };
     const timer = setTimeout(
@@ -251,14 +256,16 @@ function startServer(settings: Settings, root: string, env: Record<string, strin
       listening = true;
       clearTimeout(timer);
       const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
-      resolve({ url: m[1].replace(/\/+$/, ""), authorization, proc, exited, tail });
+      resolve({ url: m[1].replace(/\/+$/, ""), authorization, proc, exited, tail, untrack });
     };
     proc.stdout?.on("data", onData);
     proc.stderr?.on("data", onData);
-    proc.once("error", (e) => { clearTimeout(timer); reject(new Error(`cannot start ${settings.bin}: ${e.message}`)); });
+    proc.once("error", (e) => { clearTimeout(timer); untrack(); reject(new Error(`cannot start ${settings.bin}: ${e.message}`)); });
     proc.once("exit", (code, signal) => {
       if (listening) return;
       clearTimeout(timer);
+      killGroup(proc, "SIGKILL");
+      untrack();
       reject(new Error(`opencode serve ended before it listened (${signal ?? `exit ${code}`})${tail() ? `: ${tail()}` : ""}`));
     });
   });
@@ -286,6 +293,7 @@ async function stopServer(server: Server, graceMs: number): Promise<void> {
   // right after the leader's exit its group ID cannot belong to anyone else yet.
   killGroup(server.proc, "SIGKILL");
   if (timedOut) await Promise.race([server.exited, sleep(2000)]);
+  server.untrack();
   server.proc.stdout?.destroy();
   server.proc.stderr?.destroy();
 }

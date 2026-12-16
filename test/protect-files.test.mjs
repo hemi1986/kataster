@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, "..", "bin", "kataster.mjs");
@@ -189,6 +189,21 @@ test("the state of an orchestrator run is written by `kataster run`, never by ha
   assert.equal(edit(".claude/state/other.json").status, 0);
 });
 
+test("the run directory of another checkout is protected too: a builder works in a worktree and reaches the main one by path", () => {
+  const edit = (file_path) => spawnSync(process.execPath, [join(dir, ".claude", "hooks", "protect-files.ts")], {
+    input: JSON.stringify({ tool_name: "Write", tool_input: { file_path, content: "{}" }, cwd: dir }),
+    encoding: "utf8",
+  });
+  const other = join(dirname(dir), "another-checkout");
+  for (const path of [join(other, ".claude/state/orchestrator/2026-12-15/run.json"), "../another-checkout/.claude/state/orchestrator/driver.json"]) {
+    const r = edit(path);
+    assert.equal(r.status, 2, path);
+    assert.match(r.stderr, /only `kataster run` writes it/);
+  }
+  assert.equal(edit(join(other, ".claude/state/orchestrator-notes/x")).status, 0);
+  assert.equal(edit("/.claude/state/orchestrator-notes/x").status, 0);
+});
+
 test("the result of the last verify run is written by verify.ts, never by hand", () => {
   const edit = (path, tool = "Write") => spawnSync(process.execPath, [join(dir, ".claude", "hooks", "protect-files.ts")], {
     input: JSON.stringify({ tool_name: tool, tool_input: { file_path: join(dir, path), content: "{}", old_string: "a", new_string: "b", edits: [] }, cwd: dir }),
@@ -200,4 +215,29 @@ test("the result of the last verify run is written by verify.ts, never by hand",
     assert.match(r.stderr, /only `node \.claude\/skills\/implement\/scripts\/verify\.ts` writes it; a hand edit would fake a green gate/);
   }
   assert.equal(edit(".claude/state/other.json").status, 0);
+});
+
+/** The `execute.before` hook of the OpenCode plugin of the installed project; `@opencode/plugin` is a stand-in. */
+async function opencodeBefore() {
+  const stub = join(dir, "node_modules", "@opencode", "plugin");
+  mkdirSync(stub, { recursive: true });
+  writeFileSync(join(stub, "package.json"), '{ "name": "@opencode/plugin", "type": "module", "main": "index.js" }');
+  writeFileSync(join(stub, "index.js"), "export const Plugin = { define: (plugin) => plugin };\n");
+  const { default: plugin } = await import(pathToFileURL(join(dir, ".opencode", "plugins", "kataster", "index.ts")).href);
+  const hooks = {};
+  const never = { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) };
+  await plugin.setup({ location: { directory: dir }, tool: { hook: async (name, fn) => (hooks[name] = fn) }, event: { subscribe: () => never }, session: { hook: async () => {} } });
+  return (tool, input) => hooks["execute.before"]({ tool, input, sessionID: "ses_1", agent: "story-builder" });
+}
+
+test("the OpenCode plugin runs the same hook – also for every file of a `patch`, which names them in its text", async () => {
+  const before = await opencodeBefore();
+  const run = join(dirname(dir), "another-checkout", ".claude/state/orchestrator/2026-12-15/run.json");
+  const patch = (...paths) => ({ patchText: ["*** Begin Patch", ...paths.map((p) => `*** Update File: ${p}`), "*** End Patch"].join("\n") });
+  await assert.rejects(before("write", { filePath: run, content: "{}" }), /only `kataster run` writes it/);
+  await assert.rejects(before("patch", patch("src/order.ts", run)), /only `kataster run` writes it/);
+  await before("patch", patch("src/order.ts"));
+  // An accepted ADR cannot be judged without the old and new text: a patch of one passes, as before.
+  writeFileSync(adrPath, ADR, "utf8");
+  await before("patch", patch(adrPath));
 });

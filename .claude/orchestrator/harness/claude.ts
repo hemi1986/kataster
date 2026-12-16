@@ -40,6 +40,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { readJsonc } from "../../lib/jsonc.ts";
 import { matchesRule } from "../../lib/permission-rules.ts";
+import { trackChild } from "../store.ts";
 import type { HarnessName } from "../types.ts";
 import { extractJson, parseVersion, REQUIRED_AGENTS } from "./opencode.ts";
 import type { FailureKind, HarnessAdapter, PreflightIssue, StepReply, StepRequest, StepUsage } from "./types.ts";
@@ -333,6 +334,7 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
       stdio: ["pipe", "pipe", "pipe"],
     });
     running.add(proc);
+    const untrack = trackChild(proc.pid);
 
     const stream: Stream = { result: null, limit: null };
     let pending = "";
@@ -379,6 +381,7 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
     proc.stdout?.destroy();
     proc.stderr?.destroy();
     running.delete(proc);
+    untrack();
     takeLine(stream, pending);
 
     if (state.startError !== null) return failed(request.session, "crash", `cannot start ${bin}: ${state.startError.message}`);

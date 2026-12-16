@@ -295,8 +295,14 @@ export default Plugin.define({
         return;
       }
 
-      const res = await run("protect-files.ts", payload, 15_000);
-      if (res.code === 2) throw new Error(res.stderr.trim() || "Blocked by protect-files.");
+      // A `patch` names its files in the patch text: the hook is asked about each of them, under a name of its own.
+      const checks = event.tool === "patch"
+        ? toolPaths(event.tool, event.input).map((file_path) => ({ ...payload, tool_name: "Patch", tool_input: { file_path } }))
+        : [payload];
+      for (const check of checks) {
+        const res = await run("protect-files.ts", check, 15_000);
+        if (res.code === 2) throw new Error(res.stderr.trim() || "Blocked by protect-files.");
+      }
     });
 
     // ---- PostToolUse: validate-docs + code-check + project checks ----------

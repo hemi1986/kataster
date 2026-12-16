@@ -17,7 +17,12 @@
  * Questions (T12): when a story blocks and when the run ends, the store and the document of the questions are written
  * anew (`questions.ts`); `kataster run answers` (`answers.ts`) reads them and starts this loop again.
  *
- * Not yet (later tasks): `resume` and the limits' details (T13), metrics (T14), parallelism and the scheduler (T16).
+ * Interrupting (T13): `drain` (Ctrl+C once) lets the step in hand end and applies its event, then the run stops as
+ * `interrupted`; `signal` (twice) ends the children. Ctrl+C reaches the whole process group, so a setup, a merge or a
+ * gate that uses `spawnSync` can fail because of it – while draining, such a failure is no event and the story stays
+ * in its phase. `resume` and `retry` (`resume.ts`) prepare a run and start this loop again.
+ *
+ * Not yet (later tasks): the limits' details (T13b), metrics (T14), parallelism and the scheduler (T16).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,7 +37,7 @@ import { nextRound, recordReview, writeReviews } from "./reviews.ts";
 import { resetFlakyLog, runGates, runVerify } from "./gates.ts";
 import type { FlakyEntry } from "../lib/flaky.ts";
 import type { HarnessAdapter } from "./harness/types.ts";
-import { runStep, type StepDone } from "./step.ts";
+import { runStep, settle, type StepDone } from "./step.ts";
 import type { Store } from "./store.ts";
 import type { BacklogEntry, CriterionEvidence, GateReport, ImplementOutput, RunState, StepRecord, StopReason, StoryRun } from "./types.ts";
 import { createIntegration, createStoryWorktree, markStarted, type Outcome, prepareWorktree, probeBacklog, removeWorktree } from "./worktree.ts";
@@ -44,6 +49,8 @@ export interface DriverDeps {
   root: string;
   now: () => Date;
   signal: AbortSignal;
+  /** Ctrl+C once: no new step starts; the step in hand ends, its event is applied, the run stops as `interrupted`. */
+  drain?: AbortSignal;
   /** Progress lines for the person at the terminal; default: standard output. */
   say?: (line: string) => void;
   /** How a step waits (`StepDeps.sleep`); default: a timer. */
@@ -59,7 +66,7 @@ export interface RunResult {
 }
 
 /** Phases in which a story has work the driver does. `planned` counts: it has to be set up. */
-const WORK_PHASES: readonly StoryRun["phase"][] = ["planned", "implementing", "verifying", "reviewing", "merging"];
+export const WORK_PHASES: readonly StoryRun["phase"][] = ["planned", "implementing", "verifying", "reviewing", "merging"];
 
 type Obj = Record<string, unknown>;
 
@@ -155,6 +162,8 @@ function usageOf(run: RunState): { tokens: number; costUsd: number | null } {
 
 export async function drive(initial: RunState, deps: DriverDeps): Promise<RunResult> {
   const { adapter, store, config, root, now, signal } = deps;
+  const drain = deps.drain ?? new AbortController().signal;
+  const interrupted = (): boolean => signal.aborted || drain.aborted;
   const say = deps.say ?? ((line: string): void => void process.stdout.write(`${line}\n`));
   const iso = (): string => now().toISOString();
   const profile = readProfile(root);
@@ -169,6 +178,20 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   /** Why the run cannot go on; set by a step, a merge or the integration worktree, read by the loop. */
   const stopped: { halt: Halt | null } = { halt: null };
 
+  const interrupt = (detail = "the run was interrupted"): void => {
+    stopped.halt ??= { reason: "interrupted", detail };
+  };
+  /**
+   * A failure that Ctrl+C may have caused is none: it is no event, the story stays where it is. The signal has to reach
+   * its handler first (`settle`).
+   */
+  const brokenByInterrupt = async (what: string): Promise<boolean> => {
+    await settle();
+    if (!interrupted()) return false;
+    interrupt(`the run was interrupted during ${what}`);
+    return true;
+  };
+
   const read = (): RunState => {
     const state = store.read();
     if (!state) throw new Error(`the state of run ${initial.run} is gone`);
@@ -179,7 +202,12 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   const apply = (id: string, event: StoryEvent | null, extra: { record?: StepRecord; notes?: string[]; also?: (s: StoryRun) => void } = {}): StoryRun => {
     const state = store.update((st) => {
       let story = st.stories[id];
+      const before = story.phase;
       if (event) story = transition(story, event, st.limits, iso());
+      // In the same write as the event: a crash after it must not lose the count.
+      if (story.phase !== before && (story.phase === "blocked" || story.phase === "done")) {
+        st.consecutiveBlocked = story.phase === "blocked" ? st.consecutiveBlocked + 1 : 0;
+      }
       if (extra.record) story.steps.push(extra.record);
       for (const line of extra.notes ?? []) if (!story.notes.includes(line)) story.notes.push(line);
       extra.also?.(story);
@@ -249,26 +277,20 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
 
   // ---- starting a story ---------------------------------------------------
   /** The story's worktree, ready to work in, and the event `started` – or `setup-failed` with the reason. */
-  const setUp = (entry: BacklogEntry): void => {
+  const setUp = async (entry: BacklogEntry): Promise<void> => {
     const run = read();
     const env = stepEnv(run.run, entry.id, 0);
     say(`${entry.id}: ${entry.title} – setting up`);
+    const failed = async (detail: string): Promise<void> => {
+      if (!(await brokenByInterrupt(`the setup of ${entry.id}`))) apply(entry.id, { type: "setup-failed", detail });
+    };
     const made = createStoryWorktree({ root, run, story: { id: entry.id, branch: entry.branch } });
-    if (!made.ok) {
-      apply(entry.id, { type: "setup-failed", detail: made.detail });
-      return;
-    }
+    if (!made.ok) return failed(made.detail);
     const left = (detail: string): string => `${detail} (the worktree stays at ${made.worktree})`;
     const prepared = prepareWorktree({ root, worktree: made.worktree, config, profile, env });
-    if (!prepared.ok) {
-      apply(entry.id, { type: "setup-failed", detail: left(prepared.detail) });
-      return;
-    }
+    if (!prepared.ok) return failed(left(prepared.detail));
     const marked = markStarted(made.worktree, entry.id, env);
-    if (!marked.ok) {
-      apply(entry.id, { type: "setup-failed", detail: left(marked.detail) });
-      return;
-    }
+    if (!marked.ok) return failed(left(marked.detail));
     apply(entry.id, { type: "started", branch: made.branch, worktree: made.worktree, slot: 0 }, {
       notes: made.renamedTo ? [`an earlier branch '${made.branch}' had work of its own and was renamed to '${made.renamedTo}'`] : [],
     });
@@ -289,17 +311,18 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     const run = read();
     const story = run.stories[id];
     const env = stepEnv(run.run, id, story.slot);
-    const deps2 = { adapter, store, config, now, signal, say, sleep: deps.sleep };
+    const deps2 = { adapter, store, config, now, signal, drain, say, sleep: deps.sleep };
 
     switch (story.phase) {
       case "planned": {
         const probed = probeBacklog(run.integrationWorktree);
         const found = probed.ok ? probed.entries.find((e) => e.id === id) : undefined;
         if (!found) {
+          if (await brokenByInterrupt(`the setup of ${id}`)) return;
           apply(id, { type: "setup-failed", detail: probed.ok ? `${id} is not ready on ${run.integrationBranch}` : probed.detail });
           return;
         }
-        setUp(found);
+        await setUp(found);
         return;
       }
 
@@ -345,10 +368,9 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
           reuse: false,
           ownVerify: store.path(`verify-${id}.json`),
         });
-        if (signal.aborted) {
-          stopped.halt = { reason: "interrupted", detail: "the run was interrupted during the gates" };
-          return;
-        }
+        if (signal.aborted) return interrupt("the run was interrupted during the gates");
+        // `verify` runs in a group of its own and a red one is real; the gates before it use `spawnSync`.
+        if (!report.ok && report.results.at(-1)?.name !== "verify" && (await brokenByInterrupt("the gates"))) return;
         store.log({ type: "gates", story: id, n, ok: report.ok, results: report.results.map((r) => `${r.name}: ${r.ok ? "ok" : r.summary}`) });
         apply(id, { type: "gates", report }, { record: gatesRecord(story, n, report) });
         return;
@@ -420,6 +442,8 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
         };
         store.log({ type: "merge", story: id, n, outcome: merged.outcome.kind });
         const outcome = merged.outcome;
+        const broken = outcome.kind === "failed" || outcome.kind === "integration-red" || (outcome.kind === "gates" && outcome.report.results.at(-1)?.name !== "verify");
+        if (broken && (await brokenByInterrupt("the merge"))) return;
         switch (outcome.kind) {
           case "merged": {
             baseFlaky = [];
@@ -446,8 +470,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
             stopped.halt = { reason: "integration-red", detail: outcome.detail };
             return;
           case "aborted":
-            stopped.halt = { reason: "interrupted", detail: "the run was interrupted during the merge" };
-            return;
+            return interrupt("the run was interrupted during the merge");
         }
         return;
       }
@@ -471,19 +494,12 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   const runStory = async (id: string): Promise<void> => {
     for (;;) {
       if (stopped.halt) return;
-      if (signal.aborted) {
-        stopped.halt = { reason: "interrupted", detail: "the run was interrupted" };
-        return;
-      }
       const story = read().stories[id];
       if (!WORK_PHASES.includes(story.phase)) break;
+      if (interrupted()) return interrupt();
       await advance(id);
     }
     const end = read().stories[id];
-    store.update((st) => {
-      st.consecutiveBlocked = end.phase === "blocked" ? st.consecutiveBlocked + 1 : 0;
-      return st;
-    });
     say(end.phase === "done" ? `${id}: done` : `${id}: blocked (${end.blocked?.kind}) – ${end.blocked?.detail}`);
     if (end.phase === "blocked") questions();
   };
@@ -518,7 +534,9 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     // What verify.ts appended to the flaky log is the run's, not the branch's: the books write it with the first story.
     resetFlakyLog(run.integrationWorktree);
     const ms = Math.max(0, Date.now() - started);
-    if (signal.aborted) return "interrupted";
+    // A setup that Ctrl+C ended says nothing about the base (a red one removes the integration worktree).
+    if (!prepared.ok) await settle();
+    if (signal.aborted || (drain.aborted && !prepared.ok)) return "interrupted";
     store.log({ type: "base-verify", ok: r.result.ok, ms, flaky: r.flaky });
     if (r.result.ok) {
       const at = iso();
@@ -543,7 +561,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     if (baseChecked || Object.values(run.stories).some((s) => s.phase !== "planned" || s.steps.length > 0)) return true;
     baseChecked = true;
     const base = await checkBase(run);
-    if (base === "interrupted") stopped.halt = { reason: "interrupted", detail: "the run was interrupted while the base was checked" };
+    if (base === "interrupted") interrupt("the run was interrupted while the base was checked");
     if (base === "red") baseRed = true;
     return base === "green";
   };
@@ -556,20 +574,27 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
       stopped.halt = { reason: "harness-unavailable", detail: `the harness did not start: ${error instanceof Error ? error.message : String(error)}` };
     }
     while (!stopped.halt) {
+      if (interrupted()) {
+        interrupt();
+        break;
+      }
       const run = read();
       // A story that is under way (after `resume`, T13) is finished before a new one starts.
       const working = Object.values(run.stories).find((s) => WORK_PHASES.includes(s.phase));
       if (working) {
         if (!(await baseIsGood(run))) break;
+        if (interrupted()) continue;
         await runStory(working.id);
         if (stopped.halt) break;
         continue;
       }
       const picked = pickNext(run);
+      // A backlog that Ctrl+C kept from being read is not a red integration branch.
+      if (picked.red !== null && (await brokenByInterrupt("the reading of the backlog"))) break;
       const facts: StopFacts = {
         integrationRed: picked.red,
         harnessUnavailable: null,
-        interrupted: signal.aborted,
+        interrupted: interrupted(),
         usage: run.limits.budgetTokens !== null || run.limits.budgetUsd !== null ? usageOf(run) : null,
         next: picked.entry ? { id: picked.entry.id, type: picked.entry.type } : null,
       };
@@ -579,6 +604,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
         break;
       }
       if (!(await baseIsGood(run))) break;
+      if (interrupted()) continue;
       register(picked.entry);
       await runStory(picked.entry.id);
       if (stopped.halt) break;
@@ -597,7 +623,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
 
   // The finish runs only for a run that would end as `finished` and whose base was not red (T11).
   if (status === "finished" && !baseRed) {
-    const outcome = await finishRun({ root, store, config, profile, signal, now, say, stop });
+    const outcome = await finishRun({ root, store, config, profile, signal, drain, now, say, stop });
     finished = outcome.report;
     if (!outcome.ok) {
       status = "stopped";

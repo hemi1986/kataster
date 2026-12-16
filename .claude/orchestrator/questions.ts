@@ -181,7 +181,7 @@ function withoutQuestion(store: QuestionStore, run: Pick<RunState, "stories">): 
     .map((s) => {
       const after = s.blocked!.kind === "spec"
         ? "Rework it with `/review-stories`; `kataster run answers` does not resume it."
-        : "`kataster run retry` (not in this version yet) will start it again; `kataster run answers` does not.";
+        : `\`kataster run retry ${s.id}\` starts it again; \`kataster run answers\` does not.`;
       return `- ${code(s.id)} – blocked (${s.blocked!.kind}): ${oneLine(s.blocked!.detail)}. ${after}`;
     });
 }

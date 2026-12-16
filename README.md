@@ -580,7 +580,7 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
 `kataster run` is the marathon without a model steering it: a program in your terminal picks the stories, makes a
 worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
 Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
-it is built in tasks, and this is what runs today (T01–T12, apart from what is named below):
+it is built in tasks, and this is what runs today (T01–T13, apart from what is named below):
 
 ```bash
 kataster run --check                # the checks before a run, no model call
@@ -589,11 +589,13 @@ kataster run --dry-run --markdown > plan.md   # the same as a document with the 
 kataster run --stories ST-001 --no-push
 kataster run status [--json]        # the latest run: story, phase, rounds, time, tokens, reason
 kataster run answers [<run>]        # apply your answers to the run's questions and go on (--budget-usd <n>)
+kataster run resume [<run>]         # go on with a run that was cut off or has stopped (--budget-usd <n>)
+kataster run retry ST-001           # try a blocked story again without an answer (--budget-usd <n>)
 ```
 
 - **One story at a time, one harness per run.** `--harness opencode` (the default) or `--harness claude`, also
-  `orchestrator.harness` in `.claude/project.json`. `--parallel` above 1 (T16), `resume` and `retry` (T13)
-  are named when asked for and do nothing yet.
+  `orchestrator.harness` in `.claude/project.json`. `--parallel` above 1 (T16) is named when asked for and does
+  nothing yet. What a rate limit that is longer than the run waits for and a budget without prices do is T13b.
 - **With Claude Code** a step is one `claude -p` process (`--output-format stream-json --json-schema`, the prompt on stdin).
   `--check` tells you what is missing: Claude Code 2.1.259 or newer; the three agents in `.claude/agents`, the two
   reviewers with `StructuredOutput` in their `tools:` list (`kataster upgrade` brings it – without it `--json-schema` gives
@@ -629,12 +631,21 @@ kataster run answers [<run>]        # apply your answers to the run's questions 
   `**Answer:**` (`ok`, a letter, your own words or `talk`), then run `kataster run answers` in a terminal of your own
   (`answers <run>` for another run than the latest with open questions). A story goes on when every question that blocks
   it is answered; `spec` blocks are never continued (`/review-stories`), and a story blocked by a crashed step or a
-  failed setup waits for `retry`. While the pull request is open the same run goes on; once the integration branch is
+  failed setup waits for `kataster run retry ST-NNN`. While the pull request is open the same run goes on; once the integration branch is
   merged, the continued stories are built afresh in a new run from the new base. Applied answers land in
   `docs/stories/OPEN_QUESTIONS.md` on the integration branch; where a merged branch continues no story, the rows are
   printed for you to paste. What you decided stands in every later full prompt of the story, the reviewers' included, and
   an accepted finding is not raised again. A new run keeps the cost budget and counts from zero; in the same run a
   used-up budget refuses the answers that would continue a story until `--budget-usd <n>` raises the limit of the run.
+- **Interrupting and going on.** Ctrl+C once: the step in hand ends, its result is kept, nothing new starts. Twice: the
+  step is stopped. A third time the command quits at once. Either way `kataster run resume` goes on where the run is –
+  also after a crash, a `kill -9`, an expired login or a failed push. It takes the run's harness and limits, ends the
+  processes a killed run left behind, aborts a half-done merge and stashes what a cut-off step left in a worktree (it
+  never resets or cleans one). A story that is merged already is not merged again. `resume` refuses once the integration
+  branch is merged, and while a story is under way with the cost budget used up (`--budget-usd <n>` raises it).
+- **Retrying a story.** `kataster run retry ST-NNN` takes the newest run in which the story is blocked and tries it
+  again: after a failed setup or step, a red gate, or findings that stayed open – the builder is told again what it still
+  owes. A story that waits for an answer goes through `answers`; one blocked as `spec` is reworked with `/review-stories`.
 - **The base is checked first.** Before the first story the integration worktree is set up like a story's and `verify.ts`
   runs there. A red base (or a failing install) ends the run at once – no story, no model call, exit 1 – because every
   story would inherit the failure. Fix the base and start again. `--check` and `--dry-run` do not do this.

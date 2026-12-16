@@ -11,7 +11,7 @@ Entscheidung ist getroffen. Wo Michi sie noch ändern kann, steht **[OFFEN → D
 Weicht der Code an einer Stelle vom Plan ab, gilt der Code; die Abweichung kommt in die PR-Beschreibung.
 
 **Nachtrag 2026-12-15 (nach T07):** Aus dem Erfahrungsbericht in `docs/specs/blog-feedback-ideas.md` sind die Prüfung der
-Basis und das Flaky-Protokoll (T08b), der Fix-Diff im Re-Review (T09), das Nutzungslimit (T10, T13, T16) und Kennzahlen
+Basis und das Flaky-Protokoll (T08b), der Fix-Diff im Re-Review (T09), das Nutzungslimit (T10, T13b, T16) und Kennzahlen
 (T11, T14, T17) dazugekommen, aus `docs/plans/feature-spec.md` der Task T09b. Die Stellen tragen **[Nachtrag]**. T01 bis
 T07 sind gemergt; was dort fehlt, ergänzt der genannte spätere Task.
 
@@ -299,7 +299,7 @@ export interface Limits {
   stepTimeoutMinutes: number;
   gateTimeoutMinutes: number;
   rateLimitWaitMinutes: number;
-  /** [Nachtrag, T13] Längste einzelne Wartezeit auf ein Nutzungslimit mit bekannter Reset-Zeit. 0 = nie warten. */
+  /** [Nachtrag, T13b] Längste einzelne Wartezeit auf ein Nutzungslimit mit bekannter Reset-Zeit. 0 = nie warten. */
   usageLimitWaitMinutes: number;
 }
 ```
@@ -698,7 +698,7 @@ stateDiagram-v2
 | merging | `merged` | – | done | `mergeCommit`; Worktree und Slot auf null |
 | blocked | `answered` | `fresh: false` und Branch da | implementing | `order = answers`, `fixRounds = 0`, `blocked = null` (T12: not for `review-block`, `still-open`, `fix-rounds` – one more round, see *Decided while building*) |
 | blocked | `answered` | sonst | planned | ebenso, dazu Branch, Worktree, Slot und `builderSession` auf null |
-| blocked | `retry` | Branch da | implementing | `order = resume`, `fixRounds = 0` |
+| blocked | `retry` | Branch da | implementing | `order` = was noch geschuldet ist, sonst `resume` (T13); ein offener Konflikt → merging; `fixRounds = 0` |
 | blocked | `retry` | kein Branch | planned | `order = build`, `fixRounds = 0` |
 
 Jede Rückkehr nach `implementing` aus `verifying`, `reviewing` oder `merging` läuft durch eine Hilfsfunktion
@@ -785,8 +785,8 @@ Es gibt nichts fortzusetzen, denn der nächste Lauf wird von der reparierten Bas
    - `auth` → Lauf stoppt mit `harness-unavailable`. **Keine Story wird dafür blockiert.**
    - `rate-limit` → `retryAfterMs` warten, sonst 1, 2, 4, 8 … Minuten; nach insgesamt `rateLimitWaitMinutes` →
      `harness-unavailable`. Zählt nicht als Versuch.
-     **[Nachtrag, T13]** Nennt der Adapter eine längere Wartezeit, als davon noch übrig ist, ist es ein Nutzungslimit:
-     bis zur Reset-Zeit warten, siehe T13, Schritt 6.
+     **[Nachtrag, T13b]** Nennt der Adapter eine längere Wartezeit, als davon noch übrig ist, ist es ein Nutzungslimit:
+     bis zur Reset-Zeit warten, siehe T13b, Schritt 3.
    - **[Addendum, real run 2026-12-16]** `unavailable` (the provider is down: 5xx, OpenCode `provider.internal`,
      `provider.transport`, `provider.timeout`, a lost connection to a server that still runs) → waits like a `rate-limit`,
      on the same `rateLimitWaitMinutes`, and is no attempt. Then the **same** session goes on with a short prompt; where the
@@ -920,10 +920,11 @@ Temp-Verzeichnissen und der echten CLI, wie in `test/worker.test.mjs`; **kein Te
 | T10 | Claude-Adapter | T07 |
 | T11 | Konflikte, Abschluss, Push, PR | T08b, T09 |
 | T12 | Fragen-Dokument und Antworten | T11 |
-| T13 | Fortsetzen, Abbruch, Grenzen | T11 |
+| T13 | Fortsetzen, Abbruch | T11 |
+| T13b | Grenzen und Nutzungslimit | T13 |
 | T14 | Metriken und Lauf-Export | T09 |
 | T15 | `touches` in Story und Skills | – |
-| T16 | Parallelität | T13, T15 |
+| T16 | Parallelität | T13b, T15 |
 | T17 | Messung | T10, T12, T14, T16 |
 | T18 | Migration von `/marathon` und Doku | T17 |
 
@@ -1636,12 +1637,12 @@ only a run the orchestrator made itself.
   branch with no story to continue the finished `OPEN_QUESTIONS.md` rows are printed. Option `B` says that after a merged
   pull request the story is built again.
 
-### T13 – Fortsetzen, Abbruch, Grenzen
+### T13 – Fortsetzen, Abbruch
 
-**Ziel:** Ein Lauf überlebt Absturz, Strg+C, leeres Budget und einen abgelaufenen API-Schlüssel ohne Verlust. Ein
-Nutzungslimit wartet er ab.
-**Dateien:** geändert `driver.ts`, `main.ts`, `step.ts`, `decide.ts`, `config.ts`, `types.ts`, `store.ts`; neu
-`test/orchestrator-resume.test.mjs`.
+**Ziel:** Ein Lauf überlebt Absturz, Strg+C und einen abgelaufenen API-Schlüssel ohne Verlust, und eine blockierte Story
+lässt sich erneut versuchen.
+**Dateien:** geändert `driver.ts`, `main.ts`, `step.ts`, `store.ts`, `machine.ts`, `merge.ts`, `answers.ts`, `finish.ts`; neu
+`resume.ts`, `test/orchestrator-resume*.test.mjs`, `test/orchestrator-retry*.test.mjs`, `test/orchestrator-interrupt*.test.mjs`.
 
 **Schritte:**
 1. Erstes SIGINT: keine neuen Schritte, laufende dürfen enden. Zweites: `signal` auslösen, Kinder beenden. Beide Male
@@ -1651,16 +1652,103 @@ Nutzungslimit wartet er ab.
    `merging` → angefangenen Rebase abbrechen; ist der Story-Branch schon im Integrationsbranch, nur die Buchführung
    nachholen, sonst von vorn.
 3. `retry` nach 5.2.
-4. Budget: Summe aus `StepRecord.usage` vor jeder neuen Story und jedem Schritt prüfen. Fehlt `costUsd`, rechnet
+4. **[Addendum, review of T11b, 2026-12-16] Protect the run directory from a builder.** The story worktrees lie outside
+   the repository (`../.<repo>-worktrees`), and `protect-files.ts` judges a path relative to the project it runs in – for a
+   builder that is the worktree. The run directory in the main checkout (`.claude/state/orchestrator/`: `run.json`, the
+   log, the gate logs, `verify-<ID>.json` from T11b) is therefore not protected from a builder, and with `Edit(/**)` it may
+   write there; a forged `verify-<ID>.json` would let the merge gate reuse a run that never happened. `protect-files.ts`
+   also blocks every Write/Edit/MultiEdit whose **absolute** path contains `/.claude/state/orchestrator/`, whichever project
+   the hook runs in; the message names `kataster run` as the only writer. A shell write is out of reach of the hook, as for
+   every protected file. Test: from a worktree as the project, an absolute path into another checkout's run directory is
+   blocked; a path that only resembles it (`/.claude/state/orchestrator-notes/x`) is not.
+
+**Akzeptanzkriterien:** SIGKILL an jeder Phasengrenze, danach `resume`: gleicher Endzustand wie ohne Abbruch · kein
+doppelter Merge, kein doppelter Commit `ST-NNN: done` · `auth` mitten im Lauf → `stopped`, nach `resume` fertig ·
+**[Addendum]** a builder cannot edit a file in the main checkout's run directory.
+**Tests:** Abbruch nach jedem Schreiben des Stores (der Prozess beendet sich selbst).
+**Abhängigkeiten:** T11.
+
+**Decided while building.**
+
+*Ctrl+C.*
+
+- `DriverDeps` has a second signal, `drain`. The first SIGINT or SIGTERM sets it: no new step starts, the step in hand ends,
+  its event is applied, and the run stops as `interrupted`; a wait (rate limit, provider down) ends at once, and the finish does not
+  start its next part. The second sets `signal`, which ends the children; the third exits with 130.
+- The terminal signals the whole process group, so what runs in `spawnSync` dies with the first Ctrl+C. While draining, a
+  failed setup, a merge that ends `failed` or `integration-red`, and a red gate other than `verify` are no event: the story
+  stays in its phase. A signal reaches its handler only after `spawnSync` has returned, so the driver waits a turn of the
+  event loop before it reads `drain`. A base check whose setup Ctrl+C ended is not a red base.
+- The `kataster` command starts the orchestrator with `spawn` and ignores SIGINT itself; with `spawnSync` the first Ctrl+C
+  ended the command and gave the terminal back while the run went on.
+
+*Children that outlive the driver.*
+
+- Every detached child is written to `.claude/state/orchestrator/children.json` (pid and start time), under a lock, and
+  taken out when its group is gone. On Linux the start time is the boot ID and field 22 of `/proc/<pid>/stat`, elsewhere
+  `ps -o lstart=` with `LC_ALL=C`: `ps` computes the date from the boot time, which moves with every correction of the
+  clock (measured under WSL2: 3 s within 6 s), and the orphaned builder would pass for a stranger and go on. Whoever takes the driver's claim ends what is recorded before anything
+  else runs, also when there was no claim left. A pid that runs with another start time, or whose start time cannot be
+  compared, is left alone. Windows: nothing is recorded.
+
+*`resume`.*
+
+- `resume [<run>] [--budget-usd <n>]`; without a run the newest one that is not `finished`. Harness, limits and `finish` are
+  the run's. It refuses, before anything changes: a finished run, a merged or gone integration branch, a used-up budget
+  while a story is under way, and a story whose worktree and branch are both gone.
+- `resume` and `retry` also refuse while an `index.lock` lies in the integration worktree or in the worktree of a story
+  they take up: a killed git leaves it, every commit would fail and use up the fix rounds. Nothing deletes it.
+- The integration worktree is added again when gone, a standing merge is aborted, and what is left over is stashed
+  (`--include-untracked`), never reset. A missing story worktree is added again; a `blocked` story's merge is aborted; a
+  `done` story's worktree is removed.
+- A review step that the run stopped (`result: "stopped: …"`) does not count in `nextRound`: the review after `resume`
+  is the same round, not a repeat of the one that asked for the fix. Its record stays, for the cost.
+- The machine event `resumed` (working phases; in `planned` it changes nothing): in `implementing`, `build` becomes
+  `resume` and the builder session is dropped. Per phase: `planned` removes what a cut-off setup left (refused when it
+  holds a commit other than `ST-NNN: start`); `reviewing` stashes what the reviewer left; `merging` aborts a rebase and a
+  merge and stashes; `implementing` with findings writes the review files that are still missing.
+- `mergeStory` looks first whether the branch is merged already (a merge commit on the first-parent line since
+  `baseCommit` whose second parent is the branch tip). Without `ST-NNN: done` after it the trees are compared again, then the
+  books are made up; with it only the event `merged` is applied.
+- A crash or timeout of a step turns only `build` into `resume`; every other order keeps its detail. A step that crashed
+  has no record, so its number is used again and its step file is overwritten.
+- `consecutiveBlocked` is written in the same update as the event that blocks or finishes the story.
+
+*`retry`.*
+
+- `retry ST-NNN [--budget-usd <n>]` takes the newest run in which the story is blocked, with the checks of `resume`, and
+  refuses while another story of that run is half way. `question` points to `answers`, `spec` to `/review-stories` and a
+  new run.
+- The builder is asked again for what it still owes (this corrects 5.2, which said `order: resume`): the stalled checks,
+  findings or conflict of `fix-rounds`, the open findings of `still-open` and `review-block`, and the order of a builder step
+  that failed. Without that, findings that no reviewer looks at again would be merged unfixed. A pending conflict goes to
+  `merging`, because the merge was aborted with the block.
+- The question the orchestrator asked about the block is closed: answer `kataster run retry`.
+
+*`protect-files`.*
+
+- The run directory is judged by the absolute path. OpenCode's `patch` tool names its files in the patch text, so the plugin
+  had asked the hook about none of them; it now asks about each. An accepted ADR cannot be judged from a path, so a `patch`
+  of one passes as before.
+
+### T13b – Grenzen und Nutzungslimit
+
+**Ziel:** Ein Lauf hält seine Grenzen ein, auch bei leerem Budget, und wartet ein Nutzungslimit ab.
+**Dateien:** geändert `decide.ts`, `config.ts`, `types.ts`, `step.ts`, `driver.ts`, `main.ts`; neu eigene Testdateien.
+
+**Schritte:**
+1. Budget: Summe aus `StepRecord.usage` vor jeder neuen Story und jedem Schritt prüfen. Fehlt `costUsd`, rechnet
    `resolvePrice`; ohne Preis gilt nur `budgetTokens`, und die Vorprüfung warnt.
    **[Nachtrag, echter Lauf 2026-12-16]** OpenCode meldet mit einem Abo `cost: 0` bei jedem Schritt (gemessen mit 2.5.1). Ein `costUsd`
    von 0 bei Tokens > 0 gilt deshalb wie ein fehlendes: `resolvePrice`, sonst kein Preis. Heute greift `--budget-usd` dort nie.
-5. Alle Grenzen aus `Limits` über `stopReason`.
-6. **[Nachtrag] Nutzungslimit.** Das Fünf-Stunden-Fenster eines Abos ist länger als `rateLimitWaitMinutes`; heute endet der
+2. Alle Grenzen aus `Limits` über `stopReason`.
+3. **[Nachtrag] Nutzungslimit.** Das Fünf-Stunden-Fenster eines Abos ist länger als `rateLimitWaitMinutes`; heute endet der
    Lauf dort und wartet auf einen Menschen. Neu ist `limits.usageLimitWaitMinutes` (Zahl ≥ 0, Default 330: ein Fenster und
    eine halbe Stunde). Eine `run.json` ohne das Feld ist gültig und bekommt beim Lesen den Default.
    - Es gilt in `runStep` genau dort, wo heute `retryAfterMs > left` zum Stopp führt. Kürzere Wartezeiten und der
      Backoff ohne Angabe bleiben, wie sie sind.
+   - **[Nachtrag, #106]** Nur für `rate-limit`. `unavailable` teilt sich den Warteblock, kennt aber kein Nutzungslimit: Dauert
+     der Ausfall länger als `rateLimitWaitMinutes`, stoppt der Lauf mit `harness-unavailable`.
    - `retryAfterMs` höchstens `usageLimitWaitMinutes`: bis zur Reset-Zeit warten. Die Zeit zählt nicht auf
      `rateLimitWaitMinutes`, nicht als Versuch und nicht auf `stepTimeoutMinutes`.
    - Länger (etwa ein Wochenlimit) oder `0` eingestellt: Stopp mit `harness-unavailable` wie heute; das Detail nennt die
@@ -1675,30 +1763,22 @@ Nutzungslimit wartet er ab.
      solange sie in der Zukunft liegt.
    - `StepRecord` bekommt optional `waitedMs` (Summe aller Wartezeiten des Schritts), damit `ms` in Auswertungen nicht wie
      Arbeitszeit aussieht.
-7. **[Nachtrag] Nach jedem Rate- oder Nutzungslimit richtig weitermachen.** Heute schickt `runStep` danach denselben Prompt noch
+4. **[Nachtrag] Nach jedem Rate- oder Nutzungslimit richtig weitermachen.** **[Nachtrag, #106]** Das gilt nur für diese
+   beiden. Nach `unavailable` geht mit Absicht **dieselbe** Session mit `continuePrompt()` weiter, ohne Session derselbe
+   Prompt (5.6) – die zwei Wege nicht vereinheitlichen. Heute schickt `runStep` danach denselben Prompt noch
    einmal. War der Builder schon mitten in der Arbeit (`reply.session` ist gesetzt), wüsste eine neue Session nichts von den
-   halben Änderungen im Worktree. Darum wie bei `resume` in Schritt 2: neue Session und voller Prompt; `build` wird zu
+   halben Änderungen im Worktree. Darum wie bei `resume` (T13, Schritt 2): neue Session und voller Prompt; `build` wird zu
    `order: resume`, bei `gates`, `findings`, `conflict` und `answers` bleibt der Auftrag. Ein Review beginnt von vorn. Ohne
    `reply.session` geht derselbe Prompt noch einmal hinaus.
-8. **[Addendum, review of T11b, 2026-12-16] Protect the run directory from a builder.** The story worktrees lie outside
-   the repository (`../.<repo>-worktrees`), and `protect-files.ts` judges a path relative to the project it runs in – for a
-   builder that is the worktree. The run directory in the main checkout (`.claude/state/orchestrator/`: `run.json`, the
-   log, the gate logs, `verify-<ID>.json` from T11b) is therefore not protected from a builder, and with `Edit(/**)` it may
-   write there; a forged `verify-<ID>.json` would let the merge gate reuse a run that never happened. `protect-files.ts`
-   also blocks every Write/Edit/MultiEdit whose **absolute** path contains `/.claude/state/orchestrator/`, whichever project
-   the hook runs in; the message names `kataster run` as the only writer. A shell write is out of reach of the hook, as for
-   every protected file. Test: from a worktree as the project, an absolute path into another checkout's run directory is
-   blocked; a path that only resembles it (`/.claude/state/orchestrator-notes/x`) is not.
 
-**Akzeptanzkriterien:** SIGKILL an jeder Phasengrenze, danach `resume`: gleicher Endzustand wie ohne Abbruch · kein
-doppelter Merge, kein doppelter Commit `ST-NNN: done` · `auth` mitten im Lauf → `stopped`, nach `resume` fertig ·
-**[Nachtrag]** ein Limit mit Reset in vier Stunden mitten im Bauen: Der Lauf wartet, baut mit `order: resume` weiter und
-endet mit `done`, `fixRounds` unverändert · Reset in drei Tagen: `stopped`, Detail nennt die Zeit · **[Addendum]** a
-builder cannot edit a file in the main checkout's run directory.
-**Tests:** Abbruch nach jedem Ereignis (Fake-Adapter beendet den Prozess), jede Grenze einzeln. Nutzungslimit mit falscher Uhr
-und falschem `sleep`: warten, zu lang, `0`, zweimal in Folge, Strg+C beim Warten, Uhr springt vor, alte `run.json` ohne das
-Feld.
-**Abhängigkeiten:** T11.
+**[Nachtrag, T13]** Das erste Strg+C beendet heute schon die kurze Wartezeit (`drain` in `runStep`); die lange muss es
+ebenso.
+
+**Akzeptanzkriterien:** **[Nachtrag]** ein Limit mit Reset in vier Stunden mitten im Bauen: Der Lauf wartet, baut mit
+`order: resume` weiter und endet mit `done`, `fixRounds` unverändert · Reset in drei Tagen: `stopped`, Detail nennt die Zeit.
+**Tests:** jede Grenze einzeln. Nutzungslimit mit falscher Uhr und falschem `sleep`: warten, zu lang, `0`, zweimal in Folge,
+Strg+C beim Warten, Uhr springt vor, alte `run.json` ohne das Feld.
+**Abhängigkeiten:** T13.
 
 ### T14 – Metriken und Lauf-Export
 
@@ -1719,7 +1799,7 @@ Feld.
 4. Der Report zeigt je Story eine Tabelle der Schritte, wenn `steps` da ist. **[Nachtrag]** Dazu einmal über alle Stories mit
    `steps`: Kosten, Tokens und Zeit je Art (Bauen = `implement` in Runde 0, Beheben = `implement` in späteren Runden,
    `code-reviewer`, `acceptance-tester`, Gates, Merge) mit ihrem Anteil in Prozent, und der Anteil der Stories ohne
-   Fix-Runde. `waitedMs` (T13) ist von der Zeit abgezogen und steht als eigene Zeile da, wenn es nicht 0 ist.
+   Fix-Runde. `waitedMs` (T13b) ist von der Zeit abgezogen und steht als eigene Zeile da, wenn es nicht 0 ist.
 5. **Lauf-Export:** Das Format `kataster.run` bleibt unverändert. Es beschreibt eine Session, und jeder Schritt ist eine
    Session. `kataster run export <run> --out <dir>` ruft `export-run.ts` je Session auf und schreibt `index.json` mit
    Story, Schritt, Runde und Datei. Redaktion und Schemaprüfung bleiben, wo sie sind.
@@ -1767,7 +1847,7 @@ ohne `steps`.
    `*`-Story höchstens `maxParallel` Mal überholen; danach startet nichts mehr vor ihr.
    **[Nachtrag]** Der Scheduler übernimmt aus `nextEntry` auch die Regel aus I3: Eine Story mit einem Punkt `(human)` wird nie vergeben.
 4. Slots 0 bis `parallel - 1` vergeben und zurückgeben. Mutex für Merge, dazu für Gates bei `gates.exclusive`.
-   **[Nachtrag]** Ein Nutzungslimit gilt für alle Läufer: Solange einer darauf wartet (T13, Schritt 6), startet kein neuer
+   **[Nachtrag]** Ein Nutzungslimit gilt für alle Läufer: Solange einer darauf wartet (T13b, Schritt 3), startet kein neuer
    Schritt und keine neue Story; Gates und Merges laufen weiter. Alle warten auf dieselbe Zeit, im Terminal steht eine Zeile.
 5. Nach jedem Implement-Schritt geänderte Dateien mit `touches` vergleichen; Abweichungen in `notes` und in die
    Zusammenfassung („ST-007 also changed src/shared/…").
@@ -1778,7 +1858,7 @@ nacheinander gemergt, die zweite nach Rebase mit eigenem Gate-Lauf · `kill` und
 verliert keine.
 **Tests:** Tabelle für `overlaps` · 200 zufällige Backlogs mit festem Startwert: nie Überschneidung, keine Story
 verhungert · Ablauf mit drei Stories und verzögertem Fake-Adapter · **[Nachtrag]** Nutzungslimit bei einem von drei Läufern.
-**Abhängigkeiten:** T13, T15.
+**Abhängigkeiten:** T13b, T15.
 
 ### T17 – Messung
 
@@ -1860,7 +1940,7 @@ bauen, während ein Lauf sie hält, verhindert Git, weil ihr Branch in einem Wor
 | **OpenCode ändert seine Server-API** | Nur Endpunkte ohne `experimental`, alles in einer Datei, Mindestversion in `preflight`, Test-Server als Vertrag. OpenCode nennt die API in der Beschreibung selbst noch „experimental" |
 | **OpenCode-Modelle halten das Schema nicht ein** | Schema im Prompt, tolerantes Auslesen, ein Retry, dann `blocked`. Schwache Modelle fallen so früh auf |
 | **Fehlende Rechte: Der Schritt läuft, kann aber nichts** | `preflight` prüft Vertrauen und Regeln; `denials` stehen in der Zusammenfassung |
-| **[Nachtrag] Eine rote Basis oder ein Nutzungslimit kostet die Nacht** | Prüfung der Basis vor der ersten Story (T08b); Warten bis zur Reset-Zeit (T13). Ein ausgeschalteter Rechner bleibt ein Fall für `resume` |
+| **[Nachtrag] Eine rote Basis oder ein Nutzungslimit kostet die Nacht** | Prüfung der Basis vor der ersten Story (T08b); Warten bis zur Reset-Zeit (T13b). Ein ausgeschalteter Rechner bleibt ein Fall für `resume` |
 | **Ein Anbieterausfall blockiert den ganzen Backlog** | `auth` und `rate-limit` stoppen den Lauf, nicht die Story. Der abgelaufene OpenCode-Schlüssel auf diesem Rechner war genau dieser Fall |
 | **Parallele Tests stören sich** (Ports, Datenbank) | Gates laufen nacheinander (`gates.exclusive`), `KATASTER_SLOT` für eigene Ports. Testläufe **während** des Bauens sind nicht getrennt; Projekte mit fester Testdatenbank bleiben bei `maxParallel: 1` |
 | **Falsche `touches`** | Nur eine Planungshilfe: Rebase, Gates und Konfliktrunde fangen den Rest; Abweichungen werden gemeldet |

@@ -38,6 +38,8 @@ export interface FinishDeps {
   config: Pick<OrchestratorConfig, "finish" | "gates">;
   profile: Obj;
   signal: AbortSignal;
+  /** Ctrl+C once: the part of the finish in hand ends, the next one does not start. */
+  drain?: AbortSignal;
   now: () => Date;
   say: (line: string) => void;
   /** Why the run ended (the driver's reason), for the summary. */
@@ -98,6 +100,7 @@ const lastUrl = (output: string): string | null => lines(output).reverse().find(
 
 export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
   const { root, store, config, profile, signal, say } = deps;
+  const interrupted = (): boolean => signal.aborted || deps.drain?.aborted === true;
   const run = store.read();
   if (!run) throw new Error("the state of the run is gone");
   const where = run.integrationWorktree;
@@ -143,6 +146,7 @@ export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
   }
 
   // ---- 2. the final check --------------------------------------------------------
+  if (interrupted()) return failed("interrupted", "the run was interrupted before the final check");
   say(`checking ${run.integrationBranch} (final verify, without reuse)`);
   const started = Date.now();
   const verified = await runVerify({
@@ -156,7 +160,8 @@ export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
   });
   // What verify.ts appended to the flaky log is the run's, not the branch's: it is written below, once.
   resetFlakyLog(where);
-  if (signal.aborted) return failed("interrupted", "the run was interrupted during the final check");
+  // A red check stays red; what follows it does not start any more.
+  if (interrupted()) return failed("interrupted", "the run was interrupted during the final check");
   store.log({ type: "final-verify", ok: verified.result.ok, ms: Math.max(0, Date.now() - started), flaky: verified.flaky });
   const green = verified.result.ok;
   report.verify = green ? "green" : "red";
@@ -191,7 +196,7 @@ export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
   const branch = run.integrationBranch;
   const refused = pushRefusal(branch, profile);
   if (refused) return failed("finish-failed", refused);
-  if (signal.aborted) return failed("interrupted", "the run was interrupted before the push");
+  if (interrupted()) return failed("interrupted", "the run was interrupted before the push");
   say(`pushing ${branch}`);
   const pushed = await runCommand("git", ["push", "-u", "origin", `refs/heads/${branch}:refs/heads/${branch}`], {
     cwd: where,
@@ -207,7 +212,7 @@ export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
 
   // ---- 5. pull request ---------------------------------------------------------------
   if (!wantsPr) return { ok: true, report };
-  if (signal.aborted) return failed("interrupted", "the run was interrupted before the pull request");
+  if (interrupted()) return failed("interrupted", "the run was interrupted before the pull request");
   const gh = (args: string[]): Promise<Awaited<ReturnType<typeof runCommand>>> => runCommand("gh", args, { cwd: where, env: { GH_PROMPT_DISABLED: "1" }, timeoutMs, signal });
   const problem = (what: string, r: Awaited<ReturnType<typeof runCommand>>): FinishOutcome | null => {
     if (r.aborted) return failed("interrupted", `the run was interrupted during ${what}`);

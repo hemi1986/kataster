@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { glossaryPaths } from "../lib/config.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
+import { trackChild } from "./store.ts";
 import type { CriterionEvidence, GateName, GateReport, GateResult, StoryProbe, StoryRun } from "./types.ts";
 import { probeStory } from "./worktree.ts";
 
@@ -218,6 +219,7 @@ export function runCommand(command: string, args: string[], opts: RunOptions): P
     let aborted = false;
     let finished = false;
     const child = spawn(command, args, { cwd: opts.cwd, env: { ...process.env, ...opts.env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const untrack = trackChild(child.pid);
     const take = (data: Buffer): void => {
       const chunk = data.toString("utf8");
       opts.onData?.(chunk);
@@ -261,6 +263,7 @@ export function runCommand(command: string, args: string[], opts: RunOptions): P
       if (hard) clearTimeout(hard);
       opts.signal.removeEventListener("abort", onAbort);
       killGroup("SIGKILL"); // what the child left behind
+      untrack();
       done({ code, timedOut, aborted, output });
     };
     child.on("error", (error) => {
