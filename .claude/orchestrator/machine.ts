@@ -17,7 +17,7 @@ export type StoryEvent =
   | { type: "implemented"; output: ImplementOutput; session: string }
   | { type: "step-failed"; step: StepName; kind: "invalid-output" | "step-failed"; detail: string }
   | { type: "gates"; report: GateReport }
-  | { type: "reviewed"; review: ReviewRecord }
+  | { type: "reviewed"; review: ReviewRecord; interactions?: Interaction[] }
   | { type: "merge-conflict"; files: string[] }
   | { type: "merged"; commit: string }
   | { type: "answered"; answers: AnsweredQuestion[]; fresh: boolean }
@@ -99,7 +99,7 @@ function restart(s: StoryRun): StoryRun {
   return s;
 }
 
-/** The findings of a pass join the story's, once each: the same story and the same text is one finding. */
+/** What a builder or a reviewer found joins the story's, once each: the same story and the same text is one finding. */
 function addInteractions(s: StoryRun, found: Interaction[]): void {
   const have = s.interactions ?? [];
   for (const f of found) if (!have.some((h) => h.story === f.story && h.effect === f.effect)) have.push({ ...f });
@@ -188,6 +188,8 @@ export function transition(story: StoryRun, event: StoryEvent, limits: Limits, n
       const review = event.review;
       if (!s.pendingReviewers.includes(review.agent)) throw refuse(`${review.agent} is not due`);
       s.reviews.push(review);
+      // Every verdict carries them – also `block`, and also while another reviewer is still due.
+      addInteractions(s, event.interactions ?? []);
       s.pendingReviewers = s.pendingReviewers.filter((a) => a !== review.agent);
       if (s.pendingReviewers.length) return s;
 

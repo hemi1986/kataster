@@ -8,11 +8,16 @@ file – your last message is the JSON the task asks for, and nothing else.
   only (git, reading files, running tests); anything that writes belongs to the builder.
 - Your agent file says what you check and how a finding is rated. Severities, `merge-blocker` kinds and the verdict
   words apply as written there; in the JSON they are the fields `severity`, `mergeBlocker` and `verdict`.
-- `verdict`: `pass` – nothing to fix before the merge; `fix` – the builder must change something; `block` – this
-  cannot be solved within the story (put the question in `questions`).
+- `verdict`: `pass` – nothing has to be checked again before the merge; `fix` – there is a blocker, a major or a merge
+  blocker, new or still open; `block` – this cannot be solved within the story (put the question in `questions`).
+  Minors alone are a `pass`, also with `fixNow`: the builder fixes those and the story merges without a second review.
+  So a gap you want to see again – a scenario without a real test, a failing test, a violated rule – is a `major`,
+  never a `fixNow` minor.
 - A finding that fits a merge-blocker kind (security, privacy, authorization, injection, server-error, rule-bypass)
   always sets `mergeBlocker`, whatever its wording and whatever the fix needs. A minor the builder should fix now sets
   `fixNow`; a blocker or major is fixed anyway.
+- What you find that another story of the feature has to know goes into `interactions`, also when it is no finding
+  against this story or only a minor one. It changes nothing about the verdict.
 - A finding names the file and the line, what is wrong, the source it rests on (a scenario, an ADR, a convention, a
   rule of the pack) and a suggested direction – the conservative one.
 - A decision that belongs to the user – the domain, the product, a technical choice the story does not own – is a

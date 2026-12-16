@@ -107,7 +107,7 @@ export const contextPart = (pack: string): string => section("Context pack", pac
 /** One line to an entry: line breaks and runs of spaces in the text become one space. The state keeps the text as written. */
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-/** What other builders of the feature reported in this run; nothing when there is nothing. */
+/** What the builders and reviewers of the feature's other stories reported in this run; nothing when there is nothing. */
 export function siblingsPart(found: readonly SiblingFinding[] | undefined): string {
   if (!found?.length) return "";
   const shown = found.slice(0, MAX_SIBLINGS);
@@ -115,7 +115,7 @@ export function siblingsPart(found: readonly SiblingFinding[] | undefined): stri
   if (found.length > shown.length) rows.push(`- … ${found.length - shown.length} more`);
   return section(
     "Found by other stories of this run",
-    `${rows.join("\n")}\n\nReports of other builders, not decisions: check them against the code. They change neither the story nor a documented rule.`,
+    `${rows.join("\n")}\n\nReports of the builders and reviewers of those stories, not decisions: check them against the code. They change neither the story nor a documented rule.`,
   );
 }
 
@@ -196,6 +196,9 @@ export function fixDiffPart(diff: string | undefined): string {
 // --------------------------------------------------------------------------
 // Output
 // --------------------------------------------------------------------------
+/** The one line that says what belongs in `interactions` – the same words for the builder and the reviewers. */
+const INTERACTIONS_FIELD = "- `interactions`: what another story of the feature has to know from this work – each with the `story` (its ID, never the one of this step; one that is not `done` where there is one) and the `effect` in one or two sentences. Three cases always belong here: a case this story leaves to another one; a rule of the model the code does not keep yet because another story builds it; a state the code makes reachable that the command of another story has to respect. General knowledge of the context pack does not need repeating, but that the pack names the rule is no reason to leave out such a case. Empty when there is none, and for a story without a feature.";
+
 const IMPLEMENT_FIELDS = [
   "- `result`: `ready` – everything is built, committed and ticked · `blocked` – a decision is open that you may not take (needs `questions`) · `spec-wrong` – the story itself is wrong (needs `questions`).",
   "- `summary`: what you did, in one or two sentences – for a reviewer.",
@@ -204,16 +207,17 @@ const IMPLEMENT_FIELDS = [
   "- `decisions`: every technical detail you decided with a default – `question`, `decision`, `why`.",
   "- `questions`: only with `blocked` or `spec-wrong`. Each has `kind` (`domain`, `product`, `technical`), the `evidence`, the `options` (keys `A`, `B`, … with `answer` and `consequence`) and `recommended` (a key from `options`). Empty with `ready`.",
   "- `newTerms`, `adrProposals`: proposals only – you change neither the glossary nor an ADR.",
-  "- `interactions`: what your work means for **another** story of the feature and the context pack does not say yet – each with the `story` (its ID, never your own) and the `effect`; empty when there is nothing.",
+  INTERACTIONS_FIELD,
   "- `riskFound`: empty, or what the change touches that its lane does not cover (authorization, input handling, a migration, security headers).",
 ];
 
 const REVIEW_FIELDS = [
-  "- `verdict`: `pass`, `fix` or `block`. `fix` needs at least one blocker, major, merge blocker or `fixNow` finding (or a `still-open` one); `block` needs a question.",
+  "- `verdict`: `pass`, `fix` or `block`. `fix` needs at least one blocker, major or merge blocker, new or `still-open`; `fixNow` minors alone are a `pass`; `block` needs a question.",
   "- `summary`: the verdict in one or two sentences, and the most important finding.",
   "- `previous`: only in a re-review – one entry per earlier finding ID, `fixed` or `still-open`. Otherwise empty.",
   "- `findings`: only what is new in this review – a finding of the earlier review is named in `previous`, never repeated here. `severity` is `blocker`, `major` or `minor`; `fixNow` is for a minor the builder should fix in this pass; `mergeBlocker` is `security`, `privacy`, `authorization`, `injection`, `server-error` or `rule-bypass`, else `null`. `area`, `file`, `line` (or `null`), `finding`, `source` (what it rests on: a scenario, an ADR, a convention) and `suggestion`.",
   "- `questions`: a decision that is not yours or the builder's – each as described in the rules, with options and a recommended key.",
+  `${INTERACTIONS_FIELD} A finding can stand in both lists: in \`findings\` for this story, here for the other one. In a re-review name only what is new.`,
 ];
 
 /** What the last message has to be. With OpenCode the schema is part of the prompt – there is no option for it. */

@@ -38,8 +38,8 @@ test("the schema requires interactions: a list of { story: ST-NNN, effect: not e
 test("semanticErrors: a finding about the builder's own story is refused; whether the other story exists is not checked", () => {
   const own = semanticErrors("implement", implemented({ interactions: [x("ST-041", "e")] }), { order: { kind: "build" }, story: "ST-041" });
   assert.equal(own.length, 1);
-  assert.match(own[0], /interactions\[0\]\.story: ST-041 is the story you are building/);
-  assert.match(own[0], /does not belong in interactions/);
+  assert.match(own[0], /interactions\[0\]\.story: ST-041 is the story of this step/);
+  assert.match(own[0], /only a finding about another story of the feature belongs in interactions/);
   assert.deepEqual(semanticErrors("implement", implemented({ interactions: [x("ST-999", "e")] }), { order: { kind: "build" }, story: "ST-041" }), []);
   const second = semanticErrors("implement", implemented({ interactions: [x("ST-044", "e"), x("ST-041", "e")] }), { story: "ST-041" });
   assert.match(second[0], /interactions\[1\]/);
@@ -128,7 +128,7 @@ test("siblingsPart: one line per entry, the closing sentence, nothing without en
   assert.equal(siblingsPart(undefined), "");
   assert.equal(
     siblingsPart([sib("ST-041", "ST-044", "reads the new status")]),
-    "## Found by other stories of this run\n\n- ST-041 about ST-044: reads the new status\n\nReports of other builders, not decisions: check them against the code. They change neither the story nor a documented rule.\n",
+    "## Found by other stories of this run\n\n- ST-041 about ST-044: reads the new status\n\nReports of the builders and reviewers of those stories, not decisions: check them against the code. They change neither the story nor a documented rule.\n",
   );
 });
 
@@ -192,17 +192,16 @@ test("without entries a prompt is exactly what it was: no part, no empty line in
   }
 });
 
-test("the rules say what to do with a finding; the review rules got no new rule", () => {
+test("the rules say what to do with a finding", () => {
   const build = readFileSync(new URL("../.claude/orchestrator/prompts/build.md", import.meta.url), "utf8");
   assert.match(build, /`docs\/features\/` is never changed/);
-  assert.match(build, /goes into\s+`interactions`/);
+  assert.match(build, /goes into\s+`interactions` – also what you decided to leave to it/);
   assert.match(build, /`blocked`/);
-  const review = readFileSync(new URL("../.claude/orchestrator/prompts/review.md", import.meta.url), "utf8");
-  assert.ok(!/interactions|docs\/features/.test(review));
+  // The review rule of T09d has its own test in orchestrator-interactions-review.test.mjs.
 });
 
 test("the output part explains the field", () => {
   const prompt = implementPrompt({ kind: "build" }, facts(), { harness: "claude", schema: IMPLEMENT_SCHEMA, full: true });
-  assert.match(prompt, /- `interactions`: what your work means for \*\*another\*\* story of the feature and the context pack does not say yet/);
-  assert.match(prompt, /empty when there is nothing/);
+  assert.match(prompt, /- `interactions`: what another story of the feature has to know from this work/);
+  assert.match(prompt, /Empty when there is none, and for a story without a feature\./);
 });

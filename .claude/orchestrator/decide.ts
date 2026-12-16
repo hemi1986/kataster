@@ -36,6 +36,10 @@ const where = (f: Finding): string => `${f.id} (${f.file}${f.line === null ? "" 
  *      for a minor
  *   5  otherwise                                                                         → merge
  *
+ * Row 3 holds also when the acceptance tester says `fix` for `fixNow` minors alone: the code cannot see whether the verdict
+ * or the rating is wrong, and a wrongly rated rule break must not pass unchecked. That minors alone are a `pass` is said
+ * by the prompt (`prompts/review.md`, `REVIEW_FIELDS`), not enforced here.
+ *
  * A question alone never blocks, whatever its kind: a reviewer who cannot let the story pass without the answer says
  * `block`. A `technical` one is noted with the reviewer's recommendation (`machine.ts`), as in the marathon.
  *
@@ -157,8 +161,8 @@ export function nextEntry(entries: readonly BacklogEntry[], taken: ReadonlySet<s
 }
 
 /**
- * What the builders of the other stories of the same feature found, whatever phase they are in: first the findings that
- * name this story, then the rest, each in the order of the run's stories and then of the report. A story without a
+ * What the builders and reviewers of the other stories of the same feature found, whatever phase they are in: first the
+ * findings that name this story, then the rest, each in the order of the run's stories and then of the report. A story without a
  * feature has no siblings. The prompt cuts the list (`MAX_SIBLINGS`); the state keeps everything.
  */
 export function siblingFindings(run: Pick<RunState, "stories">, story: Pick<StoryRun, "id" | "feature">): SiblingFinding[] {

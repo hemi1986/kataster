@@ -70,7 +70,7 @@ export const implemented = (over = {}) => ({
 });
 
 /** A valid review that passes; fields can be overridden. */
-export const reviewed = (over = {}) => ({ verdict: "pass", summary: "Nothing to fix.", previous: [], findings: [], questions: [], ...over });
+export const reviewed = (over = {}) => ({ verdict: "pass", summary: "Nothing to fix.", previous: [], findings: [], questions: [], interactions: [], ...over });
 
 export const finding = (over = {}) => ({
   severity: "major",

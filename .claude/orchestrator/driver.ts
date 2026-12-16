@@ -328,7 +328,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
         switch (result.kind) {
           case "reviewed": {
             const record = recordReview(story, agent, result.output, { round, at: iso(), commit: result.commit });
-            const after = apply(id, { type: "reviewed", review: record }, extra);
+            const after = apply(id, { type: "reviewed", review: record, interactions: result.output.interactions ?? [] }, extra);
             // Still `reviewing` means the round goes on with the next reviewer; the files are written when it is decided.
             if (after.phase === "reviewing" || !after.worktree) return;
             const written = writeReviews(after.worktree, after, { base: run.integrationBranch, commit: commitReviews, message: `${id}: review round ${round}` });

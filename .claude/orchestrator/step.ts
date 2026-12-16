@@ -65,7 +65,7 @@ export function normalizeReview(output: unknown): unknown {
 export interface SemanticContext {
   /** An implement step: the order it works on. */
   order?: WorkOrder;
-  /** An implement step: the story it builds – a finding about the story itself is no interaction. */
+  /** The story of the step, builder or reviewer – a finding about the story itself is no interaction. */
   story?: string;
   /** A review: the IDs of the earlier findings it has to name in `previous`; empty for a first review. */
   previousIds?: string[];
@@ -77,6 +77,11 @@ const sameSet = (a: string[], b: string[]): boolean => a.length === b.length && 
 export function semanticErrors(step: StepName, output: unknown, ctx: SemanticContext): string[] {
   const errs: string[] = [];
   const o = output as Partial<ImplementOutput & ReviewOutput>;
+  if (ctx.story !== undefined) {
+    for (const [i, x] of (o.interactions ?? []).entries()) {
+      if (x.story === ctx.story) errs.push(`interactions[${i}].story: ${x.story} is the story of this step – only a finding about another story of the feature belongs in interactions`);
+    }
+  }
   for (const [i, q] of (o.questions ?? []).entries()) {
     if (!q.options.some((opt) => opt.key === q.recommended)) errs.push(`questions[${i}].recommended: "${q.recommended}" is not a key of its options (${q.options.map((x) => x.key).join(", ")})`);
   }
@@ -88,11 +93,6 @@ export function semanticErrors(step: StepName, output: unknown, ctx: SemanticCon
       if (out.resolved.some((r) => r.action === "open")) errs.push("result is ready, but a finding in resolved is still open");
     } else if (!out.questions.length) {
       errs.push(`result is ${out.result}: name the question that blocks you in questions`);
-    }
-    if (ctx.story !== undefined) {
-      for (const [i, x] of out.interactions.entries()) {
-        if (x.story === ctx.story) errs.push(`interactions[${i}].story: ${x.story} is the story you are building – a finding about it does not belong in interactions, only about another story of the feature`);
-      }
     }
     if (ctx.order?.kind === "findings") {
       const ids = ctx.order.findings.map((f) => f.id);
@@ -492,7 +492,7 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
 
     session = reply.session;
     for (const d of reply.denials) denials.add(d);
-    const checked = checkOutput(step, reply.output, isImplement ? { order, story: story.id } : { previousIds: previous.map((p) => p.finding.id) });
+    const checked = checkOutput(step, reply.output, isImplement ? { order, story: story.id } : { story: story.id, previousIds: previous.map((p) => p.finding.id) });
     attempt.errors = checked.errors;
     if (checked.errors.length) {
       invalid += 1;
