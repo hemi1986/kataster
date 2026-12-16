@@ -1341,6 +1341,10 @@ in den Test; bis dahin ist der abgelehnte Fall nur angenommen.
    Basisprüfung) · **[Nachtrag]** eine Zeile „first pass: n of m merged stories" (`fixRounds = 0` beim Merge) · bei Jira der Hinweis `/backlog push`.
 4. Schlägt Push oder PR fehl: Status `stopped`, `resume` versucht nur diesen Teil erneut.
 
+**[Nachtrag, echter Lauf 2026-12-16] Überholte Entscheidungen.** Der Builder entscheidet in einer Fix-Runde manchmal neu, was er vorher
+anders entschieden hat; beide Einträge stehen in `decisions`. Die Zusammenfassung listet sie je Story in der Reihenfolge der
+Durchgänge und schreibt darüber, dass bei einem Widerspruch die spätere gilt. Der Code rät nicht, welche überholt ist.
+
 **Akzeptanzkriterien:** Zwei Stories, die dieselbe Zeile ändern, landen nach einer Konfliktrunde beide auf dem
 Integrationsbranch · nach einer Konfliktrunde läuft in den Spuren `light` und `full` der `code-reviewer` noch einmal · nie ein
 Push auf den Default-Branch, nie `--force`.
@@ -1370,6 +1374,12 @@ Push auf den Default-Branch, nie `--force`.
    (`git merge-base --is-ancestor` gegen `origin/<default>` oder `gh pr view --json state` = `MERGED`): neuer Lauf, die
    Stories starten mit `fresh: true`.
 6. Beim Merge schreibt der Orchestrator die Antworten als Zeilen in `OPEN_QUESTIONS.md`.
+7. **[Nachtrag, echter Lauf 2026-12-16] Fragen aller Review-Runden.** Der `code-reviewer` fragte in Runde 1 und 2 nach dem
+   Format der Buchnummer (`domain`) und gab in Runde 3 ohne Frage frei. Die Review-Datei zeigt nur die letzte Runde, die
+   Frage stand danach nur noch in `run.json`. Das Dokument nimmt deshalb die `domain`- und `product`-Fragen **jedes**
+   `ReviewRecord` der Story, nicht nur der letzten Runde, auch bei einer gemergten Story (`blocking: false`). Gleicher
+   Text (ohne Groß-/Kleinschreibung und doppelte Leerzeichen) vom selben Reviewer steht einmal da; ähnliche Fragen führt
+   der Code nicht zusammen. Test: Frage in Runde 1, keine in Runde 2, Story gemergt → die Frage steht im Dokument.
 
 **Akzeptanzkriterien:** `spec`-Blockaden stehen im Dokument mit dem Hinweis auf `/review-stories` und werden durch
 `answers` nicht fortgesetzt · dieselbe Antwort zweimal anzuwenden ändert nichts · die Adopt-Tests laufen unverändert.
