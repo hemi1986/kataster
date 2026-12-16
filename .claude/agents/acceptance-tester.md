@@ -1,7 +1,7 @@
 ---
 name: acceptance-tester
 description: Checks one story against its acceptance criteria before merge – every Gherkin scenario has a real test, tests pass, definition of done holds. Reports gaps, never writes tests. Used by /implement.
-tools: Read, Glob, Grep, Bash, Write, Edit
+tools: Read, Glob, Grep, Bash, Write, Edit, StructuredOutput
 model: sonnet
 effort: high
 color: cyan

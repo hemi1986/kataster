@@ -13,9 +13,11 @@ import { RUN, builds, launch, project, run, sh, storyFile, write } from "./fixtu
 test("kataster run refuses inside a harness session, with one explaining line, and starts nothing", () => {
   const p = project();
   for (const variable of ["CLAUDECODE", "OPENCODE"]) {
-    const r = run(p, [], { [variable]: "1" });
-    assert.equal(r.status, 2, r.stderr);
-    assert.match(r.stderr, /start it in a terminal of your own, not inside a Claude Code or OpenCode session/);
+    for (const args of [[], ["--harness", "claude"]]) {
+      const r = run(p, args, { [variable]: "1" });
+      assert.equal(r.status, 2, r.stderr);
+      assert.match(r.stderr, /start it in a terminal of your own, not inside a Claude Code or OpenCode session/);
+    }
   }
   assert.ok(!existsSync(join(p.dir, ".claude", "state", "orchestrator")));
   assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "");
@@ -79,7 +81,36 @@ test("kataster run: wrong use is exit 2 with the usage; what comes later says so
     assert.equal(r.status, 2);
     assert.match(r.stderr, /comes with T1?\d/);
   }
-  assert.equal(run(p, ["--harness", "claude"]).status, 2);
+});
+
+test("kataster run --harness claude is no longer refused: the checks are the Claude adapter's, and nothing is started", () => {
+  const p = project();
+  const config = join(p.scratch, "claude-config");
+  mkdirSync(config);
+  // The repository is not trusted yet: the adapter says what to do.
+  const untrusted = run(p, ["--check", "--harness", "claude"], { CLAUDE_CONFIG_DIR: config });
+  assert.equal(untrusted.status, 1, `${untrusted.stdout}${untrusted.stderr}`);
+  assert.match(untrusted.stderr, /error: start `claude` once in .* and accept the trust dialog/);
+  writeFileSync(join(config, ".claude.json"), JSON.stringify({ projects: { [p.dir]: { hasTrustDialogAccepted: true } } }));
+  const r = run(p, ["--check", "--harness", "claude"], { CLAUDE_CONFIG_DIR: config });
+  assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /Checks passed – nothing was started/);
+  assert.doesNotMatch(r.stderr, /error:/, "the agents the installer ships list StructuredOutput");
+  assert.ok(!existsSync(join(p.dir, ".claude", "state", "orchestrator")));
+  assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "");
+});
+
+test("orchestrator.harness in the profile picks the adapter, and --harness wins over it", () => {
+  const p = project();
+  writeFileSync(join(p.dir, ".claude", "project.json"), JSON.stringify({ ...p.profile, orchestrator: { harness: "claude", worktree: { setup: [] } } }));
+  sh(p.dir, "commit", "-q", "-am", "harness claude");
+  const config = join(p.scratch, "claude-config");
+  mkdirSync(config);
+  const claude = run(p, ["--check"], { CLAUDE_CONFIG_DIR: config });
+  assert.equal(claude.status, 1, `${claude.stdout}${claude.stderr}`);
+  assert.match(claude.stderr, /accept the trust dialog/);
+  const opencode = run(p, ["--check", "--harness", "opencode"], { CLAUDE_CONFIG_DIR: config });
+  assert.equal(opencode.status, 0, `${opencode.stdout}${opencode.stderr}`);
 });
 
 test("kataster run status: no run, then the latest run as a table and as JSON", async () => {

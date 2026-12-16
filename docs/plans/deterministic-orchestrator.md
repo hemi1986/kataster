@@ -1384,6 +1384,57 @@ Kosten einer fortgesetzten Session werden nicht doppelt gezählt.
 trotz 429 (→ `null`), Strom ohne Ergebniszeile.
 **Von Hand:** ein echter Lauf wie in T08. Läuft dabei ein Nutzungslimit voll, kommen die echten Zeilen ohne IDs als Fixture
 in den Test; bis dahin ist der abgelehnte Fall nur angenommen.
+**[Nachtrag 2026-12-16, gemessen oder entschieden mit Claude Code 2.1.348; geht dem Text oben vor]**
+1. **StructuredOutput.** Ein Agent mit `tools:`-Liste liefert trotz `--json-schema` kein `structured_output`, solange
+   `StructuredOutput` nicht in der Liste steht; `story-builder` hat keine Liste und liefert es. Darum steht
+   `StructuredOutput` in `tools:` von `.claude/agents/code-reviewer.md` und `acceptance-tester.md` (die OpenCode-Agenten bleiben,
+   wie sie sind; ein Test hält beides fest). `preflight` meldet einen `error`, wenn einer der drei Agenten in `.claude/agents`
+   fehlt oder eine Liste ohne `StructuredOutput` hat. Fehlt `structured_output` in einem erfolgreichen Ergebnis, gilt
+   `extractJson(result)` aus `opencode.ts`; findet auch das nichts, ist `output` undefined.
+2. **Aufruf.** Zusätzlich immer `--strict-mcp-config`, dazu `--mcp-config <cwd>/.mcp.json`, wenn die Datei existiert (sonst
+   lädt jeder Schritt die persönlichen MCP-Konnektoren des Nutzers). `--disallowedTools`: `Agent,AskUserQuestion,SendMessage,
+   CronCreate,RemoteTrigger,ScheduleWakeup,Workflow,EnterWorktree,ExitWorktree,Monitor,PushNotification`. `cwd` ist
+   `request.cwd`, der Prompt geht über stdin, die Umgebung ist `process.env` plus die Werte aus `open()` plus `request.env`.
+   `--max-budget-usd` zählt nur den einzelnen Aufruf, auch nach `--resume`; ein `request.budgetUsd` über 0 geht unverändert
+   hin. Ist es 0 oder kleiner, startet der Adapter keinen Prozess und gibt `budget` zurück (Detail „the budget of the run is
+   used up", `session` wie im Auftrag): `claude --max-budget-usd 0` endet mit Exit 1 ohne Ergebniszeile, und `stopReason`
+   prüft das Budget nur vor einer neuen Story – eine laufende bekäme sonst zweimal `crash` und würde zu Unrecht blockiert.
+   stdout und stderr werden als Strom in UTF-8 gelesen (`setEncoding`), damit ein Zeichen zwischen zwei Chunks heil bleibt.
+3. **Ergebniszeile, in dieser Reihenfolge.** Eigener Abbruch (`signal`) ist `aborted`, eigene Frist `timeout` – nach SIGTERM
+   kommt keine Ergebniszeile; beendet wird die ganze Prozessgruppe. Keine Ergebniszeile: `crash` mit dem Ende von stderr (ein
+   unbekannter Agent: Exit 1, stdout leer, der Grund nur auf stderr). `startup_failure_reason: "resume_target_not_found"` oder ein
+   Eintrag in `errors`, der mit „No conversation found with session ID" beginnt: `session-not-found`. `subtype:
+   error_max_budget_usd` (gemessen, `is_error` ist true): `budget`. `error_max_structured_output_retries` (nicht gemessen):
+   `ok: true`, `output` undefined. `is_error: true` ist ein Fehler, auch bei `subtype: "success"` (gemessen mit einem
+   unbekannten Modell: `api_error_status` 404) – Zuordnung wie oben, sonst `crash` mit dem Text aus `result` oder `errors`.
+   `rate_limit_info.status` kann auch `allowed_warning` sein; nur `rejected` ist ein Limit.
+4. **Kosten und Tokens.** Kosten des Aufrufs = Summe von `costUSD` über alle Modelle in `model_usage_since_last_result`
+   (gilt je Aufruf, auch nach `--resume`; gemessen). Fehlt das Feld: bei einer neuen Session `total_cost_usd`; bei einer
+   fortgesetzten `total_cost_usd` minus dem letzten Wert, den die Adapter-Instanz für die Session kennt – kennt sie keinen, ist
+   `costUsd` null. Nie der kumulierte Wert. Tokens aus `usage`; ist `usage` überall 0 (so bei `error_max_budget_usd`), aus
+   `model_usage_since_last_result` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`).
+5. **preflight.** Für die Warnung zu fehlenden Allow-Regeln zählen `.claude/settings.json` im Repo und die `settings.json` im
+   Claude-Konfigurationsordner des Nutzers; `.claude/settings.local.json` zählt nicht, weil sie in den Worktrees fehlt – steht
+   eine Regel nur dort, sagt die Warnung das. Bei `permissionMode: dontAsk` gehört auch das Bearbeiten von Dateien zu den
+   nötigen Regeln: Erfüllt ist es mit einem Eintrag `Edit` oder `Edit(…)` in `permissions.allow` (der Pfad wird nicht bewertet;
+   `Write` allein zählt nicht). Die Warnung nennt ihn `Edit(/**)` und führt ihn vor `git add` auf; bei `acceptEdits` wird nichts
+   gemeldet (gemessen, siehe Anhang). `--version` hat wie bei OpenCode eine großzügige Frist (120 s).
+6. **main.ts.** Die Sperre für `--harness claude` entfällt; der Adapter wird nach `config.harness` gewählt. In einer Claude- oder
+   OpenCode-Session verweigert der Lauf weiter den Start.
+7. **Ablauftests.** Statt aller Tests aus T08 und T09 laufen vier Abläufe über den echten Adapter mit dem Fake-Programm:
+   `fast`-Story bis `done`; `light`-Story mit Blocker, Fix-Runde in derselben Builder-Session, Re-Review in einer neuen Session;
+   ungültige Antwort, dann ein Retry mit `--resume`; unbekannte Session, dann eine neue Session mit vollem Prompt. Die übrigen
+   Abläufe laufen nur über den Fake-Adapter, damit die Suite schnell bleibt.
+
+**[Nachtrag, Umsetzung]** Zwei Stellen sind im Code so entschieden: (a) Als vertraut gilt ein Repo, wenn `hasTrustDialogAccepted`
+für **den Git-Hauptordner** in `.claude.json` des Konfigurationsordners (`$CLAUDE_CONFIG_DIR`, sonst `~/.claude.json`) `true` ist
+– gemessen, nur dieser eine Eintrag zählt (siehe Anhang): ein vertrauter Ordner über dem Repo zählt nicht, bei einem Projekt in
+einem Unterordner zählt der Eintrag des Repos, nicht der des Unterordners. Der Adapter sucht genau einen Ordner nach (und dessen
+`realpath`): den Hauptordner des Repos von `root` – bei einem Worktree der des Haupt-Checkouts, über das gemeinsame `.git` –, ist
+`root` kein Git-Repo, `root` selbst. (b) Ein Ergebnis mit
+`rate_limit_info.status: "rejected"` ist immer `rate-limit`, auch mit `api_error_status` 401; sonst entscheidet
+`api_error_status`.
+
 **Abhängigkeiten:** T07; für die Ablauftests T09.
 
 ### T11 – Konflikte, Abschluss, Push, PR
@@ -1717,8 +1768,29 @@ stream-json --verbose` liefert schon bei einem erlaubten Aufruf eine Zeile `type
 `api_error_status`, `usage`, `modelUsage`, `total_cost_usd`, `permission_denials`; mit `--json-schema` steht dort auch
 `structured_output`. Das Verhalten von `flaky.jsonl` (T08b, Schritt 2) ist in einem Wegwerf-Repo nachgestellt.
 
-**Nur dokumentiert oder angenommen, nicht ausprobiert:** die Claude-Fehlerarten `error_max_budget_usd` und
-`error_max_structured_output_retries` · die Codes 403, 429 und 529 · **[Nachtrag]** `rate_limit_info` mit `status: "rejected"` bei
+**[Nachtrag] Gemessen oder entschieden am 2026-12-16 mit Claude Code 2.1.348** (aus dem Auftrag zu T10 übernommen, im PR nicht erneut gemessen): ein Agent mit `tools:`-Liste liefert mit `--json-schema` nur dann
+`structured_output`, wenn `StructuredOutput` in der Liste steht, einer ohne Liste liefert es · `--max-budget-usd` zählt den
+einzelnen Aufruf, auch nach `--resume`; `error_max_budget_usd` hat `is_error: true` und `usage` aus lauter Nullen, die Zahlen stehen in
+`model_usage_since_last_result` · `model_usage_since_last_result` (mit `costUSD` je Modell) gilt je Aufruf, `total_cost_usd` und
+`modelUsage` sind nach `--resume` kumuliert · unbekannter Agent: Exit 1, kein Ergebnis auf stdout, der Grund auf stderr · unbekannte
+Session bei `--resume`: `startup_failure_reason: "resume_target_not_found"` und ein `errors`-Eintrag „No conversation found with
+session ID …" · unbekanntes Modell: `subtype: "success"`, `is_error: true`, `api_error_status: 404` · nach SIGTERM kommt keine
+Ergebniszeile · `rate_limit_info.status` ist `allowed`, `allowed_warning` oder `rejected` · ohne `--strict-mcp-config` lädt ein
+Schritt die MCP-Konnektoren des Nutzers.
+
+**[Nachtrag] Gemessen am 2026-12-16 mit Claude Code 2.1.348 (Korrekturen zu T10):** Mit `--permission-mode dontAsk` und ohne Edit-Regel wird
+jedes Schreiben verweigert (`Write` und `Edit`); mit `Edit(/**)` in `.claude/settings.json` gehen beide, auch in einem Worktree,
+eine eigene `Write`-Regel ist nicht nötig; mit `acceptEdits` geht das Schreiben ohne Regel · Vertrauen: es zählt nur der Eintrag des
+Git-Hauptordners (`git rev-parse --show-toplevel`); ein vertrauter Ordner über dem Repo zählt nicht, bei einem Projekt in einem
+Unterordner zählt der Eintrag des Hauptordners, der des Unterordners nicht, und ein Worktree eines vertrauten Repos ist vertraut ·
+`claude --max-budget-usd 0` endet mit Exit 1 ohne Ergebniszeile („must be a number greater than 0") · zusammengesetzte Befehle
+(`git add -A && git commit …`, eine Pipe nach dem Testbefehl) laufen in `dontAsk` mit den einfachen Allow-Regeln der Teilbefehle ·
+der Adapter lief am 2026-12-16 mit dem echten Claude Code 2.1.348 und Haiku (strukturierte Antwort, `--resume`, unbekannte
+Session, Kosten je Aufruf). Ein ganzer Lauf steht noch aus. Nachgestellt (kein Messwert des Programms): `chunk.toString("utf8")`
+je Chunk macht aus „Grüße" „Gr��ße", wenn ein Zeichen zwischen zwei Chunks liegt.
+
+**Nur dokumentiert oder angenommen, nicht ausprobiert:** die Claude-Fehlerart `error_max_structured_output_retries` · die Codes
+403, 429 und 529 · **[Nachtrag]** `rate_limit_info` mit `status: "rejected"` bei
 erreichtem Limit, und ob es das Ereignis auch mit API-Schlüssel statt Abo gibt · ob das Kataster-Plugin im Worktree lädt · ein
 ganzer Implement-Schritt headless. T06, T08 und T10 prüfen das von Hand; weicht etwas ab, wird nur der jeweilige Adapter
 angepasst.

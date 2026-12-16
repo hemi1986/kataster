@@ -580,7 +580,7 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
 `kataster run` is the marathon without a model steering it: a program in your terminal picks the stories, makes a
 worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
 Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
-it is built in tasks, and this is what runs today (T01–T08b):
+it is built in tasks, and this is what runs today (T01–T10, apart from what is named below):
 
 ```bash
 kataster run --check                # the checks before a run, no model call
@@ -589,8 +589,21 @@ kataster run --stories ST-001 --no-push
 kataster run status [--json]        # the latest run: story, phase, rounds, time, tokens, reason
 ```
 
-- **One story at a time, OpenCode only.** `--parallel` above 1 (T16), `--harness claude` (T10), `resume`, `answers` and
-  `retry` (T12, T13) are named when asked for and do nothing yet.
+- **One story at a time, one harness per run.** `--harness opencode` (the default) or `--harness claude`, also
+  `orchestrator.harness` in `.claude/project.json`. `--parallel` above 1 (T16), `resume`, `answers` and `retry` (T12, T13)
+  are named when asked for and do nothing yet.
+- **With Claude Code** a step is one `claude -p` process (`--output-format stream-json --json-schema`, the prompt on stdin).
+  `--check` tells you what is missing: Claude Code 2.1.259 or newer; the three agents in `.claude/agents`, the two
+  reviewers with `StructuredOutput` in their `tools:` list (`kataster upgrade` brings it – without it `--json-schema` gives
+  no structured answer); the repository trusted (start `claude` once in it and accept the dialog – an untrusted repository
+  ignores the allow rules; only the entry of the Git main folder counts, so a trusted folder above the repository does not,
+  and for a project in a subfolder the folder of the repository does, not the subfolder; a worktree of a trusted
+  repository is trusted); allow rules for `Edit(/**)` (needed with `dontAsk`, which refuses every write without it; not
+  with `acceptEdits`), `git add`, `git commit` and your test commands in `.claude/settings.json` or your own settings.
+  `.claude/settings.local.json` is not in a worktree, so it does not count, and `.claude/settings.json` must be committed:
+  the worktrees see the committed state. A step loads no MCP server of yours except the `.mcp.json` of the repository. The adapter never
+  writes a permission or a setting. `orchestrator.claude.permissionMode` is `dontAsk` (default) or `acceptEdits`;
+  `orchestrator.limits.budgetUsd` is enforced per call by `--max-budget-usd`, with what is left of it.
 - **Every lane.** A story goes from `ready` to `done` on the integration branch `marathon/<date>`: worktree, builder
   step, the five gates (protected paths, committed, spec unchanged, criteria, verify), the reviews of its lane, rebase,
   gates again, `git merge --no-ff`, bookkeeping (`done`, backlog, repository map) in the commit `ST-NNN: done`. The

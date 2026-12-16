@@ -20,6 +20,7 @@ const root = resolve(here, "..", "..", "..");
 const cli = resolve(root, "bin", "kataster.mjs");
 const yamlSource = resolve(root, ".claude", "node_modules", "yaml");
 const opencodeFixture = resolve(here, "opencode-server.mjs");
+export const claudeFixture = resolve(here, "claude");
 export const NOW = new Date(2026, 11, 15, 10, 0, 0);
 export const RUN = "2026-12-15";
 export const BRANCH = `marathon/${RUN}`;
@@ -96,13 +97,13 @@ export const checkout = (dir) => ({
   story: readFileSync(join(dir, "docs/stories/ST-001-extract-helper.md"), "utf8"),
 });
 
-/** Starts a run like `main.ts` does and drives it with the fake harness. */
-export async function launch(p, script, { only = null, signal = new AbortController().signal, overrides } = {}) {
+/** Starts a run like `main.ts` does and drives it with the fake harness – or with `adapter`, a real one on a fake program. */
+export async function launch(p, script, { only = null, signal = new AbortController().signal, overrides, adapter: given } = {}) {
   const started = startRun({ root: p.dir, config: p.config, profile: p.profile, now: NOW, only, overrides });
   assert.ok(started.ok, started.detail);
   const store = openStore(p.dir, started.state.run);
   store.create(started.state);
-  const adapter = createFakeHarness(script);
+  const adapter = given ?? createFakeHarness(script);
   const lines = [];
   let t = NOW.getTime();
   const result = await drive(started.state, { adapter, store, config: p.config, root: p.dir, now: () => new Date((t += 1000)), signal, say: (l) => lines.push(l) });
@@ -129,13 +130,15 @@ export const subjects = (dir, ref) => sh(dir, "log", "--topo-order", "--format=%
 /** The entries of the base check in the run's log. */
 export const baseLog = (r) => readFileSync(join(r.store.dir, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.type === "base-verify");
 
-/** An `opencode` on the PATH that is the fake server of the adapter tests. */
+/** An `opencode` and a `claude` on the PATH that are the fake programs of the adapter tests. */
 export function fakeOpencode(scratch) {
   const bin = join(scratch, "bin");
   mkdirSync(bin, { recursive: true });
-  const file = join(bin, "opencode");
-  writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${opencodeFixture}" "$@"\n`);
-  chmodSync(file, 0o755);
+  for (const [name, fixture] of [["opencode", opencodeFixture], ["claude", claudeFixture]]) {
+    const file = join(bin, name);
+    writeFileSync(file, `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`);
+    chmodSync(file, 0o755);
+  }
   return bin;
 }
 
