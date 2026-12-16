@@ -166,6 +166,14 @@ checks that decide without a model whether a story's branch moves on.
 - Before the gates the generated `BACKLOG.md` and `DONE.md` are put back to the base and committed
   (`ST-NNN: restore the generated backlog`).
 
+**Faster, inside and out.**
+
+- `kataster run` and `kataster run --check` ended up to five seconds late: the grace period for stopping the OpenCode server
+  ran on after the server had left. It now ends with the server.
+- The test suite of this repository takes about a quarter of the time: a compile cache for the scripts the tests start, the
+  scratch projects in memory where there is room, and the tests of `kataster run` in four files that run side by side
+  (`test/setup.mjs`). A run no longer leaves its projects in the temp directory.
+
 ## 0.14.0 – 2026-12-15
 
 A minor release: the marathon for solo developers – triage, lanes from the spec, batches, the flaky retry and list
