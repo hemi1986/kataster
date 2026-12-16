@@ -1390,7 +1390,7 @@ in den Test; bis dahin ist der abgelehnte Fall nur angenommen.
 
 **Ziel:** Ein Lauf über mehrere Stories endet in einem PR, und ein Konflikt geht an den Builder zurück.
 **Dateien:** neu `.claude/orchestrator/finish.ts`, `test/orchestrator-finish.test.mjs`; geändert `merge.ts`,
-`driver.ts`.
+`driver.ts` und für den Nachtrag zu den Meldungen `decide.ts`.
 
 **Schritte:**
 1. Konfliktrunde nach 5.8, Schritt 2.
@@ -1407,6 +1407,17 @@ in den Test; bis dahin ist der abgelehnte Fall nur angenommen.
 **[Nachtrag, echter Lauf 2026-12-16] Überholte Entscheidungen.** Der Builder entscheidet in einer Fix-Runde manchmal neu, was er vorher
 anders entschieden hat; beide Einträge stehen in `decisions`. Die Zusammenfassung listet sie je Story in der Reihenfolge der
 Durchgänge und schreibt darüber, dass bei einem Widerspruch die spätere gilt. Der Code rät nicht, welche überholt ist.
+
+**[Nachtrag, echter Lauf 2026-12-16-6] Nur Meldungen, die noch jemand braucht.** Mit T09d kamen aus fünf Stories 26 Meldungen, viele
+sagen dasselbe in anderen Worten. Im Prompt von ST-009 betrafen 5 von 20 gezeigten Zeilen die Story selbst, alle anderen eine Story,
+die schon `done` war; 6 weitere fielen der Grenze zum Opfer. Der Code vergleicht keine Texte, er filtert nach dem Zustand:
+- **Prompt:** `siblingFindings` lässt eine Meldung über eine **andere** Story weg, wenn diese im Lauf `done` ist. Meldungen über die
+  eigene Story bleiben immer, Reihenfolge und `MAX_SIBLINGS` auch. Der Zustand behält alles.
+- **Zusammenfassung** („Interactions found", T09b): Eine Zeile bekommt eine Meldung, wenn die betroffene Story im Lauf nicht `done` ist
+  oder nicht zum Lauf gehört, oder wenn sie in `run.stories` **vor** der meldenden Story steht – dann hat sie beim Bauen niemand gelesen.
+  Der Rest ist eine Zahl: „n more were about stories built later in this run – their builders had them in the prompt". Mit T16
+  ist die Reihenfolge in `run.stories` kein Beleg mehr; dort zählt, ob die betroffene Story beim Melden schon `done` war.
+- **Tests:** je Fall einer; dazu eine Story ohne übrige Meldungen: Der Teil fehlt dann ganz.
 
 **Akzeptanzkriterien:** Zwei Stories, die dieselbe Zeile ändern, landen nach einer Konfliktrunde beide auf dem
 Integrationsbranch · nach einer Konfliktrunde läuft in den Spuren `light` und `full` der `code-reviewer` noch einmal · nie ein
