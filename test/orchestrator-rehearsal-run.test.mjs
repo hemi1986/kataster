@@ -46,6 +46,23 @@ test("probe rehearsal: no events.yaml means no hotspots; the status of every sto
   assert.deepEqual(r.probe.entries.map((e) => e.id), ["ST-001"]);
 });
 
+test("probe rehearsal: the criteria are the scenario titles, then every checklist item as written – the (human) marker stays", () => {
+  const p = project({ stories: [] });
+  add(p, "ST-001", "tidy", { criteria: ["The helper is extracted", "(human) Check it on two devices", "The notes are updated"] });
+  write(p.dir, "docs/stories/ST-002-place-a-booking.md", story("ST-002", "place-a-booking", { type: "domain" }).replace(
+    /## Acceptance Criteria[\s\S]*$/,
+    "## Acceptance Criteria\n\nScenario: A free slot is booked\n  Given a free slot\n  When it is booked\n  Then it is taken\n\nScenario: A taken slot is refused\n  Given a taken slot\n  When it is booked\n  Then it is refused\n",
+  ));
+  commitAll(p);
+  const r = probeRehearsal(p.dir);
+  assert.ok(r.ok, r.detail);
+  assert.deepEqual(r.probe.details["ST-001"], {
+    file: "docs/stories/ST-001-tidy.md",
+    criteria: ["The helper is extracted", "(human) Check it on two devices", "The notes are updated"],
+  });
+  assert.deepEqual(r.probe.details["ST-002"].criteria, ["A free slot is booked", "A taken slot is refused"]);
+});
+
 test("probe rehearsal: a checkout the probe cannot read is an error with the reason, not a crash", () => {
   const p = project();
   write(p.dir, "docs/domain/events.yaml", "hotspots: [");

@@ -155,7 +155,7 @@ export interface RehearsalProbe {
   status: Record<string, string>;
   /** Per `ready` story the open hotspots that name it, or one of the rules it names (`hotspotsOf`). */
   hotspots: Record<string, { id: string; question: string }[]>;
-  /** Per `ready` story: its file (repo-relative) and what it promises – the scenario titles, then the `(human)` items. */
+  /** Per `ready` story: its file (repo-relative) and what it promises – the scenario titles, then the text of every item of the checklist as written (ticked or not, a `(human)` marker stays). */
   details: Record<string, { file: string; criteria: string[] }>;
 }
 

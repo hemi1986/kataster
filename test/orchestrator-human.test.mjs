@@ -171,6 +171,7 @@ test("kataster run --dry-run --markdown: stdout is only the document, no file ch
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
   assert.ok(r.stdout.startsWith("# Run plan\n"), r.stdout);
   assert.match(r.stdout, /### 1\. ST-003 – free step\n\n- File: \[docs\/stories\/ST-003-free-step\.md\]\(docs\/stories\/ST-003-free-step\.md\)/);
+  assert.match(r.stdout, /### 1\. ST-003 – free step\n[\s\S]*?- Criteria:\n {2}- The helper is extracted\n {2}- The notes are updated\n/);
   assert.match(r.stdout, /- ST-001 – needs a person: Check it on two devices\n- ST-002 – waits for ST-001 \(needs a person\)/);
   assert.doesNotMatch(r.stdout, /Conflict keys|The base is not verified|Order the stories would be built/);
   assert.equal(r.stdout.endsWith("\n"), true);

@@ -63,7 +63,7 @@ export function checklist(story: d.Story): { done: boolean; text: string }[] {
 }
 
 /** The marker at the start of a checklist item that only a person can do (the same in every language). */
-export const HUMAN_MARKER = /^\(human\)\s+\S/i;
+const HUMAN_MARKER = /^\(human\)\s+\S/i;
 
 /**
  * The checklist items marked `(human)`, without the marker – ticked or not: a ticked one counts as well, the rest of the

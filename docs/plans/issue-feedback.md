@@ -160,7 +160,9 @@ with the marker never reaches a builder of a run.
    such a story with `/implement`.
 2. `types.ts`: `BacklogEntry` gets `human: string[]`. `RehearsalProbe` gets
    `details: Record<string, { file: string; criteria: string[] }>` for every `ready` story: `file` relative to the repository (`d.rel`),
-   `criteria` = `scenarioTitles(story)`, then the texts of `checklist(story)` with the marker. `probe.ts` fills both.
+   `criteria` = `scenarioTitles(story)`, then the texts of **all** items of `checklist(story)`, unchanged – ticked or not, a `(human)` marker
+   stays in the text. (A story with the marker is never in *Stories in order*, and a chore or task has no scenarios: without the plain items
+   the plan would show no criteria for them.) `probe.ts` fills both.
 3. `decide.ts`, `nextEntry`: an entry with a non-empty `human` is never handed out. Nothing else changes: the stories that depend on it
    keep an open dependency and wait.
 4. `rehearsal.ts`, `leftOver`, in this order: `does not exist` · `is <status>, not ready` · **new** `needs a person: <first item>`, with
