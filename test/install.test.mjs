@@ -368,6 +368,26 @@ test("doctor checks the story branch pattern", () => {
   assert.match(set(undefined).out, /✓ Story branch pattern {2}\(\{story\}\)/);
 });
 
+test("doctor checks the heading of the ADR log", () => {
+  const dir = repo({ "package.json": "{}" });
+  run(["init", dir, "--yes", "--no-install"]);
+  assert.equal(json(dir, ".claude/project.json").adr, undefined, "init must not write the key");
+  assert.match(run(["doctor", dir]).out, /✓ ADR log heading {2}\(Editorial changes\)/);
+
+  const set = (value) => {
+    const profile = json(dir, ".claude/project.json");
+    profile.adr = { editorialHeading: value };
+    writeFileSync(join(dir, ".claude/project.json"), JSON.stringify(profile), "utf8");
+    return run(["doctor", dir]);
+  };
+  assert.match(set("Redaktionelle Änderungen").out, /✓ ADR log heading {2}\(Redaktionelle Änderungen \(and Editorial changes\)\)/);
+  for (const invalid of ["", "   ", "## X", "a\nb", 3, ["x"]]) {
+    const result = set(invalid);
+    assert.equal(result.code, 1);
+    assert.match(result.out, /✗ ADR log heading {2}\(adr\.editorialHeading .*'## Editorial changes' applies/, JSON.stringify(invalid));
+  }
+});
+
 test("doctor flags ADRs whose status is not in the frontmatter", () => {
   const dir = repo({
     "package.json": "{}",

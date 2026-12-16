@@ -374,6 +374,7 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
   "artifacts": { "commitReviews": true, "commitMetrics": true },
   "glossary": ["CONTEXT.md", "docs/glossary.md"], // optional, default ["CONTEXT.md"]
   "adopt": { "skip": ["libs/logging", "libs/nest-*"] }, // optional: what an adopt marathon leaves out
+  "adr": { "editorialHeading": "Redaktionelle Änderungen" }, // optional, default "Editorial changes"
   "backlog": {
     "provider": "local",
     "github": { "repo": "", "labelPrefix": "kataster" },
@@ -402,6 +403,10 @@ story's file name without `.md`, in lower case: the default `"{story}"` gives `s
 letters, digits and `. _ / -`, without `..` or `//`, a leading `/` or `-`, a trailing `/` or `.`, or a part between
 slashes that starts with `.` or ends with `.lock`; anything else counts as not set, and `doctor` fails on it. Change it between stories: a story already in progress is looked
 for under the new name, and its branch is not found.
+
+`adr.editorialHeading` is the heading of the log of editorial changes in an accepted ADR, for a project whose ADRs are not in
+English. `## Editorial changes` stays valid next to it, so older ADRs keep their log; `init` and `upgrade` never write the key,
+and `doctor` names a value that is not a single line of text without a leading `#`.
 
 `orchestrator` configures `kataster run` (`docs/plans/deterministic-orchestrator.md`, built step by step – see *The
 orchestrator* below for what runs today). The block names only what differs from the defaults in

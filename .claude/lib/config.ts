@@ -176,6 +176,31 @@ export function invalidStoryBranch(profile: Obj = loadProfile()): unknown {
   return raw === undefined || raw === null || validStoryBranch(raw) ? null : raw;
 }
 
+export const DEFAULT_EDITORIAL_HEADING = "Editorial changes";
+
+/**
+ * A heading for the log of editorial changes in an ADR: a string that is not empty after trimming, has no line break
+ * and does not start with `#`. `kataster doctor` has a copy of this rule (`src/cli.mjs`).
+ */
+function validEditorialHeading(raw: unknown): raw is string {
+  return typeof raw === "string" && raw.trim() !== "" && !/[\r\n]/.test(raw) && !raw.trim().startsWith("#");
+}
+
+/**
+ * Reads `.claude/project.json` → `adr.editorialHeading`, trimmed; the default when it is not set or not valid. The
+ * default heading stays valid next to it (`protect-files.ts`), so a project that sets the key later keeps its older ADRs.
+ */
+export function editorialHeading(profile: Obj = loadProfile()): string {
+  const raw = profile.adr?.editorialHeading;
+  return validEditorialHeading(raw) ? raw.trim() : DEFAULT_EDITORIAL_HEADING;
+}
+
+/** `adr.editorialHeading` as written when it is set and not valid, otherwise null. */
+export function invalidEditorialHeading(profile: Obj = loadProfile()): unknown {
+  const raw = profile.adr?.editorialHeading;
+  return raw === undefined || raw === null || validEditorialHeading(raw) ? null : raw;
+}
+
 /**
  * Packages and concepts an adopt marathon leaves out (`.claude/project.json` → `adopt.skip`): repository paths or
  * globs of a package, or concept names. Infrastructure without domain language – a logging or config package – would

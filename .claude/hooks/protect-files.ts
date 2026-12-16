@@ -15,10 +15,12 @@
  *   - `status: accepted` → `status: superseded by ADR-NNNN`, nothing else,
  *   - an editorial change (typo, outdated path, formatting) that keeps `status: accepted`, keeps every earlier entry
  *     of the `## Editorial changes` section and adds at least one entry `- YYYY-MM-DD: <what changed>` to it. The
- *     decision itself never changes this way; a changed decision is a new ADR.
+ *     decision itself never changes this way; a changed decision is a new ADR. The heading of the section is also
+ *     `adr.editorialHeading` of `.claude/project.json` when that is set; the English one always stays valid.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { DEFAULT_EDITORIAL_HEADING, editorialHeading } from "../lib/config.ts";
 import { rel, ROOT } from "../lib/discovery.ts";
 
 const GENERATED = new Set(["docs/stories/BACKLOG.md", "docs/stories/DONE.md", "docs/domain/event-storming.md"]);
@@ -35,15 +37,21 @@ if (typeof fp !== "string" || !fp) process.exit(0);
 const path = isAbsolute(fp) ? fp : join(data.cwd || ROOT, fp);
 const r = rel(path);
 
-/** The dated entries of the `## Editorial changes` section, in order. */
+/**
+ * The dated entries of the log sections, in the order of the file: every `##` section whose heading is the default one
+ * or the configured one (trimmed, without case; plain string comparison, never a pattern built from the value).
+ */
 function editorialEntries(text: string): string[] {
-  const lines = text.replaceAll("\r\n", "\n").split("\n");
-  const start = lines.findIndex((line) => /^##\s+Editorial changes\s*$/i.test(line));
-  if (start === -1) return [];
+  const names = new Set([DEFAULT_EDITORIAL_HEADING, editorialHeading()].map((name) => name.toLowerCase()));
   const out: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^#{1,2}\s/.test(line)) break;
-    if (/^\s*[-*]\s+\d{4}-\d{2}-\d{2}\s*[:–-]\s*\S/.test(line)) out.push(line.trim());
+  let inLog = false;
+  for (const line of text.replaceAll("\r\n", "\n").split("\n")) {
+    const heading = /^(#{1,2})\s+(.*?)\s*$/.exec(line);
+    if (heading) {
+      inLog = heading[1] === "##" && names.has(heading[2].toLowerCase());
+      continue;
+    }
+    if (inLog && /^\s*[-*]\s+\d{4}-\d{2}-\d{2}\s*[:–-]\s*\S/.test(line)) out.push(line.trim());
   }
   return out;
 }
@@ -101,7 +109,7 @@ if (/^docs\/adr\/\d{4}-.*\.md$/.test(r) && existsSync(path)) {
       `'${r}' is an accepted ADR. A changed decision is a new ADR (status: proposed); once the user accepts it, ` +
         "only change this one's status to 'superseded by ADR-NNNN'. An editorial change (typo, outdated path, " +
         "formatting) keeps 'status: accepted' and adds a line '- YYYY-MM-DD: <what changed>' under " +
-        "'## Editorial changes'.",
+        `'## ${editorialHeading()}'.`,
     );
   }
 }
