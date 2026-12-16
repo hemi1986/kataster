@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -517,6 +517,20 @@ test("the hook checks a spec file that is written, and skips README and files th
   assert.equal(validate(dir).code, 1, "a file that is no spec is an error in a run over all stories");
 });
 
+test("a spec file whose name is no slug is an error in the linter, the backlog run and the hook, not a silent pass", () => {
+  const dir = project(GOOD);
+  for (const name of ["Order-Refunds", "order_refunds"]) {
+    const path = `docs/features/${name}.md`;
+    write(dir, path, interactions("- none"));
+    for (const r of [lint(dir, path), validate(dir), hook(dir, path)]) {
+      assert.notEqual(r.code, 0, r.out);
+      assert.ok(r.out.includes(`the file name '${name}.md' must be lowercase kebab-case`), r.out);
+    }
+    rmSync(join(dir, path));
+  }
+  assert.equal(lint(dir, "docs/features/README.md").code, 0);
+});
+
 test("a fresh install seeds docs/features/README.md and the template ships", () => {
   const dir = repo();
   const readme = readFileSync(join(dir, "docs", "features", "README.md"), "utf8");
@@ -528,6 +542,9 @@ test("a fresh install seeds docs/features/README.md and the template ships", () 
 test("the feature specs are protected from the builder", () => {
   assert.equal(isProtected("docs/features/order-refunds.md", []), true);
   assert.equal(isProtected("docs/stories/ST-001-x.md", []), false);
-  const agent = readFileSync(resolve(here, "..", ".opencode", "agents", "story-builder.md"), "utf8");
-  assert.match(agent, /resource: docs\/features\/\*\n\s+effect: deny/);
+  const agent = (path) => readFileSync(resolve(here, "..", path), "utf8");
+  for (const name of ["story-builder", "story-worker"]) {
+    assert.match(agent(`.opencode/agents/${name}.md`), /resource: docs\/features\/\*\n\s+effect: deny/, name);
+  }
+  assert.match(agent(".claude/agents/story-worker.md"), /path-guard\.ts" --deny [^']*docs\/features\//);
 });

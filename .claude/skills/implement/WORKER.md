@@ -9,7 +9,7 @@ build it on the story branch up to a green verify and end with a **report**; you
 | Tracker | untouched: every `story-status.ts` call carries `--no-tracker` | syncs it – `done` after the merge, the push at the end |
 | Steps | 1.3–1.5, 2, 2a, 3, 4 – on a continuation also 6 | 5 (reviews), 7 (`done`, push, pull request, merge), 8 |
 | Questions | become the report | talks to the user |
-| `CONTEXT.md`, `docs/adr/`, `docs/reviews/` | reads; proposes in the report | writes |
+| `CONTEXT.md`, `docs/adr/`, `docs/features/`, `docs/reviews/` | reads; proposes in the report | writes |
 | Subagents | none | starts the reviewers on the worker's branch |
 
 You start no subagent, task or child session – reviewers and `ux-designer` are the orchestrator's, also where the
