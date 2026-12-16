@@ -755,9 +755,9 @@ test("runStep: a session that is gone is replaced at once by a new one with the 
   assert.equal((await runStep(deps(again, adapter2).deps, job(again))).kind, "implemented");
 });
 
-test("runStep: a timeout or crash gets one more try – implement as `resume` in a new session – then `step-failed`", async () => {
+test("runStep: a timeout or crash gets one more try – `build` as `resume` in a new session – then `step-failed`", async () => {
   const base = setup();
-  const s = withStory(base, { builderSession: "ses_1", order: { kind: "findings", findings: [FINDING({ id: "CR-1" })] }, fixRounds: 1 });
+  const s = withStory(base, { builderSession: "ses_1", order: { kind: "build" } });
   const adapter = createFakeHarness([
     () => failure("timeout", "no answer in 60 min", { session: "ses_1" }),
     () => ok(implemented()),
@@ -776,6 +776,26 @@ test("runStep: a timeout or crash gets one more try – implement as `resume` in
   assert.equal(twice.calls.length, 2);
   assert.equal(failed.record.result, "step-failed");
   assert.equal(readStep(failed.file).raw.length, 2);
+});
+
+test("runStep: a crash in a findings, gates or answers order keeps the order – a new session with the full prompt, so nothing asked is lost", async () => {
+  const base = setup();
+  const orders = [
+    [{ kind: "findings", findings: [FINDING({ id: "CR-1" })] }, /## Findings to fix/, { resolved: [{ id: "CR-1", action: "fixed", note: "" }] }],
+    [{ kind: "gates", failed: [{ name: "verify", ok: false, summary: "test red", excerpt: "FAIL order" }] }, /FAIL order/, {}],
+    [{ kind: "answers", answers: [{ id: "Q-001", question: "Which rounding?", answer: "Round up" }] }, /Round up/, {}],
+  ];
+  for (const [order, asked, over] of orders) {
+    const s = withStory(base, { builderSession: "ses_1", order, fixRounds: 1 });
+    const adapter = createFakeHarness([() => failure("crash", "boom", { session: "ses_1" }), () => ok(implemented(over))]);
+    const result = await runStep(deps(s, adapter).deps, job(s));
+    assert.equal(result.kind, "implemented", order.kind);
+    assert.equal(adapter.calls.length, 2, `${order.kind}: the answer to the order needs no retry`);
+    assert.equal(adapter.calls[1].session, null, order.kind);
+    assert.match(adapter.calls[1].prompt, asked, order.kind);
+    assert.doesNotMatch(adapter.calls[1].prompt, /an earlier pass was cut off/, order.kind);
+    assert.ok(sections(adapter.calls[1].prompt).includes("Rules"), `${order.kind}: the full prompt`);
+  }
 });
 
 test("runStep: a crash during a conflict order leaves it a conflict – a new session, the full prompt with the files and what to do", async () => {

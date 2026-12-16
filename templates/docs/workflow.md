@@ -72,7 +72,7 @@ is what to read when you are unsure where something belongs.
 | `/groom-backlog` | periodic challenge of the open backlog |
 | `/implement [ST-NNN]` | one story on its branch: domain = test-first, chore/task = checklist without Gherkin matching; reviewed in the lane its `type` and `risk` give it; `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` = worker mode for an orchestrator |
 | `/marathon [resume]` | unattended run: the main session orchestrates – plan and claim, `story-worker`, reviews, merge into `marathon/<date>`, verify – one pull request at the end; `--max-stories`, `--max-failures`, `--no-gate-foundation`, `--budget-tokens`, `--budget-usd`, `--max-batch` |
-| `kataster run`, `kataster run answers [<run>]` | the marathon as a program in your own terminal, without a model steering it; `answers` applies what you typed into `.kataster/questions-<run>.md` and continues the blocked stories (`--check`, `--dry-run`, `status`: see the toolkit's README) |
+| `kataster run`, `run answers [<run>]`, `run resume [<run>]`, `run retry ST-NNN` | the marathon as a program in your own terminal, without a model steering it; `answers` applies what you typed into `.kataster/questions-<run>.md` and continues the blocked stories, `resume` goes on with a run that was cut off or stopped, `retry` tries a blocked story again (`--check`, `--dry-run`, `status`: see the toolkit's README) |
 | `marathon-plan.ts`, `marathon-state.ts` | the next story of a run and why it stops; the run's state: `start-run`, `claim`, `review`, `result`, `escalate`, `release`, `resume`, `finish`, `status`, `summary` |
 | `tdd` | red → green loop, good tests, seams |
 | `codebase-design` | vocabulary for deep modules |

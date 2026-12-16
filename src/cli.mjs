@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -333,8 +333,23 @@ function runOrchestrator(args) {
   if (!root) {
     throw new Error(`No Kataster installation with the orchestrator found here (missing ${RUN}) – run \`kataster init\` or \`kataster upgrade\` in this repository first.`);
   }
-  const r = spawnSync(process.execPath, [join(root, RUN), ...args], { cwd: root, stdio: "inherit" });
-  process.exitCode = r.status ?? 1;
+  // Not `spawnSync`: Ctrl+C reaches this process too, and by default it would die and hand the terminal back while the
+  // run goes on. The orchestrator counts the signals; this process waits for it. SIGTERM is passed on.
+  const child = spawn(process.execPath, [join(root, RUN), ...args], { cwd: root, stdio: "inherit" });
+  const wait = () => {};
+  const forward = () => child.kill("SIGTERM");
+  process.on("SIGINT", wait);
+  process.on("SIGTERM", forward);
+  return new Promise((resolve, reject) => {
+    const done = (code) => {
+      process.off("SIGINT", wait);
+      process.off("SIGTERM", forward);
+      process.exitCode = code ?? 1;
+      resolve();
+    };
+    child.on("error", reject);
+    child.on("exit", done);
+  });
 }
 
 /**

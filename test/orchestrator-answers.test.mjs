@@ -87,7 +87,7 @@ test("blocked without a question: the document says so and answers resumes nothi
   const r = await launch(p, [() => ok("not json", { text: "sorry" }), () => ok("still not", { text: "sorry" })]);
   assert.equal(r.state.stories["ST-001"].blocked.kind, "invalid-output");
   assert.equal(storeOf(p).questions.length, 0);
-  assert.match(readDoc(p), /## Blocked without a question\n\n- `ST-001` – blocked \(invalid-output\): .* `kataster run retry` \(not in this version yet\) will start it again; `kataster run answers` does not\./);
+  assert.match(readDoc(p), /## Blocked without a question\n\n- `ST-001` – blocked \(invalid-output\): .* `kataster run retry ST-001` starts it again; `kataster run answers` does not\./);
   const a = await answers(p, r);
   assert.equal(a.applied.go, null);
   assert.deepEqual(a.applied.lines, []);
@@ -118,7 +118,7 @@ test("answers refuses while a story is half way, and a run whose questions are a
   const { applyAnswers } = await import("../.claude/orchestrator/answers.ts");
   const out = applyAnswers({ root: p.dir, config: p.config, profile: p.profile, now: () => new Date(), run: r.store.read() });
   assert.equal(out.ok, false);
-  assert.match(out.detail, /in the middle of ST-001.*T13/);
+  assert.match(out.detail, /in the middle of ST-001 – `kataster run resume 2026-12-15`/);
 });
 
 test("a step failure has no question either", async () => {

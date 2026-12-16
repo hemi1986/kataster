@@ -253,6 +253,8 @@ export interface StepDeps {
   config: OrchestratorConfig;
   now: () => Date;
   signal: AbortSignal;
+  /** Ctrl+C once: the step in hand ends, but nothing new starts – a wait ends at once. */
+  drain?: AbortSignal;
   /** Waits for a rate limit or a provider that is down; ends at once when the signal fires. Default: a timer. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** A line for the person at the terminal: a wait can take an hour. Default: nothing. */
@@ -292,6 +294,12 @@ export type StepResult =
 
 interface Attempt { prompt: string; reply: StepReply | null; errors: string[] }
 
+/**
+ * Lets a signal that arrived while the process was blocked in `spawnSync` reach its handler: the handler runs only in a
+ * later turn of the event loop, and Ctrl+C ends the children of `spawnSync` – their failure must not be taken for one.
+ */
+export const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+
 const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -316,9 +324,25 @@ const addUsage = (a: StepUsage, b: StepUsage): StepUsage => ({
 export const spentUsd = (run: RunState): number =>
   Object.values(run.stories).reduce((sum, s) => sum + s.steps.reduce((x, st) => x + (st.usage?.costUsd ?? 0), 0), 0);
 
+/**
+ * What a step that wrote nothing on purpose left in the tree is put aside – after a review, and before `resume` goes on
+ * with a story whose review or merge was cut off. The line for the story's `notes`, or null when there was nothing.
+ */
+export function stashLeftovers(worktree: string, run: string, story: string, step: string): string | null {
+  const dirty = dirtyPaths(worktree);
+  if (!dirty.ok) return null;
+  const work = dirty.paths.filter((p) => !p.startsWith(METRICS_DIR));
+  if (!work.length) return null;
+  const stash = git(worktree, ["stash", "push", "--include-untracked", "-m", `kataster ${run} ${story} ${step}`, "--", ...work]);
+  return stash.ok
+    ? `${step} left ${work.length} uncommitted path${work.length === 1 ? "" : "s"} (stashed): ${work.slice(0, 5).join(", ")}${work.length > 5 ? ", …" : ""}`
+    : `${step} left uncommitted paths and they could not be stashed (${why(stash)}): ${work.slice(0, 5).join(", ")}`;
+}
+
 export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult> {
   const { adapter, store, config, now, signal } = deps;
   const sleep = deps.sleep ?? defaultSleep;
+  const drain = deps.drain ?? new AbortController().signal;
   const { run, story, step } = job;
   const isImplement = step === "implement";
   const worktree = story.worktree;
@@ -394,7 +418,15 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
     };
   };
 
+  const rebuildFailed = async (detail: string): Promise<StepResult> => {
+    await settle();
+    return drain.aborted ? stop("interrupted", "the run was interrupted") : failed("step-failed", detail);
+  };
+
   const first = build(isImplement ? isFullPrompt(order, session !== null) : true);
+  await settle();
+  // Nothing has started yet – and a prompt that could not be made may be Ctrl+C's doing, not the story's.
+  if (drain.aborted || signal.aborted) return stop("interrupted", "the run was interrupted");
   if (!first.ok) return failed("step-failed", first.detail);
   let prompt = first.prompt;
   firstPrompt = prompt;
@@ -418,16 +450,8 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
     if (isImplement || !worktree) return { committed: false };
     const head = git(worktree, ["rev-parse", "HEAD"]);
     const committed = head.ok && headBefore !== null && head.stdout.trim() !== headBefore;
-    const dirty = dirtyPaths(worktree);
-    if (dirty.ok) {
-      const work = dirty.paths.filter((p) => !p.startsWith(METRICS_DIR));
-      if (work.length) {
-        const stash = git(worktree, ["stash", "push", "--include-untracked", "-m", `kataster ${run.run} ${story.id} ${step}`, "--", ...work]);
-        notes.push(stash.ok
-          ? `${step} left ${work.length} uncommitted path${work.length === 1 ? "" : "s"} (stashed): ${work.slice(0, 5).join(", ")}${work.length > 5 ? ", …" : ""}`
-          : `${step} left uncommitted paths and they could not be stashed (${why(stash)}): ${work.slice(0, 5).join(", ")}`);
-      }
-    }
+    const left = stashLeftovers(worktree, run.run, story.id, step);
+    if (left) notes.push(left);
     return { committed };
   };
 
@@ -468,6 +492,10 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
       }
       if (failure === "rate-limit" || failure === "unavailable") {
         const what = failure === "rate-limit" ? "rate limit" : "the model provider is unavailable";
+        if (drain.aborted) {
+          afterReview();
+          return stop("interrupted", `the run was interrupted: ${what}`);
+        }
         const left = limits.rateLimitWaitMinutes * MINUTE - waitedMs;
         const wait = reply.retryAfterMs ?? backoffMs(backoffs);
         if (left <= 0 || (reply.retryAfterMs !== null && reply.retryAfterMs > left)) {
@@ -479,7 +507,11 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
         waitedMs += ms;
         store.log({ type: failure, story: story.id, step, waitMs: ms, waitedMs, detail: reply.detail });
         deps.say?.(`${story.id}: ${what} – waiting ${Math.ceil(ms / MINUTE)} min (${reply.detail})`);
-        await sleep(ms, signal);
+        await sleep(ms, AbortSignal.any([signal, drain]));
+        if (drain.aborted) {
+          afterReview();
+          return stop("interrupted", `the run was interrupted while waiting: ${what}`);
+        }
         if (failure === "unavailable" && reply.session !== null) {
           session = reply.session;
           prompt = continuePrompt();
@@ -491,7 +523,7 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
       if (failure === "session-not-found" && session !== null) {
         session = null;
         const again = build(true);
-        if (!again.ok) return failed("step-failed", again.detail);
+        if (!again.ok) return await rebuildFailed(again.detail);
         prompt = again.prompt;
         continue;
       }
@@ -500,11 +532,11 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
       afterReview();
       if (crashes >= 2) return failed("step-failed", `${failure}: ${reply.detail}`);
       session = null;
-      // A conflict stays one, in a new session with the full prompt: the files and what to do with them are in its detail,
-      // and a resume would leave the builder without both. The other orders become a resume (T13 changes them).
-      if (isImplement && order.kind !== "conflict") order = { kind: "resume" };
+      // Only `build` becomes `resume`. Every other order keeps its detail (the red checks, the findings, the conflicting
+      // files, the answers) in the new session with the full prompt, or the builder would not know what was asked.
+      if (isImplement && order.kind === "build") order = { kind: "resume" };
       const again = build(true);
-      if (!again.ok) return failed("step-failed", again.detail);
+      if (!again.ok) return await rebuildFailed(again.detail);
       prompt = again.prompt;
       continue;
     }

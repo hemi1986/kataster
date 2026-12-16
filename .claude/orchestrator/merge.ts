@@ -9,6 +9,9 @@
  *   4. books     status `done`, the backlog, the repo map, the checks, the user's answers to the story's questions in
  *                `OPEN_QUESTIONS.md` (never on the story branch: gate 1 protects the file) – one commit `ST-NNN: done`
  *
+ * A story whose branch is merged already (the run was cut off between the merge and the story's `done`) is not merged
+ * again: only what is missing of the books is made up, after the trees were compared once more.
+ *
  * Before the first step the review files are rendered again from the run's state (`reviews.ts`) and committed when they
  * differ. A conflict is the conflict round (T11): the merge is left standing in the story's worktree with its markers,
  * the driver sends the files to the builder (`merge-conflict`), and the builder finishes the merge with a commit. Nothing
@@ -53,7 +56,7 @@ export interface MergeResult {
 export interface MergeContext {
   /** The main checkout: the flaky log goes there when git ignores it (`artifacts.commitMetrics: false`). */
   root: string;
-  run: Pick<RunState, "integrationBranch" | "integrationWorktree">;
+  run: Pick<RunState, "integrationBranch" | "integrationWorktree" | "baseCommit">;
   story: StoryRun;
   /** The story's worktree. */
   worktree: string;
@@ -155,9 +158,9 @@ export function updateBranch(ctx: UpdateContext): MergeOutcome | null {
  * The lines for the flaky log: one per file the story's gates found flaky (the notes of the story, and the gate run of
  * this merge), then those of the base check. The log is the integration branch's – a story branch never has it.
  */
-function flakyEntries(ctx: MergeContext, gates: GateReport): FlakyEntry[] {
+function flakyEntries(ctx: MergeContext, flaky: string[]): FlakyEntry[] {
   const fromNotes = ctx.story.notes.filter((n) => n.startsWith("flaky: ")).map((n) => n.slice("flaky: ".length));
-  const files = [...new Set([...fromNotes, ...gates.flaky])];
+  const files = [...new Set([...fromNotes, ...flaky])];
   const at = new Date().toISOString();
   const commit = git(ctx.worktree, ["rev-parse", "HEAD"]);
   return [
@@ -184,13 +187,27 @@ function integrate(ctx: MergeContext, gates: GateReport): MergeOutcome {
     return red(`git merge ${branch} into ${run.integrationBranch}: ${tail(why(merged), 600)}`);
   }
   const mergeCommit = git(where, ["rev-parse", "HEAD"]);
-  const ours = git(where, ["rev-parse", "HEAD^{tree}"]);
-  const theirs = git(where, ["rev-parse", `${branch}^{tree}`]);
-  if (!mergeCommit.ok || !ours.ok || !theirs.ok) return red(`git rev-parse after the merge: ${why(!mergeCommit.ok ? mergeCommit : !ours.ok ? ours : theirs)}`);
-  if (ours.stdout.trim() !== theirs.stdout.trim()) {
-    return red(`the merge of ${branch} differs from the branch: tree ${ours.stdout.trim().slice(0, 12)} on ${run.integrationBranch}, ${theirs.stdout.trim().slice(0, 12)} on the branch – the green run no longer describes what was merged`);
-  }
+  if (!mergeCommit.ok) return red(`git rev-parse after the merge: ${why(mergeCommit)}`);
+  const differs = treeProblem(ctx, branch, mergeCommit.stdout.trim());
+  if (differs) return red(differs);
+  return books(ctx, mergeCommit.stdout.trim(), gates.flaky);
+}
 
+/** Why the merge commit does not hold what the story branch holds, or null. */
+function treeProblem(ctx: MergeContext, branch: string, mergeCommit: string): string | null {
+  const where = ctx.run.integrationWorktree;
+  const ours = git(where, ["rev-parse", `${mergeCommit}^{tree}`]);
+  const theirs = git(where, ["rev-parse", `${branch}^{tree}`]);
+  if (!ours.ok || !theirs.ok) return `git rev-parse after the merge: ${why(!ours.ok ? ours : theirs)}`;
+  if (ours.stdout.trim() === theirs.stdout.trim()) return null;
+  return `the merge of ${branch} differs from the branch: tree ${ours.stdout.trim().slice(0, 12)} on ${ctx.run.integrationBranch}, ${theirs.stdout.trim().slice(0, 12)} on the branch – the green run no longer describes what was merged`;
+}
+
+/** Step 4: the books of a merged story, one commit `ST-NNN: done` on the integration branch. */
+function books(ctx: MergeContext, mergeCommit: string, flaky: string[]): MergeOutcome {
+  const { run, story } = ctx;
+  const where = run.integrationWorktree;
+  const red = (detail: string): MergeOutcome => ({ kind: "integration-red", detail });
   const calls: [string, string[]][] = [
     [".claude/skills/implement/scripts/story-status.ts", [story.id, "done", ...(ctx.noTracker ? ["--no-tracker"] : [])]],
     [".claude/skills/user-stories/scripts/render-backlog.ts", []],
@@ -207,7 +224,7 @@ function integrate(ctx: MergeContext, gates: GateReport): MergeOutcome {
   } catch (error) {
     return red(`writing the answers to OPEN_QUESTIONS.md: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const entries = flakyEntries(ctx, gates);
+  const entries = flakyEntries(ctx, flaky);
   if (entries.length) {
     try {
       // Ignored (`artifacts.commitMetrics: false`): the main checkout keeps it and nothing is committed for it.
@@ -222,13 +239,53 @@ function integrate(ctx: MergeContext, gates: GateReport): MergeOutcome {
   if (!added.ok) return red(`git add: ${why(added)}`);
   const committed = git(where, ["commit", "-q", "-m", `${story.id}: done`]);
   if (!committed.ok) return red(`git commit ${story.id}: done – ${tail(why(committed), 600)}`);
-  return { kind: "merged", commit: mergeCommit.stdout.trim() };
+  return { kind: "merged", commit: mergeCommit };
+}
+
+/**
+ * The merge commit of the story branch on the first-parent line of the integration branch since the run's start, null
+ * when the branch (as it is now) has not been merged.
+ */
+function mergeCommitOf(ctx: MergeContext, branch: string): { ok: true; commit: string | null } | { ok: false; detail: string } {
+  const where = ctx.run.integrationWorktree;
+  const tip = git(where, ["rev-parse", "--verify", `refs/heads/${branch}^{commit}`]);
+  if (!tip.ok) return { ok: false, detail: `git rev-parse ${branch}: ${why(tip)}` };
+  const merges = git(where, ["rev-list", "--first-parent", "--merges", "--parents", `${ctx.run.baseCommit}..${ctx.run.integrationBranch}`]);
+  if (!merges.ok) return { ok: false, detail: `git rev-list ${ctx.run.integrationBranch}: ${why(merges)}` };
+  const found = lines(merges.stdout).map((l) => l.split(" ")).find((parts) => parts[2] === tip.stdout.trim());
+  return { ok: true, commit: found?.[0] ?? null };
+}
+
+/**
+ * The rest of a merge that had happened when the run was cut off: nothing but the event when the books are committed,
+ * else the trees once more (a difference that was found then must not slip through now) and the books.
+ */
+function finishMerged(ctx: MergeContext, branch: string, mergeCommit: string): MergeOutcome {
+  const { run, story } = ctx;
+  const where = run.integrationWorktree;
+  const red = (detail: string): MergeOutcome => ({ kind: "integration-red", detail });
+  const after = git(where, ["log", "--format=%s", `${mergeCommit}..${run.integrationBranch}`]);
+  if (!after.ok) return red(`git log ${run.integrationBranch}: ${why(after)}`);
+  if (lines(after.stdout).includes(`${story.id}: done`)) return { kind: "merged", commit: mergeCommit };
+  const differs = treeProblem(ctx, branch, mergeCommit);
+  if (differs) return red(differs);
+  const clean = dirtyPaths(where);
+  if (!clean.ok) return red(clean.detail);
+  if (clean.paths.length) return red(`the integration worktree is not clean before the bookkeeping: ${clean.paths.slice(0, 10).join(", ")}`);
+  return books(ctx, mergeCommit, []);
 }
 
 /** One story from `merging` to the integration branch, or the reason it did not get there. */
 export async function mergeStory(ctx: MergeContext): Promise<MergeResult> {
   const started = Date.now();
   const done = (outcome: MergeOutcome, gates: GateReport | null): MergeResult => ({ outcome, gates, ms: Math.max(0, Date.now() - started) });
+
+  // Before anything touches the story branch: a commit on it would hide that it is merged.
+  if (ctx.story.branch) {
+    const merged = mergeCommitOf(ctx, ctx.story.branch);
+    if (!merged.ok) return done({ kind: "integration-red", detail: merged.detail }, null);
+    if (merged.commit) return done(finishMerged(ctx, ctx.story.branch, merged.commit), null);
+  }
 
   // The review files are a view of the run's state: render them again and commit what differs (5.8, step 1).
   if (ctx.story.reviews.length) {

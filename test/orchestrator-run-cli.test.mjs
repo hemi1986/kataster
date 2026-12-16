@@ -69,17 +69,12 @@ test("kataster run --dry-run lists the order and the lane of every story", () =>
   assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "", "a dry run creates nothing");
 });
 
-test("kataster run: wrong use is exit 2 with the usage; what comes later says so", () => {
+test("kataster run: wrong use is exit 2 with the usage", () => {
   const p = project();
-  for (const args of [["--parallel", "2"], ["--stories", "nope"], ["--max-stories", "0"], ["--harness", "gemini"], ["--budget-usd", "-1"], ["--bogus"], ["frobnicate"]]) {
+  for (const args of [["--parallel", "2"], ["--stories", "nope"], ["--max-stories", "0"], ["--harness", "gemini"], ["--budget-usd", "-1"], ["--bogus"], ["frobnicate"], ["retry"], ["retry", "nope"], ["resume", "--bogus"]]) {
     const r = run(p, args);
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
     assert.match(r.stderr, /Usage:|comes with T/);
-  }
-  for (const word of ["resume", "retry"]) {
-    const r = run(p, [word]);
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /comes with T1?\d/);
   }
 });
 

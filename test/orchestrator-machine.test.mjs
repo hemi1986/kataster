@@ -58,16 +58,17 @@ const EVENTS = {
   "merge-conflict": { type: "merge-conflict", files: ["src/a.ts"] },
   merged: { type: "merged", commit: "deadbeef" },
   answered: { type: "answered", answers: [{ id: "Q-001", question: "Which rule?", answer: "A" }], fresh: false },
+  resumed: { type: "resumed" },
   retry: { type: "retry" },
 };
 
 /** Table 5.2 – the only (phase, event) pairs that do not throw. `merging` + `step-failed` is T08's addition: a merge that fails for another reason than a conflict. */
 const ALLOWED = {
-  planned: ["started", "setup-failed"],
-  implementing: ["implemented", "step-failed"],
-  verifying: ["gates"],
-  reviewing: ["step-failed", "reviewed"],
-  merging: ["gates", "merge-conflict", "merged", "step-failed"],
+  planned: ["started", "setup-failed", "resumed"],
+  implementing: ["implemented", "step-failed", "resumed"],
+  verifying: ["gates", "resumed"],
+  reviewing: ["step-failed", "reviewed", "resumed"],
+  merging: ["gates", "merge-conflict", "merged", "step-failed", "resumed"],
   done: [],
   blocked: ["answered", "retry"],
 };
@@ -356,6 +357,39 @@ test("blocked: answered and retry go back to work on the branch, or to planned w
   assert.deepEqual([resumed.phase, resumed.order, resumed.fixRounds, resumed.blocked], ["implementing", { kind: "resume" }, 0, null]);
   const rebuilt = go(blocked({ branch: null, worktree: null, slot: null }), EVENTS.retry);
   assert.deepEqual([rebuilt.phase, rebuilt.order, rebuilt.fixRounds, rebuilt.blocked], ["planned", { kind: "build" }, 0, null]);
+});
+
+test("resumed: `build` becomes `resume` and the session is dropped; every other order and every later phase stays", () => {
+  const running = (phase, order) => at(phase, { order, builderSession: "sess-1", fixRounds: 2 });
+  const built = go(running("implementing", { kind: "build" }), EVENTS.resumed);
+  assert.deepEqual([built.phase, built.order, built.builderSession, built.fixRounds], ["implementing", { kind: "resume" }, null, 2]);
+  for (const order of [{ kind: "gates", failed: [] }, { kind: "findings", findings: [finding()] }, { kind: "conflict", files: ["a.ts"] }, { kind: "answers", answers: [] }]) {
+    const next = go(running("implementing", order), EVENTS.resumed);
+    assert.deepEqual([next.order, next.builderSession], [order, null]);
+  }
+  for (const phase of ["planned", "verifying", "reviewing", "merging"]) {
+    const story = running(phase, { kind: "build" });
+    assert.deepEqual(go(story, EVENTS.resumed), story);
+  }
+});
+
+test("retry keeps what the story still owes: findings no reviewer looks at again must not be merged unfixed", () => {
+  const blocked = (kind, from, o = {}) => at("blocked", { fixRounds: 3, builderSession: "sess-1", pendingReviewers: [], blocked: { kind, detail: "d", from, at: NOW }, ...o });
+  const findings = { kind: "findings", findings: [finding({ severity: "major" })] };
+  // The step that had the findings to fix failed, or the round limit held them back.
+  for (const story of [blocked("step-failed", "implementing", { order: findings }), blocked("invalid-output", "implementing", { order: findings }), blocked("fix-rounds", "reviewing", { stalled: findings })]) {
+    const next = go(story, EVENTS.retry);
+    assert.deepEqual([next.phase, next.order, next.fixRounds, next.builderSession, next.stalled], ["implementing", findings, 0, null, undefined]);
+  }
+  // A finding that survived its fix round goes to the builder again.
+  const open = finding({ severity: "blocker", stillOpen: true });
+  const still = go(blocked("still-open", "reviewing", { reviews: [record("code-reviewer", { findings: [open] })] }), EVENTS.retry);
+  assert.deepEqual(still.order, { kind: "findings", findings: [open] });
+  // A conflict's merge was aborted with the block: `merging` meets it again.
+  const conflict = go(blocked("fix-rounds", "merging", { stalled: { kind: "conflict", files: ["a.ts"] } }), EVENTS.retry);
+  assert.deepEqual([conflict.phase, conflict.order], ["merging", { kind: "resume" }]);
+  // A step of a later phase leaves nothing of the order open.
+  assert.deepEqual(go(blocked("step-failed", "reviewing", { order: findings }), EVENTS.retry).order, { kind: "resume" });
 });
 
 test("a fresh start gets the lane's reviewers back and forgets the merged-in branch", () => {

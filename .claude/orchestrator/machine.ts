@@ -26,6 +26,9 @@ export type StoryEvent =
   | { type: "accepted" }
   /** The user sends a blocked story back to planning: it stays blocked, as `spec`. */
   | { type: "replanned"; detail: string }
+  /** `kataster run resume`: a story under way is taken up again where it is. */
+  | { type: "resumed" }
+  /** `kataster run retry`: a blocked story is tried again without an answer. */
   | { type: "retry" };
 
 /** The blocks in which a review or a round limit stopped the story – an answer there is one more round, not a new start. */
@@ -132,6 +135,19 @@ function followUp(s: StoryRun): FollowUp | undefined {
     if (findings.length) return { kind: "findings", findings };
   }
   return undefined;
+}
+
+/**
+ * The work a blocked story still owes, for `retry`: without it the builder would only be told to go on, and findings
+ * that no reviewer looks at again would be merged unfixed. Undefined: nothing but to go on.
+ */
+function pendingWork(s: StoryRun): WorkOrder | undefined {
+  const kind = s.blocked!.kind;
+  if (kind === "fix-rounds") return s.stalled;
+  if (kind === "still-open" || kind === "review-block") return followUp(s);
+  // A builder step that failed: its order was not done. A step of a later phase leaves nothing of the order open.
+  if (s.blocked!.from !== "implementing" || s.order.kind === "build") return undefined;
+  return s.order;
 }
 
 /** What a builder or a reviewer found joins the story's, once each: the same story and the same text is one finding. */
@@ -314,16 +330,34 @@ export function transition(story: StoryRun, event: StoryEvent, limits: Limits, n
       delete s.stalled;
       return s;
 
-    case "retry":
+    case "resumed":
+      only("planned", "implementing", "verifying", "reviewing", "merging");
+      if (s.phase === "implementing") {
+        // The session the pass was cut off in is not continued: the new one gets the full prompt.
+        if (s.order.kind === "build") s.order = { kind: "resume" };
+        s.builderSession = null;
+      }
+      return s;
+
+    case "retry": {
       only("blocked");
+      const pending = pendingWork(s);
       s.fixRounds = 0;
       unblock(s);
-      if (s.branch !== null) {
-        s.phase = "implementing";
+      s.builderSession = null;
+      if (s.branch === null) {
+        s.order = { kind: "build" };
+        return restart(s);
+      }
+      // The merge was aborted with the block: `merging` meets the conflict again.
+      if (pending?.kind === "conflict") {
         s.order = { kind: "resume" };
+        s.phase = "merging";
         return s;
       }
-      s.order = { kind: "build" };
-      return restart(s);
+      s.order = pending ?? { kind: "resume" };
+      s.phase = "implementing";
+      return s;
+    }
   }
 }

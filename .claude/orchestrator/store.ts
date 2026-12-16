@@ -2,6 +2,7 @@
  * The orchestrator's files under `.claude/state/orchestrator/` – the only module that writes there (plan 3, E1):
  *
  *   driver.json                         who drives (PID, host)
+ *   children.json                       the detached processes of the driver that may still run (pid and start time)
  *   <run>/run.json                      the state (`RunState`), changed only through `update`
  *   <run>/questions.json                what the run asks the user (`QuestionStore`), changed only through `updateQuestions`
  *   <run>/log.jsonl                     every event with its time, append only
@@ -14,6 +15,7 @@
  *
  * The root is a parameter: the store works on any checkout (E9), not on the one this file sits in.
  */
+import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -424,13 +426,17 @@ export function driverAlive(claim: DriverClaim): boolean {
 export interface TakenDriver {
   /** Set when the claim of a dead driver was taken over. */
   warning: string | null;
+  /** Set when processes a dead driver had started were still running and have been ended. */
+  orphans: string | null;
   /** Gives the claim back; only if it is still ours. */
   release(): void;
 }
 
 /**
  * Makes this process the driver: `driver.json` with PID and host. A driver that lives is an error; the claim of a
- * dead one is taken over with a warning (its run is `running` in the state and `resume` goes on from there).
+ * dead one is taken over with a warning (its run is `running` in the state and `resume` goes on from there). What a
+ * driver before this one started and left behind is ended here, before anything else runs (`endChildren`) – also
+ * when the claim itself is gone (the third Ctrl+C gives it back while a child may still be on its way out).
  */
 export function takeDriver(root: string, options: { now?: () => Date; lock?: LockOptions } = {}): TakenDriver {
   const file = driverFile(root);
@@ -443,12 +449,100 @@ export function takeDriver(root: string, options: { now?: () => Date; lock?: Loc
       warning = `the driver of pid ${old.pid} (since ${old.at}) is gone – taking over`;
     }
     writeJson(file, { pid: process.pid, host: hostname(), at: now().toISOString() } satisfies DriverClaim);
+    const ended = endChildren(root);
+    const orphans = ended ? `ended ${ended} process group${ended === 1 ? "" : "s"} an earlier driver had left running` : null;
+    childrenRoot = root;
     const release = (): void => {
+      if (childrenRoot === root) childrenRoot = null;
       const mine = readDriver(root);
       if (mine?.pid === process.pid && mine.host === hostname()) rmSync(file, { force: true });
       process.off("exit", release);
     };
     process.on("exit", release);
-    return { warning, release };
+    return { warning, orphans, release };
   }, { owner: "kataster run", ...options.lock });
+}
+
+// --------------------------------------------------------------------------
+// The driver's children
+// --------------------------------------------------------------------------
+/**
+ * The harness processes and the gate commands are started detached, in process groups of their own: after a SIGKILL of
+ * the driver they go on, and a `resume` would start a second builder beside the first. So each of them is written down
+ * while it runs, and the next driver ends what is left.
+ */
+export interface ChildRecord {
+  /** The leader of the group. */
+  pid: number;
+  /** `ps -o lstart=` of the leader – a pid that has been given out again has another one. Null: `ps` could not say. */
+  start: string | null;
+}
+
+const childrenFile = (root: string): string => join(stateDir(root), "children.json");
+
+/** The checkout this process drives; set while it holds the claim. Outside it nothing is recorded. */
+let childrenRoot: string | null = null;
+
+/** When the process started, as `ps` says it; null when there is no such process or `ps` cannot tell. */
+export function processStart(pid: number): string | null {
+  const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+  return !r.error && r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+}
+
+/** The records of a file; what does not look like one is dropped. A pid of 1 or less would mean "every process". */
+export function readChildren(root: string): ChildRecord[] {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(childrenFile(root), "utf8"));
+    return Array.isArray(raw)
+      ? raw.filter((c): c is ChildRecord => obj(c) && Number.isInteger(c.pid) && (c.pid as number) > 1 && (c.start === null || str(c.start)))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function changeChildren(root: string, change: (list: ChildRecord[]) => ChildRecord[]): void {
+  const file = childrenFile(root);
+  try {
+    withStateLock(file, () => writeJson(file, change(readChildren(root))), { owner: "kataster run" });
+  } catch (error) {
+    // Losing a record must not end a step; it only means an orphan would not be found.
+    process.stderr.write(`warning: ${file} could not be written: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+}
+
+/**
+ * Records a detached child that just started; returns what takes it out again once its group is gone. Nothing happens
+ * on Windows (there are no process groups) or in a process that does not hold the driver's claim.
+ */
+export function trackChild(pid: number | undefined): () => void {
+  const root = childrenRoot;
+  if (root === null || pid === undefined || process.platform === "win32") return () => {};
+  const record: ChildRecord = { pid, start: processStart(pid) };
+  changeChildren(root, (list) => [...list.filter((c) => c.pid !== pid), record]);
+  return () => changeChildren(root, (list) => list.filter((c) => c.pid !== pid));
+}
+
+/**
+ * Ends what is recorded: SIGKILL to each process group, also when its leader is gone already (the group keeps its ID as
+ * long as a member lives). A leader that runs with another start time is a stranger – the pid was given out again – and
+ * is left alone, and so is one whose start time cannot be compared. Returns how many groups were there to be ended.
+ */
+export function endChildren(root: string): number {
+  if (process.platform === "win32") return 0;
+  const recorded = readChildren(root);
+  if (!recorded.length) return 0;
+  let ended = 0;
+  for (const { pid, start } of recorded) {
+    const running = processStart(pid);
+    if (running !== null && running !== start) continue;
+    try {
+      process.kill(-pid, "SIGKILL");
+      ended += 1;
+    } catch {
+      // the group is gone already
+    }
+  }
+  changeChildren(root, () => []);
+  return ended;
 }
