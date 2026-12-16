@@ -301,6 +301,7 @@ export function transition(story: StoryRun, event: StoryEvent, limits: Limits, n
       if (!open.length) throw refuse("there is no open finding to accept");
       if (open.some((f) => f.mergeBlocker !== null)) throw refuse("a merge blocker is never accepted");
       unblock(s);
+      s.accepted = [...new Set([...(s.accepted ?? []), ...open.map((f) => f.id)])];
       s.pendingReviewers = [];
       s.phase = "merging";
       return s;

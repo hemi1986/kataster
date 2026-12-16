@@ -26,7 +26,7 @@ import { siblingFindings } from "./decide.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import type { FailureKind, HarnessAdapter, StepReply, StepRequest, StepUsage } from "./harness/types.ts";
 import {
-  chooseDiff, DIFF_EXCLUDES, implementPrompt, isFullPrompt, loadRules, MAX_DIFF, retryPrompt, reviewPrompt, sayOf,
+  chooseDiff, decidedAnswers, DIFF_EXCLUDES, implementPrompt, isFullPrompt, loadRules, MAX_DIFF, retryPrompt, reviewPrompt, sayOf,
 } from "./prompts.ts";
 import type { PreviousFinding, PromptFacts } from "./prompts.ts";
 import { lastReview } from "./reviews.ts";
@@ -129,11 +129,15 @@ export function checkOutput(step: StepName, output: unknown, ctx: SemanticContex
   return { output: value, errors: errors.length ? errors : semanticErrors(step, value, ctx) };
 }
 
-/** The findings an agent has to look at again: those of its latest review that a fix pass took (the rows of `decideReview`). */
-export function previousFindings(story: Pick<StoryRun, "reviews">, agent: ReviewerName): Finding[] {
+/**
+ * The findings an agent has to look at again: those of its latest review that a fix pass took (the rows of `decideReview`),
+ * without the ones the user accepted.
+ */
+export function previousFindings(story: Pick<StoryRun, "reviews" | "accepted">, agent: ReviewerName): Finding[] {
   const last = [...story.reviews].reverse().find((r) => r.agent === agent);
   if (!last) return [];
-  return last.findings.filter((f) => f.severity === "blocker" || f.severity === "major" || f.mergeBlocker !== null || (f.severity === "minor" && f.fixNow));
+  const accepted = new Set(story.accepted ?? []);
+  return last.findings.filter((f) => !accepted.has(f.id) && (f.severity === "blocker" || f.severity === "major" || f.mergeBlocker !== null || (f.severity === "minor" && f.fixNow)));
 }
 
 /** The wait after the k-th rate limit without a hint: 1, 2, 4, 8 … minutes. */
@@ -205,6 +209,7 @@ export function gatherFacts(opts: { worktree: string; story: StoryRun; base: str
       status: status.stdout,
       diff,
       fromSiblings: opts.fromSiblings ?? [],
+      decided: decidedAnswers(story.answered),
       ...(fixDiff === undefined ? {} : { fixDiff }),
     },
   };
@@ -304,7 +309,7 @@ const addUsage = (a: StepUsage, b: StepUsage): StepUsage => ({
 });
 
 /** What the steps of the run have cost so far, in USD; steps without a price count nothing. */
-const spentUsd = (run: RunState): number =>
+export const spentUsd = (run: RunState): number =>
   Object.values(run.stories).reduce((sum, s) => sum + s.steps.reduce((x, st) => x + (st.usage?.costUsd ?? 0), 0), 0);
 
 export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult> {

@@ -13,6 +13,10 @@ no longer ends in the summary alone.
   accepted: `B` sends the story back to planning.
 - `kataster run answers [<run>]` applies what was typed and goes on: the same run while the integration branch is open,
   a new run of the continued stories once it is merged. Applied answers land in `docs/stories/OPEN_QUESTIONS.md`.
+- What the user answered is in every full prompt of the story, reviews included (*Decided by the user*), and an accepted
+  finding is not an earlier finding of a later review.
+- `answers --budget-usd <n>` sets the cost limit of the whole run that goes on. A new run keeps the old run's limit; in the
+  same run a used-up limit refuses the answers that would continue a story, before anything is applied.
 - The adopt marathon's answer parser moved to `lib/questions-doc.ts`; `adopt-questions.ts` re-exports it.
 
 **The builder runs no gate; the gate reuses only its own run (T11b of `docs/plans/deterministic-orchestrator.md`).** In a

@@ -25,7 +25,8 @@ export const questionsDocPath = (root: string, run: string): string => join(root
 
 export const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-const norm = (text: string): string => oneLine(text).toLowerCase();
+/** A question text as it is compared: case and spaces aside. */
+export const norm = (text: string): string => oneLine(text).toLowerCase();
 
 /** The same question of a story: the same source and the same words, case and spaces aside. */
 const identity = (q: Pick<StoreQuestion, "story" | "source" | "question">): string => JSON.stringify([q.story, q.source, norm(q.question)]);
@@ -66,7 +67,7 @@ function generated(story: StoryRun): Candidate {
   const round: QuestionOption = { key: "A", answer: `One more fix round, ${fix}`, consequence: "The story goes back to the builder for one more round, past the round limit.", effect: "round" };
   const accept = findings.length > 0 && !findings.some((f) => f.mergeBlocker !== null);
   const other: QuestionOption = accept
-    ? { key: "B", answer: "Accept the finding and note it", consequence: "The story is merged with it; the summary and OPEN_QUESTIONS.md list it.", effect: "accept" }
+    ? { key: "B", answer: "Accept the finding and note it", consequence: "The story is merged with it; the summary and OPEN_QUESTIONS.md list it. Once the pull request is merged, the story is built again instead and told that the finding is accepted.", effect: "accept" }
     : { key: "B", answer: "Send the story back to planning", consequence: "It stays blocked as `spec`; rework it with /review-stories. `answers` does not resume it.", effect: "replan" };
   return { source: "orchestrator", blocking: true, kind: "technical", question, evidence, options: [round, other], recommended: "A" };
 }
@@ -288,7 +289,7 @@ export interface OpenQuestionRow {
 
 const cell = (text: string): string => oneLine(text).replace(/\|/g, "\\|");
 
-const row = (r: OpenQuestionRow): string => `| ${r.story} | ${cell(r.question)} | ${r.askedAt.slice(0, 10)} | ${cell(r.answer)} |`;
+export const row = (r: OpenQuestionRow): string => `| ${r.story} | ${cell(r.question)} | ${r.askedAt.slice(0, 10)} | ${cell(r.answer)} |`;
 
 const HEADER = "# Open questions\n\n| Story/artifact | Question | Since | Answer |\n|---|---|---|---|\n";
 

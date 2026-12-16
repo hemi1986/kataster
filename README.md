@@ -588,7 +588,7 @@ kataster run --dry-run              # … then the rehearsal: order, end of the 
 kataster run --dry-run --markdown > plan.md   # the same as a document with the criteria of every story
 kataster run --stories ST-001 --no-push
 kataster run status [--json]        # the latest run: story, phase, rounds, time, tokens, reason
-kataster run answers [<run>]        # apply your answers to the run's questions and go on
+kataster run answers [<run>]        # apply your answers to the run's questions and go on (--budget-usd <n>)
 ```
 
 - **One story at a time, one harness per run.** `--harness opencode` (the default) or `--harness claude`, also
@@ -631,7 +631,10 @@ kataster run answers [<run>]        # apply your answers to the run's questions 
   it is answered; `spec` blocks are never continued (`/review-stories`), and a story blocked by a crashed step or a
   failed setup waits for `retry`. While the pull request is open the same run goes on; once the integration branch is
   merged, the continued stories are built afresh in a new run from the new base. Applied answers land in
-  `docs/stories/OPEN_QUESTIONS.md` on the integration branch.
+  `docs/stories/OPEN_QUESTIONS.md` on the integration branch; where a merged branch continues no story, the rows are
+  printed for you to paste. What you decided stands in every later full prompt of the story, the reviewers' included, and
+  an accepted finding is not raised again. A new run keeps the cost budget and counts from zero; in the same run a
+  used-up budget refuses the answers that would continue a story until `--budget-usd <n>` raises the limit of the run.
 - **The base is checked first.** Before the first story the integration worktree is set up like a story's and `verify.ts`
   runs there. A red base (or a failing install) ends the run at once – no story, no model call, exit 1 – because every
   story would inherit the failure. Fix the base and start again. `--check` and `--dry-run` do not do this.

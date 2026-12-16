@@ -10,7 +10,7 @@
  *                                                     `--markdown` prints it as a document with the criteria of
  *                                                     every story, on stdout and nothing else (no file is written)
  *   kataster run status [--json]                      the latest run: story, phase, rounds, time, tokens, reason
- *   kataster run answers [<run>]                      apply what was typed into `.kataster/questions-<run>.md` and go
+ *   kataster run answers [<run>] [--budget-usd n]     apply what was typed into `.kataster/questions-<run>.md` and go
  *                                                     on (`answers.ts`); without a run: the latest with open questions
  *
  * Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped, `resume` possible.
@@ -49,7 +49,7 @@ const USAGE = `Usage:
   kataster run --check
   kataster run --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>] [--markdown]
   kataster run status [--json]
-  kataster run answers [<run>]
+  kataster run answers [<run>] [--budget-usd <n>]
 
   answers [<run>]      apply what you typed into .kataster/questions-<run>.md (the latest run with open questions
                        without <run>) and go on: a story continues when every question that blocks it is answered
@@ -57,7 +57,8 @@ const USAGE = `Usage:
   --max-stories <n>    stories the run may start (default: orchestrator.limits.maxStories)
   --parallel <n>       stories at the same time (this version: 1)
   --harness <name>     opencode (default) or claude (orchestrator.harness) – one harness for the whole run
-  --budget-usd <n>     stop starting stories when the steps have cost this much
+  --budget-usd <n>     stop starting stories when the steps have cost this much. With answers: the new limit for the
+                       whole run that goes on; a used-up limit refuses the answers that would continue a story
   --no-push            do not push the integration branch or open a pull request (the run is local, \`finish.push\` off)
   --check              only the checks before a run; calls no model
   --dry-run            the checks, then a rehearsal with the same limits: the order the stories would be built in
@@ -266,9 +267,18 @@ const adapterFor = (harness: HarnessName, config: OrchestratorConfig): HarnessAd
 // --------------------------------------------------------------------------
 // answers
 // --------------------------------------------------------------------------
+/** `--budget-usd`, checked the same way for `run` and `answers`. */
+function budgetOf(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (!(Number.isFinite(n) && n > 0)) usage(`--budget-usd must be a number above 0, is '${raw}'.`);
+  return n;
+}
+
 async function answersCommand(argv: string[]): Promise<number> {
   const name = argv[0] && !argv[0].startsWith("-") ? argv[0] : null;
-  parseArgs({ usage: USAGE }, name ? argv.slice(1) : argv);
+  const args = parseArgs({ usage: USAGE, values: ["--budget-usd"] }, name ? argv.slice(1) : argv);
+  const budgetUsd = budgetOf(args.values.get("--budget-usd"));
   if (insideHarness()) return 2;
 
   const run = name ? listRuns(ROOT).find((r) => r.run === name) : runWithOpenQuestions(ROOT);
@@ -287,7 +297,7 @@ async function answersCommand(argv: string[]): Promise<number> {
   if (report(await preflight(ROOT, profile, adapter, loaded.errors))) return 1;
 
   return asDriver(adapter, async () => {
-    const answered = applyAnswers({ root: ROOT, config, profile, now: () => new Date(), run });
+    const answered = applyAnswers({ root: ROOT, config, profile, now: () => new Date(), run, budgetUsd });
     if (!answered.ok) {
       warn(`error: ${answered.detail}`);
       return 1;
@@ -341,9 +351,7 @@ export async function main(argv: string[]): Promise<number> {
   const maxStories = int("--max-stories", 1);
   const parallel = int("--parallel", 1, 4);
   if (parallel !== undefined && parallel > 1) usage("--parallel above 1 comes with T16 of docs/plans/deterministic-orchestrator.md – this version builds one story at a time.");
-  const budgetRaw = args.values.get("--budget-usd");
-  const budgetUsd = budgetRaw === undefined ? undefined : Number(budgetRaw);
-  if (budgetUsd !== undefined && !(Number.isFinite(budgetUsd) && budgetUsd > 0)) usage(`--budget-usd must be a number above 0, is '${budgetRaw}'.`);
+  const budgetUsd = budgetOf(args.values.get("--budget-usd"));
   const harness = args.values.get("--harness");
   if (harness !== undefined && harness !== "opencode" && harness !== "claude") usage(`--harness must be opencode or claude, is '${harness}'.`);
   const only = args.values.has("--stories")

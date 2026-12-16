@@ -102,6 +102,8 @@ export interface StoryRun {
   extraRound?: boolean;
   /** What the user answered to questions of this story. */
   answered?: UserAnswer[];
+  /** The IDs of the findings the user accepted: no later review looks at them again. IDs count per run. */
+  accepted?: string[];
 }
 
 export interface RunState {

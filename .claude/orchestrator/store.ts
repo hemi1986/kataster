@@ -158,6 +158,7 @@ function storyErrors(raw: unknown, key: string): string[] {
   if (raw.stalled !== undefined) errs.push(...orderErrors(raw.stalled, `${path}.stalled`));
   if (raw.extraRound !== undefined && typeof raw.extraRound !== "boolean") bad("extraRound", "must be true or false");
   if (raw.answered !== undefined && !list(raw.answered, (a) => answerOk(a) && str((a as Obj).askedAt))) bad("answered", "every entry needs id, question, answer and askedAt");
+  if (raw.accepted !== undefined && !list(raw.accepted, str)) bad("accepted", "must be a list of finding IDs");
   if (!Array.isArray(raw.steps)) bad("steps", "must be a list");
   else raw.steps.forEach((s, i) => errs.push(...stepRecordErrors(s, `${path}.steps[${i}]`)));
   return errs;

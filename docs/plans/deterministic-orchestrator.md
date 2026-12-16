@@ -851,6 +851,7 @@ Jeder Prompt ist Markdown auf Englisch (wie alle Skill-Texte) und besteht aus di
 | Dateien: vorhandene Treffer von `touches` (höchstens 80 Pfade), ungetestete laut `characterize.ts --story ST-NNN --json` | ja | – | – |
 | Stand: `git log --oneline <base>..HEAD`, `git status --short` | resume, answers | – | ja |
 | Detail: Gate-Auszüge, Findings mit ID, Konfliktdateien oder Antworten | answers | ja | – |
+| **[T12]** Decided by the user: every answer of the story, question and answer without the ID | ja | – | ja |
 | Diff gegen die Basis ohne `docs/reviews/` und `docs/stories/metrics/` | – | – | bis 120 000 Zeichen, sonst `--stat` und der Befehl |
 | Alte Findings mit ID und was der Builder dazu sagt | – | – | Re-Review |
 | **[Nachtrag, T09]** Fix-Diff: was sich seit dem letzten Review dieses Reviewers geändert hat, **zusätzlich** zum ganzen Diff | – | – | Re-Review |
@@ -874,7 +875,7 @@ question* **wortgleich** aus `implement/WORKER.md`. Ein Test hält die Absätze 
 | `kataster run --dry-run` | Vorprüfung und geplante Reihenfolge mit Konfliktschlüsseln; **[Nachtrag]** dazu, wo der Lauf enden würde und was er nicht baut (T09c) |
 | `kataster run resume` | letzten Lauf mit Status `running` (toter Driver) oder `stopped` fortsetzen |
 | `kataster run status [--json]` | Tabelle: Story, Phase, Runden, Zeit, Tokens, Grund |
-| `kataster run answers` | Antworten aus dem Fragen-Dokument übernehmen und weiterlaufen |
+| `kataster run answers [<run>]` | Antworten aus dem Fragen-Dokument übernehmen und weiterlaufen. **[T12]** `--budget-usd n`: the cost limit of the whole run that goes on |
 | `kataster run retry ST-NNN` | blockierte Story ohne Antwort noch einmal, etwa nach einem Umgebungsproblem |
 
 Exit-Codes: 0 abgeschlossen · 1 Fehler · 2 falsche Benutzung · 3 gestoppt, `resume` möglich.
@@ -1615,6 +1616,20 @@ only a run the orchestrator made itself.
   to continue no run is started, and answers that only a merged branch could hold are reported, not marked applied.
 - `answers` refuses while a story of the run is half way (`resume`, T13), takes the driver lock and refuses inside a harness
   session like `run`. It prints one line per question and exits 0 without a run when nothing is applied.
+- *Decided by the user* (review of PR #105). Every full prompt names what the user answered about the story, recorded
+  answers too: per normalised question text the last one, without the ID. A builder prompt leaves out what its order
+  already lists under *Answers*. A new run therefore carries the recorded answers over, and those applied with the same
+  call. An accepted finding's ID is kept in `StoryRun.accepted` and is no earlier finding of a later review; a new run does
+  not take the field over, its IDs count anew.
+- *Answers are joined by question text,* never by ID: a new run counts from `Q-001` again.
+- *Budget.* A new run keeps the old run's `budgetUsd` and counts from zero. In the same run `answers` refuses (exit 1),
+  before anything is applied, when a story would go on and the budget is used up; `--budget-usd <n>` is the new limit of
+  the whole run and is kept in the state of the run that goes on.
+- *Blocked in a row* is reset only when a story goes on (`round`, `accept`): answering a non-blocking question after
+  `max-failures` starts nothing.
+- *Nothing applied* writes the document again, unless it cannot be read as a whole or answers an unknown ID. On a merged
+  branch with no story to continue the finished `OPEN_QUESTIONS.md` rows are printed. Option `B` says that after a merged
+  pull request the story is built again.
 
 ### T13 – Fortsetzen, Abbruch, Grenzen
 

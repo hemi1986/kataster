@@ -8,6 +8,8 @@
  *   3. apply      the answers into the state (`answered`, `accepted`, `replanned`), the ones no merge will carry into
  *                 `OPEN_QUESTIONS.md` on the integration branch, `appliedAt` into the store
  *
+ * A story that goes on in the same run is refused while the run's cost budget is used up (`--budget-usd` raises it).
+ *
  * The loop itself is `drive` (`driver.ts`), which the caller starts with what this returns. An answer is applied once:
  * the store says so, and writing a row that is there adds nothing.
  */
@@ -18,7 +20,8 @@ import type { OrchestratorConfig } from "./config.ts";
 import { startRun } from "./driver.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import { LIMIT_BLOCKS, newStory, transition, type StoryEvent } from "./machine.ts";
-import { addOpenQuestions, OPEN_QUESTIONS_FILE, questionsDocPath, readTyped, syncQuestions, writeQuestions, type OpenQuestionRow } from "./questions.ts";
+import { addOpenQuestions, norm, OPEN_QUESTIONS_FILE, questionsDocPath, readTyped, row, syncQuestions, writeQuestions, type OpenQuestionRow } from "./questions.ts";
+import { spentUsd } from "./step.ts";
 import { listRuns, openStore, type Store } from "./store.ts";
 import { openFindings } from "./decide.ts";
 import { type AnsweredQuestion, type OptionEffect, REVIEWERS, type RunState, type StoreQuestion, type StoryRun, type UserAnswer } from "./types.ts";
@@ -40,6 +43,8 @@ export interface AnswersOptions {
   profile: Obj;
   now: () => Date;
   run: RunState;
+  /** `--budget-usd`: the cost limit of the whole run that goes on. */
+  budgetUsd?: number;
 }
 
 export interface Continuation {
@@ -103,13 +108,15 @@ function isMerged(root: string, run: RunState, profile: Obj, warnings: string[])
 // --------------------------------------------------------------------------
 interface Reading {
   lines: Map<string, string>;
+  /** Said after the lines of the questions. */
+  more: string[];
   /** Answered questions no story waits for: non-blocking ones and those of a `spec` block. */
   record: Read[];
   decisions: Decision[];
 }
 
 function read(state: RunState, questions: StoreQuestion[], typed: ReadonlyMap<string, string>, errors: readonly string[]): Reading {
-  const out: Reading = { lines: new Map(), record: [], decisions: [] };
+  const out: Reading = { lines: new Map(), more: [], record: [], decisions: [] };
   const answered = new Map<string, Read>();
   const open = questions.filter((q) => q.appliedAt === null);
   const set = (q: Pick<StoreQuestion, "id">, text: string): void => void out.lines.set(q.id, text);
@@ -169,11 +176,14 @@ function read(state: RunState, questions: StoreQuestion[], typed: ReadonlyMap<st
 const acceptedNotes = (story: StoryRun): string[] =>
   openFindings(story).map((f) => `accepted by the user: ${f.id} ${f.file}${f.line === null ? "" : `:${f.line}`}: ${f.finding}`);
 
-/** What the story was told before and no merge has written yet, then the new answers: the builder gets every decision. */
+/**
+ * What the story was told before and no merge has written yet, then the new answers: the builder gets every decision.
+ * One per question text – not per ID, which a new run counts anew.
+ */
 const everyAnswer = (story: StoryRun, reads: readonly Read[]): AnsweredQuestion[] => {
-  const byId = new Map((story.answered ?? []).filter((a) => !a.recorded).map(({ id, question, answer }) => [id, { id, question, answer }]));
-  for (const r of reads) byId.set(r.question.id, asAnswered(r));
-  return [...byId.values()];
+  const byQuestion = new Map((story.answered ?? []).filter((a) => !a.recorded).map(({ id, question, answer }) => [norm(question), { id, question, answer }]));
+  for (const r of reads) byQuestion.set(norm(r.question.question), asAnswered(r));
+  return [...byQuestion.values()];
 };
 
 /** The event a decision is to the story. */
@@ -252,6 +262,11 @@ function sameRun(ctx: Applying): Answered {
   const now = [...reading.record, ...decisions.filter((d) => d.action === "replan").flatMap((d) => d.reads)];
   const applied = [...reading.record, ...decisions.flatMap((d) => d.reads)];
   if (!applied.length) return ctx.out({ go: null });
+  const budget = ctx.budgetUsd ?? run.limits.budgetUsd;
+  const spent = spentUsd(run);
+  if (budget !== null && spent >= budget && decisions.some((d) => d.action !== "replan")) {
+    return { ok: false, detail: `the cost budget of run ${run.run} is used up: $${spent.toFixed(2)} of $${budget.toFixed(2)} – nothing is applied. Give the whole run a higher limit: kataster run answers ${run.run} --budget-usd <n>` };
+  }
   const written = record(where, rowsByStory(now));
   if (!written.ok) return written;
 
@@ -271,7 +286,9 @@ function sameRun(ctx: Applying): Answered {
     }
     st.status = "running";
     st.stop = null;
-    st.consecutiveBlocked = 0;
+    st.limits.budgetUsd = budget;
+    // Only a story that goes on breaks the row of blocked ones; an answer beside it must not start further stories.
+    if (decisions.some((d) => d.action !== "replan")) st.consecutiveBlocked = 0;
     return st;
   });
   for (const d of decisions) store.log({ type: "event", story: d.story.id, event: "answered", action: d.action, phase: state.stories[d.story.id].phase });
@@ -289,12 +306,16 @@ const lineFor = (r: Read, story: StoryRun | undefined): string =>
 function newRun(ctx: Applying): Answered {
   const { root, config, profile, run, store, reading } = ctx;
   const resume = reading.decisions.filter((d) => d.action !== "replan");
-  if (!resume.length) {
-    for (const r of [...reading.record, ...reading.decisions.flatMap((d) => d.reads)]) {
-      reading.lines.set(r.question.id, `not recorded: ${run.integrationBranch} is merged and no story is continued – add it to ${OPEN_QUESTIONS_FILE} yourself`);
-    }
+  // The answers no story carries: non-blocking ones, `spec` blocks, stories sent back to planning.
+  const loose = [...reading.record, ...reading.decisions.filter((d) => d.action === "replan").flatMap((d) => d.reads)];
+  /** No branch is left that could take them: the rows are printed instead. */
+  const unrecorded = (): Answered => {
+    for (const r of loose) reading.lines.set(r.question.id, `not recorded: ${run.integrationBranch} is merged and no story is continued – add it to ${OPEN_QUESTIONS_FILE} yourself`);
+    if (loose.length) reading.more.push(`Rows for ${OPEN_QUESTIONS_FILE}, to paste:`, ...loose.map((r) => row(rowOf(r.question.story, asUserAnswer(r, true)))));
     return ctx.out({ go: null });
-  }
+  };
+  if (!resume.length) return unrecorded();
+  const budgetUsd = ctx.budgetUsd ?? run.limits.budgetUsd;
   const started = startRun({
     root,
     // The harness and the delivery the first run started with hold for its stories.
@@ -302,6 +323,8 @@ function newRun(ctx: Applying): Answered {
     profile,
     now: ctx.now(),
     only: resume.map((d) => d.story.id),
+    // The limit goes with the stories; what they used up does not – the new run counts from zero.
+    overrides: budgetUsd === null ? {} : { budgetUsd },
   });
   if (!started.ok) return { ok: false, detail: started.detail };
   ctx.warnings.push(...started.warnings);
@@ -328,19 +351,22 @@ function newRun(ctx: Applying): Answered {
       story.pendingReviewers = old.lane === "full" ? [...REVIEWERS] : story.pendingReviewers;
     }
     story.order = { kind: "answers", answers: everyAnswer(old, d.reads) };
-    story.answered = [...(old.answered ?? []).filter((a) => !a.recorded), ...d.reads.map((r) => asUserAnswer(r, false))];
+    // Recorded ones too: they are decisions all the same, and every full prompt names them.
+    story.answered = [
+      ...(old.answered ?? []),
+      ...reading.record.filter((r) => r.question.story === old.id).map((r) => asUserAnswer(r, true)),
+      ...d.reads.map((r) => asUserAnswer(r, false)),
+    ];
     story.notes = d.action === "accept" ? acceptedNotes(old) : [];
     state.stories[story.id] = story;
     continued.push(d);
   }
   if (!continued.length) {
     removeWorktree(root, state.integrationWorktree);
-    return ctx.out({ go: null });
+    return unrecorded();
   }
   state.only = continued.map((d) => d.story.id);
 
-  // The answers no story carries: non-blocking ones, `spec` blocks, stories sent back to planning.
-  const loose = [...reading.record, ...reading.decisions.filter((d) => d.action === "replan").flatMap((d) => d.reads)];
   const written = record(state.integrationWorktree, rowsByStory(loose));
   if (!written.ok) return written;
 
@@ -385,12 +411,13 @@ export function applyAnswers(options: AnswersOptions): Answered {
   const unknown = [...typed.keys()].filter((id) => !questions.some((q) => q.id === id));
   for (const id of unknown) reading.lines.set(id, "error: the run does not ask this question");
 
-  const out: Applying["out"] = ({ go }) => ({
-    ok: true,
-    lines: [...reading.lines].sort(([a], [b]) => Number(a.slice(2)) - Number(b.slice(2))).map(([id, text]) => `${id} ${questions.find((q) => q.id === id)?.story ?? "–"}: ${text}`),
-    warnings,
-    go,
-  });
+  const out: Applying["out"] = ({ go }) => {
+    // Nothing applied: the document is written anew, so that an open question that is missing there comes back. One that
+    // cannot be read, or that answers what nobody asked, is the user's to repair.
+    if (!go && !errors.length && !unknown.length) warnings.push(...(writeQuestions(root, store, run, now())?.warnings ?? []));
+    const said = [...reading.lines].sort(([a], [b]) => Number(a.slice(2)) - Number(b.slice(2))).map(([id, text]) => `${id} ${questions.find((q) => q.id === id)?.story ?? "–"}: ${text}`);
+    return { ok: true, lines: [...said, ...reading.more], warnings, go };
+  };
   if (!reading.record.length && !reading.decisions.length) return out({ go: null });
 
   const merged = isMerged(root, run, options.profile, warnings);
