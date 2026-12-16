@@ -125,8 +125,20 @@ Mark `domain-architect start` / `end` around this step when anything below runs;
 ## 5. Stories
 Mark `story-writing start` / `end` around this step. Write the stories yourself as the spec engineer (the `user-stories` skill is the method): derive one story per new or changed command, policy or read model; name `aggregate` and `command` (exactly one each), the event/command IDs, `ui: true` for every story with a frontend part, `type: chore`/`task` for non-domain work, `feature: <slug>` and the label `feature:<slug>`, the label `bug` for the bug path, the source reference (`Source: <ref> (<url>)`) for every story derived from a ticket, the research files they cite (`sources: [docs/research/<topic>.md]`) with adopted/rejected findings and their reasons in `## Context`, the UX decisions from step 2 (with the G-numbers of the guidelines they reference), the prototype verdict and branch pointer from step 2b, and existing stories that need revising. Do not merge two commands into one story; if the cut needs more than 4 scenarios, split it. Finished stories get `status: review` and are run through the spec linter.
 
+With two or more stories, continue with the spec (a single story, a bug or a chore has none):
+1. `node .claude/skills/user-stories/scripts/interactions.ts <slug>` lists the pairs of stories the model says interact. Go
+   through the list and add what the grilling showed and the list lacks. Ask the user only where the model and the grilling
+   do not answer – in **one** round, with a recommendation for each.
+2. A rule that holds after the feature is done goes into `events.yaml` first (invariant, policy or a resolved hotspot); the
+   spec names only its ID.
+3. Write `docs/features/<slug>.md` from `.claude/skills/user-stories/templates/feature-template.md`. Order the stories of
+   each interaction through `depends_on`, and give the story that builds it a scenario for it and the rule ID in `## Context`.
+4. Write the closing story (`type: feature-check`, *Feature spec and closing story* in the `user-stories` skill): what only
+   the finished feature shows. Its criteria are product decisions – ask the user for them.
+5. `node .claude/skills/user-stories/scripts/lint-story.ts docs/features/<slug>.md` until it is green.
+
 ## 6. Review
 Read `.claude/skills/review-stories/SKILL.md` and follow it with the story IDs from step 5 as the arguments (only this feature's stories, not everything in `review`). The spec linter must be green before a story reaches `ready-for-human-review`; the user approves every change and every `ready`. There is no separate review subagent.
 
 ## 7. Wrap-up
-Summarize: the source and the route taken (idea, ticket, existing story or bug), glossary changes, new/changed events, ADRs proposed, research files created or refreshed and the findings the user adopted or rejected, a prototype run and its verdict (if any), stories created and their review outcome (`ready` vs. still open), open hotspots/questions. Point to `docs/stories/BACKLOG.md`, where `ready` stories are queued for the engineering workflow. For a bug, say which documented rule was restored, or that the rule changed and became a feature.
+Summarize: the source and the route taken (idea, ticket, existing story or bug), glossary changes, new/changed events, ADRs proposed, research files created or refreshed and the findings the user adopted or rejected, a prototype run and its verdict (if any), stories created and their review outcome (`ready` vs. still open), the feature spec with its interactions and the closing story (if any), open hotspots/questions. Point to `docs/stories/BACKLOG.md`, where `ready` stories are queued for the engineering workflow. For a bug, say which documented rule was restored, or that the rule changed and became a feature.

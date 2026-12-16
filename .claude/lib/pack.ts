@@ -255,8 +255,10 @@ export function featureSection(input: FeatureSectionInput): string[] {
   if (file && !file.spec) {
     out.push(`\`${path}\` cannot be read – run the spec linter`, "");
   } else if (file?.spec) {
-    out.push(file.spec.goal, "");
-    if (!OUT_NONE.test(file.spec.outOfScope)) out.push("**Out of scope of the feature:**", "", file.spec.outOfScope, "");
+    // An empty section is an error in the linter, never a label with nothing under it.
+    if (file.spec.goal.trim()) out.push(file.spec.goal, "");
+    const limit = file.spec.outOfScope.trim();
+    if (limit && !OUT_NONE.test(limit)) out.push("**Out of scope of the feature:**", "", limit, "");
   }
 
   out.push("### Stories of the feature", "");

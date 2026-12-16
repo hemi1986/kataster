@@ -48,6 +48,7 @@ test("installs the workflow into an existing repository", () => {
     ".claude/skills/grilling/SKILL.md",
     ".claude/skills/implement/scripts/verify.ts",
     ".claude/skills/user-stories/scripts/lint-story.ts",
+    ".claude/skills/user-stories/scripts/interactions.ts",
     ".claude/skills/feature/scripts/intake.ts",
     ".claude/skills/shape/SKILL.md",
     ".claude/skills/prototype/SKILL.md",

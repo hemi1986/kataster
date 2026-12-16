@@ -184,6 +184,7 @@ kataster q stories --status ready --context BC-Order
 kataster q conventions ["Module layout"]       # the headings, or one section
 kataster q find cancel refund                  # hits in names, descriptions, rules, invariants, titles, terms
 kataster q feature-pack --find "refund an order"   # what /feature and /shape read first, in one answer
+kataster q feature order-refunds               # goal, limit, interactions with the story that builds each, stories, closing story
 ```
 
 `--json` prints data for scripts; an unknown ID or section is exit 2 and names the three nearest. Inside a session the
@@ -201,12 +202,23 @@ it the same way (`lib/lane.ts`):
 |---|---|---|---|
 | `chore`, `task` | **fast** – no review | **light** – code reviewer | light |
 | `domain` | **light** – code reviewer; `check-scenarios.ts` in place of the acceptance tester | **full** – code reviewer and acceptance tester | full |
-| `tech-task`, `spike` | full | full | full |
+| `tech-task`, `spike`, `feature-check` | full | full | full |
 
 A lane only goes up: a worker whose change turns out to touch authorization, input handling, a migration or
 security headers reports it (`riskFound`), and the story is reviewed in the full lane. A merge is refused without
 the reviews of its lane. `risk: high` also asks for a research source (below), so "reviewed, no research" is
 `medium`.
+
+**Feature spec and closing story.** Stories of one feature are built in isolation, so what lies between them gets lost. For
+a feature of two or more stories `/feature` writes `docs/features/<slug>.md`: the goal, the limit and the **interactions** –
+each names its stories and a rule ID of `events.yaml` (or `temporary`). `node .claude/skills/user-stories/scripts/interactions.ts
+<slug>` proposes candidates from the model (policy, read model, same aggregate); it is read-only and finds only what the model
+knows. The stories of an interaction are ordered through `depends_on`, and the last one builds and tests it. One closing story,
+`type: feature-check`, holds the scenarios of the whole feature; it depends on every other story of the feature (derived, never
+written), is always built in the full lane and counts a skipped test as missing. The context pack shows each story the part of
+the spec that concerns it, so a builder knows what another story builds. The spec has no status: you see it with the stories
+and approve both; it is final when the closing story is `done`. Rules: `docs/features/README.md`; the linter checks it
+(`kataster lint-story docs/features/<slug>.md`).
 
 In a brownfield domain story, `/implement` first runs `characterize.ts`: it names the affected source files and
 the tests it can find. An affected path with no test for the behaviour that is about to change gets a

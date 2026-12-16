@@ -691,7 +691,8 @@ export function featureRules(model: Obj | null): Rules | null {
 /**
  * The stories as the feature rules see them (`FeatureStory`): feature, type, status and the dependencies from
  * `dependenciesOf`. The text of a story is read only for the IDs in `withText` (P3 needs it for the ones a spec names).
- * `featureCheck`, the context pack and `q feature` all read the stories through this one view.
+ * `featureCheck` and the context pack read the stories through this one view. `q` reads no files: `featureView` in
+ * `query.ts` builds the same shape from its `StoryRows`.
  */
 export function featureStories(stories: Map<string, Story>, withText: Set<string> = new Set()): Map<string, FeatureStory> {
   const view = new Map<string, FeatureStory>();

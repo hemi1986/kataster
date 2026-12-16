@@ -35,7 +35,7 @@ The story's **type** decides how it is built, its **lane** how it is reviewed. B
 
 | Type | Built |
 |---|---|
-| `domain` (legacy `story`), and what is neither chore nor task | TDD per Gherkin scenario, scenario ↔ test traceability |
+| `domain` (legacy `story`), `feature-check`, and what is neither chore nor task | TDD per Gherkin scenario, scenario ↔ test traceability |
 | `chore`, `task` | implement → lint, type check, unit tests; the checklist is the acceptance, no Gherkin matching |
 
 | Lane | Stories | Review (step 5) |

@@ -83,6 +83,15 @@ model are findings, and the source is recorded in the story (`Source: …`). A b
 label `bug`; if the documented rule itself is wrong, it is a feature, because the rule changes. The intake is
 read-only – it never writes stories, `external` links or sync state.
 
+### Feature spec and closing story
+
+A feature of two or more stories gets a short spec, `docs/features/<slug>.md`: the goal, the limit and the interactions
+between its stories – what each pair must agree on, with the rule ID in `events.yaml` that says it. `/feature` proposes
+the candidates from the model (`interactions.ts`), asks you only what the model and the grilling leave open, and writes one
+closing story (`type: feature-check`) with the criteria of the whole feature – those are your decision. You see the spec and
+the closing story's scenarios above the approval table in `/review-stories`. The builder of a story sees only the part of the
+spec that concerns it, and never edits it.
+
 ## Asking instead of reading
 
 The discovery files grow with the project: in a mature one `events.yaml` alone is more than 50,000 words. A skill that only
