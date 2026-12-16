@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+// A stand-in for `claude`: `--version` and `-p … --output-format stream-json` with the prompt on stdin. It records what it was
+// asked and answers from a scenario, so the Claude adapter and a whole run can be tested without a model. The file has no
+// extension; the package is `type: module`, so Node reads it as ESM.
+//
+// FAKE_CLAUDE_SCENARIO (JSON):  { version?, versionDelayMs?, calls: [call] }   one call per `-p` invocation, in order
+// FAKE_CLAUDE_DIR: a folder for the counter and the log (`log.jsonl`: one line per invocation – argv, stdin, cwd, the
+//   environment variables that start with KATASTER_, and the pids when a call starts a grandchild).
+//
+// call: {
+//   commits?: [{ path, content, message }]   what a model does in the worktree before it answers (git add, git commit)
+//   tick?: path                              replaces every "- [ ]" of the file with "- [x]" and commits it ("tick the criteria")
+//   stdout?: [object | string]               lines before the result line (`rate_limit_event`, rubbish)
+//   result?: object | null                   the `type: "result"` line; `session_id` is filled from --session-id / --resume when
+//                                            the key is missing; null writes no result line
+//   stderr?: string, exit?: number           what a process that fails before the model does
+//   hang?: true, ignoreTerm?: true           never answers; SIGTERM ends it unless ignoreTerm; `grandchild: true` starts a tool
+//   delayMs?: number                         answers only after this long
+// }
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+const argv = process.argv.slice(2);
+const scenario = JSON.parse(process.env.FAKE_CLAUDE_SCENARIO || "{}");
+const dir = process.env.FAKE_CLAUDE_DIR;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+if (argv[0] === "--version") {
+  if (scenario.versionDelayMs) await sleep(scenario.versionDelayMs);
+  console.log(`${scenario.version ?? "2.1.348"} (Claude Code)`);
+} else {
+  await main().catch((e) => { console.error(e.stack || String(e)); process.exit(70); });
+}
+
+function git(cwd, ...args) {
+  const r = spawnSync("git", ["-c", "user.email=t@example.test", "-c", "user.name=T", ...args], { cwd, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stdout}${r.stderr}`);
+}
+
+function commit(cwd, path, content, message) {
+  mkdirSync(dirname(join(cwd, path)), { recursive: true });
+  writeFileSync(join(cwd, path), content, "utf8");
+  git(cwd, "add", "--", path);
+  git(cwd, "commit", "-q", "-m", message);
+}
+
+async function main() {
+  const stdin = await new Promise((resolve) => {
+    let text = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (c) => { text += c; });
+    process.stdin.on("end", () => resolve(text));
+  });
+  mkdirSync(dir, { recursive: true });
+  const counter = join(dir, "counter");
+  let index = 0;
+  try { index = Number(readFileSync(counter, "utf8")); } catch { /* the first call */ }
+  writeFileSync(counter, String(index + 1));
+  const kataster = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("KATASTER_")));
+  const entry = { index, argv, stdin, cwd: process.cwd(), env: kataster };
+  const call = (scenario.calls || [])[index];
+
+  if (call && call.grandchild) {
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    entry.grandchild = child.pid;
+  }
+  appendFileSync(join(dir, "log.jsonl"), `${JSON.stringify(entry)}\n`);
+
+  if (!call) {
+    console.error(`the fake claude has no call ${index} in its scenario`);
+    process.exit(1);
+  }
+  if (call.hang) {
+    process.on("SIGTERM", () => { if (!call.ignoreTerm) process.exit(143); });
+    setInterval(() => {}, 1000);
+    return;
+  }
+  if (call.delayMs) await sleep(call.delayMs);
+
+  const cwd = process.cwd();
+  for (const c of call.commits || []) commit(cwd, c.path, c.content, c.message);
+  if (call.tick) {
+    const file = join(cwd, call.tick);
+    commit(cwd, call.tick, readFileSync(file, "utf8").replaceAll("- [ ]", "- [x]"), "ST-001: tick the criteria");
+  }
+  for (const line of call.stdout || []) console.log(typeof line === "string" ? line : JSON.stringify(line));
+  if (call.stderr) process.stderr.write(call.stderr);
+  if (call.result) {
+    const at = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
+    const session = at("--session-id") ?? at("--resume");
+    const result = { type: "result", ...call.result };
+    if (result.session_id === undefined) result.session_id = session;
+    console.log(JSON.stringify(result));
+  }
+  process.exitCode = call.exit ?? 0;
+}

@@ -4,6 +4,26 @@
 
 Over 0.15.0.
 
+**`kataster run --harness claude` (T10 of `docs/plans/deterministic-orchestrator.md`).** The orchestrator now runs its steps
+with Claude Code as well as with OpenCode: `--harness claude`, or `orchestrator.harness` in `.claude/project.json`; one harness
+serves a whole run.
+
+- New adapter `.claude/orchestrator/harness/claude.ts`: one `claude -p --output-format stream-json --json-schema` process
+  per step, the prompt on stdin, `--session-id` for a new session and `--resume` for a continued one. It reads the last
+  result line and the last `rate_limit_info`, and maps what it finds to the failures the run already knows: a login that is
+  refused, a limit (waiting until the reported reset time and a minute more – only for `status: "rejected"`), a used-up
+  budget, a session that is not there, a timeout, an abort, a crash with the end of stderr. A step loads no MCP server of
+  the user (`--strict-mcp-config`, plus the repository's `.mcp.json`) and starts no subagent, question or scheduler. The
+  cost is the cost of the call, never the cumulative total of a resumed session. The adapter writes no permission or setting.
+- `code-reviewer` and `acceptance-tester` list `StructuredOutput` in `tools:` (Claude Code agents only): with a `tools:` list
+  and without it, `--json-schema` returns no structured answer. Existing projects get it with `kataster upgrade`.
+- `kataster run --check` for Claude: version 2.1.259 or newer, the three agents (and the tools list), the repository
+  trusted, and a warning for missing allow rules for `git add`, `git commit` and the test commands – the settings of the
+  repository and of the user count, `.claude/settings.local.json` does not (a worktree has no such file).
+- The test suite runs four flows of the run over the real adapter and a stand-in program: the fast lane to `done`, a light
+  story with a fix round and a re-review, a bad answer with its retry, and a session that is not found. The other flows of
+  T08 and T09 run over the fake harness only.
+
 **Simulation and property tests, and three questions for the architecture (I2 of `docs/plans/issue-feedback.md`, #75).** A
 simulation found the hang that no single test found; the skills now say when to write one.
 

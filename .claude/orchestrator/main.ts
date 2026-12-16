@@ -11,8 +11,9 @@
  *
  * Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped, `resume` possible.
  *
- * Not in this version: `resume` (T13), `answers` (T12), `retry` (T13), `--parallel` above 1 (T16), the Claude
- * adapter (T10). They are named when asked for.
+ * Not in this version: `resume` (T13), `answers` (T12), `retry` (T13), `--parallel` above 1 (T16). They are named when
+ * asked for. `--harness` (or `orchestrator.harness`) picks the adapter: OpenCode (`harness/opencode.ts`) or Claude Code
+ * (`harness/claude.ts`); one harness serves the whole run.
  *
  * The orchestrator commits, merges and (later) pushes. A harness session that started it could get around a `deny` of
  * the project (plan E5), so it refuses to start inside one, and it is in no `ALLOW` list.
@@ -25,6 +26,7 @@ import { loadOrchestratorConfig, type OrchestratorConfig } from "./config.ts";
 import { runLimits } from "./decide.ts";
 import { drive, readProfile, startRun } from "./driver.ts";
 import { git, lines } from "./git.ts";
+import { createClaudeAdapter } from "./harness/claude.ts";
 import { createOpenCodeAdapter } from "./harness/opencode.ts";
 import type { HarnessAdapter, PreflightIssue } from "./harness/types.ts";
 import { driverAlive, openStore, readDriver, runStateErrors, stateDir, takeDriver } from "./store.ts";
@@ -45,7 +47,7 @@ const USAGE = `Usage:
   --stories <ids>      build only these stories (comma separated)
   --max-stories <n>    stories the run may start (default: orchestrator.limits.maxStories)
   --parallel <n>       stories at the same time (this version: 1)
-  --harness <name>     opencode (default) or claude – one harness for the whole run
+  --harness <name>     opencode (default) or claude (orchestrator.harness) – one harness for the whole run
   --budget-usd <n>     stop starting stories when the steps have cost this much
   --no-push            do not push the integration branch or open a pull request
   --check              only the checks before a run; calls no model
@@ -240,11 +242,7 @@ export async function main(argv: string[]): Promise<number> {
   const config: OrchestratorConfig = loaded.config;
   if (harness) config.harness = harness as HarnessName;
   if (args.flags.has("--no-push")) config.finish.push = false;
-  if (config.harness === "claude") {
-    warn("The Claude adapter comes with T10 of docs/plans/deterministic-orchestrator.md – use `--harness opencode` in this version.");
-    return 2;
-  }
-  const adapter = createOpenCodeAdapter();
+  const adapter = config.harness === "claude" ? createClaudeAdapter({ permissionMode: config.claude.permissionMode }) : createOpenCodeAdapter();
 
   const issues = await preflight(ROOT, profile, adapter, loaded.errors);
   const failed = report(issues);
