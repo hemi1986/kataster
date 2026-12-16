@@ -78,10 +78,13 @@ export const MAX_SCENARIOS = 4;
  *   chore/task – fast lane: UI tweaks, refactorings, dependencies, setup; no Gherkin matching, no formal reviews
  *   tech-task  – deliberate technical groundwork with a checklist
  *   spike      – a timeboxed question
+ *   feature-check – the one closing story of a feature: Gherkin scenarios for what only the finished feature shows;
+ *                the scenarios need tests, the dependencies are derived (`dependenciesOf`), always the full lane
  *   story      – the legacy name of `domain`; still valid, reported as a warning
  */
 export const DOMAIN_TYPES = new Set(["domain", "story"]);
 export const FAST_TYPES = new Set(["chore", "task"]);
+export const FEATURE_CHECK = "feature-check";
 export const LEGACY_TYPES: Record<string, string> = { story: "domain" };
 const PRIORITIES = ["must", "should", "could", "wont"];
 
@@ -133,6 +136,8 @@ const prefix = (id: string): string => id.split("-", 1)[0];
 
 /** Domain story: full DDD/TDD path. `story` is the legacy name of `domain`. */
 export const isDomain = (meta: Obj): boolean => DOMAIN_TYPES.has(String(meta.type));
+/** A story whose scenarios need tests titled `ST-NNN: <scenario>`: a domain story or a closing story of a feature. */
+export const hasScenarios = (meta: Obj): boolean => isDomain(meta) || meta.type === FEATURE_CHECK;
 /** Fast lane: chore or task – no Gherkin matching, no formal subagent reviews. */
 export const isFastLane = (meta: Obj): boolean => FAST_TYPES.has(String(meta.type));
 /** A story with a frontend part: the explicit `ui: true` flag, or the legacy `ui` label. */
@@ -150,6 +155,25 @@ export function featureOf(meta: Obj): string | null {
   if (typeof meta.feature === "string" && meta.feature) return meta.feature;
   const labels = [...new Set(featureLabels(meta))];
   return labels.length === 1 ? labels[0] : null;
+}
+
+/**
+ * The dependencies of a story as every check reads them. For any type but `feature-check` this is `depends_on`. A
+ * closing story also depends on every other story of its feature that is not `superseded` (a second closing story
+ * of the feature is left out): nobody maintains that list, so a story added later holds the closing story back
+ * without an edit to it. The result has no duplicates, not the story itself, and is in ID order.
+ *
+ * The tracker is the exception: `backlog.ts` and `backlog-jira.ts` send what the file says (`depends_on`).
+ */
+export function dependenciesOf(story: Story, stories: Map<string, Story>): string[] {
+  const written = list(story.meta.depends_on);
+  if (story.meta.type !== FEATURE_CHECK) return written;
+  const self = storyId(story);
+  const feature = featureOf(story.meta);
+  const derived = feature === null ? [] : [...stories.values()]
+    .filter((o) => storyId(o) && storyId(o) !== self && featureOf(o.meta) === feature && o.meta.status !== "superseded" && o.meta.type !== FEATURE_CHECK)
+    .map(storyId);
+  return [...new Set([...written, ...derived])].filter((id) => id !== self).sort();
 }
 
 /** Resolves symlinks where possible so paths from hooks and from ROOT compare equal. */
@@ -525,7 +549,7 @@ function checkBody(r: Report, where: string, meta: Obj, body: string, forms: Sen
     }
   }
   if (type === "spike" && section(secs, "question") === null) r.error(where, "spike needs a '## Question' section");
-  if (type === "tech-task" || type === "task" || type === "chore") {
+  if (type === "tech-task" || type === "task" || type === "chore" || type === FEATURE_CHECK) {
     if (section(secs, "task") === null) r.error(where, `${type} needs a '## Task' section`);
   }
 
@@ -539,8 +563,14 @@ function checkBody(r: Report, where: string, meta: Obj, body: string, forms: Sen
   const titles = scenarios.map((sc) => sc.split("\n")[0].trim().toLowerCase());
   const dupes = titles.filter((t, n) => t && titles.indexOf(t) !== n);
   if (dupes.length) r.error(where, `scenario titles must be unique within the story: ${[...new Set(dupes)].join(", ")}`);
-  if (isDomain(meta)) {
-    if (scenarios.length < 2) r.error(where, "at least 2 Gherkin scenarios required (happy path + error/edge case)");
+  if (meta.type === FEATURE_CHECK) {
+    if (!scenarios.length) r.error(where, "at least 1 Gherkin scenario required – a closing story states what only the finished feature shows");
+    if (/^\s*[-*]\s*\[[ xX]\]/m.test(ac)) {
+      r.error(where, "a closing story has scenarios, not a checklist ('- [ ]') – a checklist accepts a note as evidence, a scenario needs a test");
+    }
+  }
+  if (hasScenarios(meta)) {
+    if (isDomain(meta) && scenarios.length < 2) r.error(where, "at least 2 Gherkin scenarios required (happy path + error/edge case)");
     scenarios.forEach((sc, n) => {
       const missing = ["Given", "When", "Then"].filter((step) => !new RegExp(`^\\s*${step}\\b`, "m").test(sc));
       if (missing.length) r.error(where, `scenario ${n + 1}: ${missing.join(", ")} required (Gherkin Given/When/Then)`);
@@ -679,8 +709,14 @@ export function validateStories(report: Report, only: string | null = null, leni
     if (LEGACY_TYPES[type]) {
       r.warn(where, `type '${type}' is the legacy name of '${LEGACY_TYPES[type]}' – use '${LEGACY_TYPES[type]}'`);
     }
-    if (!isDomain(m) && !isFastLane(m) && type !== "spike" && type !== "tech-task") {
-      r.error(where, `unknown type '${type}' (domain, chore, task, tech-task, spike)`);
+    if (!isDomain(m) && !isFastLane(m) && type !== "spike" && type !== "tech-task" && type !== FEATURE_CHECK) {
+      r.error(where, `unknown type '${type}' (domain, chore, task, tech-task, spike, ${FEATURE_CHECK})`);
+    }
+    if (type === FEATURE_CHECK) {
+      if (!featureOf(m)) r.error(where, "a closing story needs the feature it closes ('feature: <slug>')");
+      if (m.aggregate !== undefined) r.error(where, "a closing story names no aggregate – it checks the whole feature");
+      if (m.command !== undefined) r.error(where, "a closing story names no command – it checks the whole feature");
+      if (list(m.events).length) r.error(where, "a closing story names no events – it checks the whole feature");
     }
     if (strict) {
       if (!m.context) r.error(where, "domain story needs a bounded context ('context: BC-…')");
@@ -795,9 +831,11 @@ export function validateStories(report: Report, only: string | null = null, leni
     // Every scenario is a red → green cycle in /implement; past four the story merges commands or restates UX
     // guideline patterns. Domain stories must obey it; legacy `story` files get a warning until migrated.
     const scenarioTotal = scenarioTitlesIn(s.body).length;
-    if (isDomain(m) && scenarioTotal > MAX_SCENARIOS && (status === "draft" || status === "review" || status === "ready-for-human-review")) {
-      const msg = `${scenarioTotal} scenarios, at most ${MAX_SCENARIOS} – split the story (one command, one aggregate), or reference the UX guideline (G-number) instead of restating its pattern as scenarios`;
-      if (strict && status !== "draft") r.error(where, msg);
+    if (hasScenarios(m) && scenarioTotal > MAX_SCENARIOS && (status === "draft" || status === "review" || status === "ready-for-human-review")) {
+      const msg = type === FEATURE_CHECK
+        ? `${scenarioTotal} scenarios, at most ${MAX_SCENARIOS} – keep what only the finished feature shows; a single story's case belongs to that story`
+        : `${scenarioTotal} scenarios, at most ${MAX_SCENARIOS} – split the story (one command, one aggregate), or reference the UX guideline (G-number) instead of restating its pattern as scenarios`;
+      if ((strict || type === FEATURE_CHECK) && status !== "draft") r.error(where, msg);
       else r.warn(where, msg);
     }
 
@@ -833,7 +871,7 @@ export function validateStories(report: Report, only: string | null = null, leni
   const state = new Map<string, 1 | 2>();
   const visit = (i: string, trail: string[]): void => {
     state.set(i, 1);
-    for (const dep of list(stories.get(i)!.meta.depends_on)) {
+    for (const dep of dependenciesOf(stories.get(i)!, stories)) {
       if (!stories.has(dep)) continue;
       if (state.get(dep) === 1) {
         const cyc = trail.includes(dep) ? [...trail.slice(trail.indexOf(dep)), dep] : [i, dep];
@@ -864,7 +902,7 @@ const STATUS_TITLES: [string, string][] = [
 ];
 
 /** Orders stories by priority, then id – but always after the stories they depend on. */
-export function backlogOrder(group: Story[]): Story[] {
+export function backlogOrder(group: Story[], all: Map<string, Story> = new Map(group.map((s) => [storyId(s), s]))): Story[] {
   const rank = (s: Story) => {
     const p = PRIORITIES.indexOf(s.meta.priority);
     return p === -1 ? PRIORITIES.length : p;
@@ -876,7 +914,7 @@ export function backlogOrder(group: Story[]): Story[] {
   const visit = (s: Story): void => {
     if (seen.has(s)) return;
     seen.add(s);
-    for (const dep of list(s.meta.depends_on)) {
+    for (const dep of dependenciesOf(s, all)) {
       const d = byId.get(dep);
       if (d) visit(d);
     }
@@ -968,13 +1006,22 @@ function renderTables(stories: Story[], model: Obj | null, finished: boolean): s
   for (const [title, group] of groups) {
     if (!group.length) continue;
     out.push(`## ${title}`, "", "| ID | Title | Type | Context | Priority | Size | Risk | Depends on |", "|---|---|---|---|---|---|---|---|");
-    for (const s of backlogOrder(group)) {
+    for (const s of backlogOrder(group, byId)) {
       const m = s.meta;
-      const deps = list(m.depends_on).map((dep) => {
-        const d = byId.get(dep);
-        if (!d) return `${dep} (missing)`;
-        return COMMITTED.has(d.meta.status) ? dep : `${dep} (${d.meta.status})`;
-      });
+      // A closing story depends on its whole feature; the table says so, then lists the written ones outside it.
+      const closes = m.type === FEATURE_CHECK ? featureOf(m) : null;
+      const covered = (dep: string): boolean => {
+        const o = byId.get(dep);
+        return closes !== null && !!o && featureOf(o.meta) === closes && o.meta.status !== "superseded" && o.meta.type !== FEATURE_CHECK;
+      };
+      const deps = [
+        ...(closes === null ? [] : [`all of \`${closes}\``]),
+        ...list(m.depends_on).filter((dep) => !covered(dep)).map((dep) => {
+          const d = byId.get(dep);
+          if (!d) return `${dep} (missing)`;
+          return COMMITTED.has(d.meta.status) ? dep : `${dep} (${d.meta.status})`;
+        }),
+      ];
       const ctx = typeof m.context === "string" ? ctxNames.get(m.context) ?? m.context : m.context;
       out.push(
         `| [${cell(storyId(s) || basename(s.path))}](${basename(s.path)}) | ${cell(m.title)} | ${cell(m.type)} | ${cell(ctx)} | ` +

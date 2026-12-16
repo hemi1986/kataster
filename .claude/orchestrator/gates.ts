@@ -118,8 +118,8 @@ export interface CriteriaFacts {
   readTest: (file: string) => string | null;
 }
 
-/** Story types whose scenarios need a test titled `ST-NNN: <scenario>` – the types `isDomain` names. */
-const SCENARIO_TYPES = new Set(["domain", "story"]);
+/** Story types whose scenarios need a test titled `ST-NNN: <scenario>` – the types `hasScenarios` names. */
+const SCENARIO_TYPES = new Set(["domain", "story", "feature-check"]);
 /** Story types a `note` may prove a criterion for (E10). */
 const NOTE_TYPES = new Set(["chore", "task"]);
 

@@ -36,12 +36,14 @@ for (const [id, scenarios] of superseded) {
 }
 
 for (const [id, s] of stories) {
-  if (only ? id !== only : !["in-progress", "done"].includes(s.meta.status) || !d.isDomain(s.meta)) continue;
+  if (only ? id !== only : !["in-progress", "done"].includes(s.meta.status) || !d.hasScenarios(s.meta)) continue;
   const { covered, missing: untested } = e.scenarioCoverage(s, titles);
+  const skipped = e.skippedScenarios(s, titles);
   const missing = untested.filter((sc) => !superseded.get(id)?.has(sc));
   for (const sc of missing) {
-    if (s.meta.status === "done") report.error(id, `scenario without test: "${e.testTitle(id, sc)}"`);
-    else info.push(`${id}: missing test "${e.testTitle(id, sc)}"`);
+    const why = skipped.includes(sc) ? " (only a skipped test)" : "";
+    if (s.meta.status === "done") report.error(id, `scenario without test${why}: "${e.testTitle(id, sc)}"`);
+    else info.push(`${id}: missing test${why} "${e.testTitle(id, sc)}"`);
   }
   info.push(`${id}: ${covered.length}/${covered.length + missing.length} scenarios covered`);
 }

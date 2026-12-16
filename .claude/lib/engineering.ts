@@ -122,7 +122,7 @@ export function transitionErrors(story: d.Story, from: string, to: string, stori
       const s = stories.get(dep);
       return s?.meta.status === "done" || (to === "in-progress" && !!s && s.meta.status === "in-progress" && !buildErrors(s).length);
     };
-    const open = list(story.meta.depends_on).filter((dep) => !met(dep));
+    const open = d.dependenciesOf(story, stories).filter((dep) => !met(dep));
     if (open.length) errs.push(`depends on stories that are not done yet: ${open.join(", ")}`);
   }
   // The research gate is deterministic and applies at the status change, never retroactively: an existing `ready`
@@ -141,10 +141,12 @@ export function transitionErrors(story: d.Story, from: string, to: string, stori
 /** What is left to build before a story can be `done`: a scenario without its test, an unticked checklist item. */
 export function buildErrors(story: d.Story): string[] {
   const errs: string[] = [];
-  if (d.isDomain(story.meta)) {
-    const cov = scenarioCoverage(story);
+  if (d.hasScenarios(story.meta)) {
+    const titles = testTitles();
+    const cov = scenarioCoverage(story, titles);
+    const skipped = skippedScenarios(story, titles);
     if (cov.missing.length) {
-      errs.push(`scenarios without a test titled '${d.storyId(story)}: <scenario title>': ${cov.missing.map((m) => `"${m}"`).join(", ")}`);
+      errs.push(`scenarios without a test titled '${d.storyId(story)}: <scenario title>': ${cov.missing.map((m) => `"${m}"${skipped.includes(m) ? " (only a skipped test)" : ""}`).join(", ")}`);
     }
   }
   // Every checklist item must be ticked – for spikes and tech tasks, and for the foundation checklists a story
@@ -173,11 +175,11 @@ export function writeStatus(story: d.Story, status: string): void {
 
 /** Dependencies of a story that are not `done` yet. */
 export const openDeps = (s: d.Story, stories: Map<string, d.Story>): string[] =>
-  list(s.meta.depends_on).filter((dep) => stories.get(dep)?.meta.status !== "done");
+  d.dependenciesOf(s, stories).filter((dep) => stories.get(dep)?.meta.status !== "done");
 
 /** `ready` stories in backlog order. */
 export const readyInOrder = (stories: Map<string, d.Story>): d.Story[] =>
-  d.backlogOrder([...stories.values()].filter((s) => s.meta.status === "ready"));
+  d.backlogOrder([...stories.values()].filter((s) => s.meta.status === "ready"), stories);
 
 /** Next story to implement: the first `ready` one in backlog order whose dependencies are all done. */
 export function nextStory(): { inProgress: d.Story[]; next: d.Story | null; blocked: d.Story[] } {
@@ -611,23 +613,47 @@ export const isTestCode = (f: string): boolean => isTest(f) || (isCode(f) && TES
 export const isCatalog = (f: string): boolean => extname(f) === ".json" && CATALOG_DIR_RE.test(f);
 const read = (f: string): string => readFileSync(join(d.ROOT, f), "utf8");
 
-/** Every `ST-NNN: …` title found in string literals of test files, with its location. */
-export function testTitles(): { title: string; file: string }[] {
-  const out: { title: string; file: string }[] = [];
+/** The text right before the opening quote of a title that marks a skipped test: `it.skip(`, `test.todo(`, `xit(` … */
+const SKIPPED_BEFORE = /(?:\.(?:skip|todo|fixme)|\bx(?:it|test|describe))\s*\(\s*$/;
+
+/**
+ * Every `ST-NNN: …` title found in string literals of test files, with its location. `skipped` is true for a title
+ * of `it.skip`, `test.todo`, `test.fixme`, `xit`, `xtest` or `xdescribe`. Known limit: a test inside a skipped
+ * surrounding `describe` is not seen as skipped.
+ */
+export function testTitles(): { title: string; file: string; skipped: boolean }[] {
+  const out: { title: string; file: string; skipped: boolean }[] = [];
   const re = /(["'`])(ST-\d{3}: (?:(?!\1)[^\n])+?)\1/g;
   for (const f of projectFiles().filter(isTest)) {
-    for (const m of read(f).matchAll(re)) out.push({ title: m[2].replace(/\s+/g, " ").trim(), file: f });
+    const text = read(f);
+    for (const m of text.matchAll(re)) {
+      const before = text.slice(Math.max(0, m.index - 40), m.index);
+      out.push({ title: m[2].replace(/\s+/g, " ").trim(), file: f, skipped: SKIPPED_BEFORE.test(before) });
+    }
   }
   return out;
 }
 
+/**
+ * Which scenarios of a story have their test. Only a closing story (`feature-check`) ignores a skipped test; a domain
+ * story keeps counting it.
+ */
 export function scenarioCoverage(story: d.Story, titles = testTitles()): { covered: string[]; missing: string[] } {
   const id = d.storyId(story);
-  const found = new Set(titles.map((t) => t.title));
+  const ignoreSkipped = story.meta.type === d.FEATURE_CHECK;
+  const found = new Set(titles.filter((t) => !(ignoreSkipped && t.skipped)).map((t) => t.title));
   const covered: string[] = [];
   const missing: string[] = [];
   for (const sc of scenarioTitles(story)) (found.has(testTitle(id, sc).replace(/\s+/g, " ")) ? covered : missing).push(sc);
   return { covered, missing };
+}
+
+/** The scenarios in `missing` of `scenarioCoverage` whose only test is skipped – for the message that says why. */
+export function skippedScenarios(story: d.Story, titles = testTitles()): string[] {
+  const id = d.storyId(story);
+  const present = new Set(titles.map((t) => t.title));
+  const { missing } = scenarioCoverage(story, titles);
+  return missing.filter((sc) => present.has(testTitle(id, sc).replace(/\s+/g, " ")));
 }
 
 /**
