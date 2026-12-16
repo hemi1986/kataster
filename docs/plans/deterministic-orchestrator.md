@@ -15,6 +15,9 @@ Basis und das Flaky-Protokoll (T08b), der Fix-Diff im Re-Review (T09), das Nutzu
 (T11, T14, T17) dazugekommen, aus `docs/plans/feature-spec.md` der Task T09b. Die Stellen tragen **[Nachtrag]**. T01 bis
 T07 sind gemergt; was dort fehlt, ergänzt der genannte spätere Task.
 
+**Nachtrag 2026-12-16:** Aus Issue #75 sind T09c (Probelauf mit `--dry-run`) und die Hypothese in T17 dazugekommen. In welcher
+Reihenfolge die Tasks aller Pläne gebaut werden, steht in `docs/plans/README.md`.
+
 ---
 
 ## 1. Ist-Analyse
@@ -862,7 +865,7 @@ question* **wortgleich** aus `implement/WORKER.md`. Ein Test hält die Absätze 
 |---|---|
 | `kataster run` | neuer Lauf. Flags: `--stories ST-001,ST-002`, `--max-stories n`, `--parallel n`, `--harness opencode\|claude`, `--budget-usd n`, `--no-push` |
 | `kataster run --check` | nur Vorprüfung, kein Modellaufruf |
-| `kataster run --dry-run` | Vorprüfung und geplante Reihenfolge mit Konfliktschlüsseln |
+| `kataster run --dry-run` | Vorprüfung und geplante Reihenfolge mit Konfliktschlüsseln; **[Nachtrag]** dazu, wo der Lauf enden würde und was er nicht baut (T09c) |
 | `kataster run resume` | letzten Lauf mit Status `running` (toter Driver) oder `stopped` fortsetzen |
 | `kataster run status [--json]` | Tabelle: Story, Phase, Runden, Zeit, Tokens, Grund |
 | `kataster run answers` | Antworten aus dem Fragen-Dokument übernehmen und weiterlaufen |
@@ -900,6 +903,7 @@ Temp-Verzeichnissen und der echten CLI, wie in `test/worker.test.mjs`; **kein Te
 | T08b | **[Nachtrag]** Prüfung der Basis, Flaky-Protokoll | T08 |
 | T09 | Reviews als JSON | T08 |
 | T09b | **[Nachtrag]** Funde für andere Stories des Features | T09, F3 |
+| T09c | **[Nachtrag]** Probelauf: `--dry-run` spielt den Lauf durch | T09 |
 | T10 | Claude-Adapter | T07 |
 | T11 | Konflikte, Abschluss, Push, PR | T08b, T09 |
 | T12 | Fragen-Dokument und Antworten | T11 |
@@ -1214,6 +1218,73 @@ Feldbeschreibung und dem Satz in `build.md` · die Einträge überstehen `resume
 **Tests:** je Schritt ein Fall; 25 Einträge (20 und „5 more"); Ablauf mit zwei Stories und Fake-Adapter.
 **Abhängigkeiten:** T09, F3 (`docs/plans/feature-spec.md`).
 
+### T09c – Probelauf: `--dry-run` spielt den Lauf durch
+
+**[Nachtrag]** Aus Issue #75. Kein anderer Task wartet darauf.
+
+**Ziel:** Vor dem Start ist zu sehen, welche Stories der Lauf baut, wo er enden würde, was er liegen lässt und warum. Nur Code,
+kein Modellaufruf.
+**Dateien:** neu `.claude/orchestrator/rehearsal.ts`, `test/orchestrator-rehearsal.test.mjs`; geändert
+`.claude/orchestrator/{probe,types,worktree,decide,driver,main}.ts`, `test/orchestrator-run.test.mjs`.
+
+**Schritte:**
+1. `probe.ts rehearsal` liefert `RehearsalProbe`:
+   ```ts
+   export interface RehearsalProbe {
+     entries: BacklogEntry[];                                        // wie `backlog`
+     status: Record<string, string>;                                 // jede Story-ID des Checkouts → Status
+     hotspots: Record<string, { id: string; question: string }[]>;   // je `ready`-Story die offenen Hotspots
+   }
+   ```
+   Ein Hotspot gehört zu einer Story, wenn er offen ist (`isOpenHotspot`) und entweder seine ID in der Story-Datei steht oder
+   einer seiner `refs`. Gelesen wird die ganze Datei mit Frontmatter. Fehlt `events.yaml`, ist die Liste leer.
+   `question` ist `firstSentence` der Frage. `worktree.ts` bekommt `probeRehearsal` neben `probeBacklog`.
+2. Die Auswahl der nächsten Story wandert aus dem Driver als reine Funktion nach `decide.ts`: `nextEntry(entries, taken:
+   ReadonlySet<string>, only: string[] | null): BacklogEntry | null` – der erste Eintrag, der nicht vergeben ist, keine `openDeps`
+   hat und in `only` steht, falls gesetzt. Driver und Probelauf benutzen dieselbe. T16 ersetzt sie durch den Scheduler.
+3. `rehearse({ probe, only, limits }): Rehearsal`, rein, ohne Dateizugriff:
+   ```ts
+   export interface Rehearsal {
+     order: BacklogEntry[];
+     stop: { reason: StopReason; detail: string };
+     left: { id: string; why: string }[];
+     hotspots: { story: string; id: string; question: string }[];
+   }
+   ```
+   Schleife: `nextEntry` mit den `openDeps` abzüglich der schon durchgespielten Stories, dann das **echte** `stopReason` mit einem
+   gedachten `RunState` (Stories aus `newStory`, Phase `done`, `consecutiveBlocked: 0`) und Fakten ohne Störung (`usage: null`). Kommt ein
+   Grund, ist Schluss; sonst gilt die Story als `done`, weiter. Keine Grenze wird nachgebaut.
+4. `left`: alle `ready`-Stories (bei `--stories` nur die genannten), die nicht in `order` stehen, und jede genannte ID, die nicht
+   `ready` ist. `why` ist der erste zutreffende Text:
+   - ID gibt es nicht: `does not exist`
+   - nicht `ready`: `is <status>, not ready`
+   - offene Abhängigkeiten, die der Probelauf nicht erledigt hat, mit Komma verbunden: `waits for ST-005 (not in --stories)`,
+     wenn sie `ready` ist und in der Auswahl fehlt; `waits for ST-005 (does not exist)`; `waits for ST-005 (<status>)`, wenn sie
+     nicht `ready` ist; sonst `waits for ST-005`
+   - sonst: `after the stop`
+5. `hotspots` nur für Stories in `order`.
+6. Ausgabe von `--dry-run`; ein Abschnitt ohne Einträge entfällt, außer dem ersten:
+   ```text
+   Order the stories would be built in, if each of them ends done:
+     1. ST-001  …                      (Zeile wie heute)
+   The run would end there: max-stories – the run has started 6 stories (limit 6)
+   Not built by this run:
+     ST-007  waits for ST-005 (not in --stories)
+   Open questions in the model – a builder may not decide them and could stop there:
+     ST-003  HS-12: Who may cancel a paid order?
+   ```
+   `--max-stories` und die anderen Grenzen gelten wie beim Lauf. Das Budget lässt sich nicht vorhersagen; ist eins gesetzt, sagt eine
+   Zeile das. Der Probelauf liest den Checkout, der Lauf startet von der Basis: Die bestehende Warnung zu uncommitteten Stories bleibt.
+7. Exit-Code 0, auch mit Einträgen in `left` oder `hotspots`. Der Probelauf ist ein Hinweis, kein Gate, und ein echter Lauf ruft ihn
+   nicht auf.
+
+**Akzeptanzkriterien:** Mit einem Fake-Adapter, bei dem jede Story `done` wird, baut der echte Lauf genau die Stories aus `order` in
+dieser Reihenfolge und endet mit demselben Grund · `--dry-run` legt weder Branch noch Worktree an und ändert keine Datei · eine Kette
+A → B → C erscheint ganz, obwohl B und C heute noch warten.
+**Tests:** je Text aus Schritt 4 ein Fall · Grenze `maxStories`, `foundation-gate`, `nothing-left` · Zyklus in `depends_on` endet (alle in
+`left`) · Hotspot über die eigene ID, über `refs`, entschieden (fehlt) · der Vergleich mit dem echten Lauf aus den Kriterien.
+**Abhängigkeiten:** T09.
+
 ### T10 – Claude-Adapter
 
 **Ziel:** Derselbe Lauf funktioniert mit `--harness claude`.
@@ -1448,6 +1519,11 @@ verhungert · Ablauf mit drei Stories und verzögertem Fake-Adapter · **[Nachtr
    **[Nachtrag]** Dazu aus T14 der Anteil der Reviews, der Anteil fürs Bauen und der Anteil der Stories ohne Fix-Runde. Zum
    Einordnen die Zahlen des Erfahrungsberichts mit `/marathon`: 54 % der Kosten je Story zwischen den Phasen, 15 % Bauen,
    57 % der Stories im ersten Durchgang fertig. Andere Stories, anderes Projekt – ein Anhaltspunkt, keine Schwelle.
+   **[Nachtrag, #75] Hypothese:** Der Topf zwischen den Phasen ist vor allem die steuernde Hauptsitzung. `kataster run` hat keine,
+   also sinken die **gesamten Kosten je Story** gegenüber `/marathon`. Gemessen wird diese Summe, nicht der Topf: Der ist bei
+   `kataster run` von selbst leer, und die Kosten könnten in die Schritte gewandert sein, weil jeder seinen Kontext neu aufbaut. Der
+   Bericht sagt, ob die Hypothese hält. Dazu je blockierter Story ein Satz, ob die Frage beim Lesen der Stories vor dem Lauf zu
+   erkennen gewesen wäre (für D1 in `docs/plans/issue-feedback.md`).
 3. Auswerten, ob Batches (E19) und das Fortsetzen der Builder-Session lohnen.
    **[Nachtrag]** Die 6 Delta-Fälle zusätzlich einmal nur mit dem Fix-Diff statt des ganzen Diffs (T09, Schritt 6). Nur wenn
    dabei kein Merge-Blocker fehlt, den der Lauf mit ganzem Diff findet, kommt das Weglassen als eigener Task infrage.
