@@ -1579,6 +1579,7 @@ ohne `steps`.
 3. `pickNext`: Backlog-Reihenfolge; eine Story belegt ihre Schlüssel von `started` bis `done` oder `blocked`. Eine
    Story mit `*` wartet, bis nichts läuft. Wartet die vorderste schon, weil etwas läuft, dürfen hintere vorbei, aber eine
    `*`-Story höchstens `maxParallel` Mal überholen; danach startet nichts mehr vor ihr.
+   **[Nachtrag]** Der Scheduler übernimmt aus `nextEntry` auch die Regel aus I3: Eine Story mit einem Punkt `(human)` wird nie vergeben.
 4. Slots 0 bis `parallel - 1` vergeben und zurückgeben. Mutex für Merge, dazu für Gates bei `gates.exclusive`.
    **[Nachtrag]** Ein Nutzungslimit gilt für alle Läufer: Solange einer darauf wartet (T13, Schritt 6), startet kein neuer
    Schritt und keine neue Story; Gates und Merges laufen weiter. Alle warten auf dieselbe Zeit, im Terminal steht eine Zeile.

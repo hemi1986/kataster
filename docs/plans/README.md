@@ -16,8 +16,9 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **T09c** – `--dry-run` rehearses the run (#75)
 - [x] **T09d** – reviewers report findings for other stories; minors alone are a `pass`
 - [x] **I2** – simulation and property tests, architecture questions (#75; ideas 9 and 13)
-- [ ] **D1** – decide with the user: may a model read the stories of a run side by side before it starts? (#75)
+- [x] **D1** – may a model read the stories of a run side by side before it starts? Decided: not now, again after T17 (#75)
 - [ ] **T10** – Claude adapter
+- [ ] **I3** – stories that need a person, and the run plan as Markdown (#75)
 - [ ] **T11** – conflicts, finish, push, pull request
 - [ ] **T12** – questions document and answers
 - [ ] **T13** – resume, interrupt, limits
@@ -25,6 +26,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [ ] **T15** – `touches` in story and skills
 - [ ] **T16** – parallel stories
 - [ ] **T17** – measurement; the user approves the cost first
+- [ ] **D1, second look** – with the blocked stories counted in T17
 - [ ] **T18** – migration of `/marathon` and docs
 
 Done before this list: T01 to T08b.
