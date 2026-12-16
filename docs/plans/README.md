@@ -10,7 +10,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **I1** – the heading of the ADR log in the artifact language (#76). Before F1, because there is no release between F1 and F4
 - [x] **F1** – the type `feature-check`
 - [x] **F2** – the spec: parser, rules, gate
-- [ ] **F3** – context pack and `q feature`
+- [x] **F3** – context pack and `q feature`
 - [ ] **F4** – candidates, skills and docs
 - [ ] **T09b** – findings for other stories of the feature
 - [ ] **T09c** – `--dry-run` rehearses the run (#75)

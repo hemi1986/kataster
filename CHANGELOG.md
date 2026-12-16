@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+**The feature in the context pack and `q feature` (F3 of `docs/plans/feature-spec.md`).**
+
+- The context pack of a story whose feature has at least one other story (not `superseded`) gets a section *Feature `<slug>`*
+  right after *Dependencies*: the goal, the limit as a list, the stories of the feature with their status, and the
+  interactions that name this story – each says whether this story builds and tests it, another story builds it
+  (*Not here – ST-044 builds it*), it is `temporary` (*leave it* / *this story ends this state*) or the order is not settled.
+  A story without an interaction gets neither the heading nor the closing paragraph; a story that no spec names still gets
+  the list of stories, and an unreadable spec one line in place of the texts. The pack reads the file with `parseFeature`,
+  never fails because of it and does not change for a story without a feature.
+- The closing story gets every interaction and, in place of the paragraph, what it has to do (write the scenarios as
+  tests against what is there; fix the code as far as the documented rules say what is right; else it is blocked).
+  *Dependencies* lists only what is outside the feature, and not at all when nothing is.
+- The rule IDs of the interactions a story builds (and of those without an order, and all for the closing story) join the
+  IDs the pack picks from `events.yaml`; an interaction another story builds adds none.
+- `q feature <slug>` (`--json`): goal, out of scope, every interaction with the story that builds it, all stories with
+  their status, the closing story and whether the feature is closed; a feature that only stories name is answered without
+  the texts; an unknown slug is exit 2 with the three nearest. `q feature-pack --feature <slug>` shows the same answer
+  (*Feature `<slug>`* replaces *Stories of feature*); an unknown feature stays exit 0 with *No story matches.*
+  The story rows of `q` carry `deps`.
+- `featureStories` (`lib/discovery.ts`) is the one view of the stories the feature rules read; `featureCheck`, the pack
+  and `q` share it.
+
 **The feature spec: parser, rules, gate (F2 of `docs/plans/feature-spec.md`).**
 
 - `docs/features/<slug>.md` holds what exists nowhere else: `Goal`, `Out of scope` and the `Interactions` between stories –
