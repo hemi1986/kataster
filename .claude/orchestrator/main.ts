@@ -4,9 +4,11 @@
  *   kataster run [--stories ST-001,ST-002] [--max-stories n] [--parallel n] [--harness opencode|claude]
  *                [--budget-usd n] [--no-push]        a new run
  *   kataster run --check                              the checks before a run, no model call
- *   kataster run --dry-run [--stories …] [--max-stories n] [--budget-usd n]
+ *   kataster run --dry-run [--stories …] [--max-stories n] [--budget-usd n] [--markdown]
  *                                                     the checks, then the rehearsal: the order, where the run
- *                                                     would end, what it leaves and the open questions on the way
+ *                                                     would end, what it leaves and the open questions on the way;
+ *                                                     `--markdown` prints it as a document with the criteria of
+ *                                                     every story, on stdout and nothing else (no file is written)
  *   kataster run status [--json]                      the latest run: story, phase, rounds, time, tokens, reason
  *
  * Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped, `resume` possible.
@@ -30,7 +32,7 @@ import { createClaudeAdapter } from "./harness/claude.ts";
 import { createOpenCodeAdapter } from "./harness/opencode.ts";
 import type { HarnessAdapter, PreflightIssue } from "./harness/types.ts";
 import { driverAlive, openStore, readDriver, runStateErrors, stateDir, takeDriver } from "./store.ts";
-import { rehearse, renderRehearsal } from "./rehearsal.ts";
+import { rehearse, renderPlan, renderRehearsal } from "./rehearsal.ts";
 import type { HarnessName, RunState } from "./types.ts";
 import { probeRehearsal } from "./worktree.ts";
 
@@ -41,7 +43,7 @@ const USAGE = `Usage:
   kataster run [--stories ST-001,ST-002] [--max-stories <n>] [--parallel <n>] [--harness opencode|claude]
                [--budget-usd <n>] [--no-push]
   kataster run --check
-  kataster run --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>]
+  kataster run --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>] [--markdown]
   kataster run status [--json]
 
   --stories <ids>      build only these stories (comma separated)
@@ -54,6 +56,8 @@ const USAGE = `Usage:
   --dry-run            the checks, then a rehearsal with the same limits: the order the stories would be built in
                        if each of them ends done, where the run would end, which stories it leaves and why, and the
                        open questions of the model on the way; calls no model, creates no branch or worktree
+  --markdown           with --dry-run: print the rehearsal as a Markdown document with the criteria of every story,
+                       and nothing else, to stdout (\`kataster run --dry-run --markdown > plan.md\`)
 
 Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped (\`resume\` goes on – not in this version)`;
 
@@ -206,11 +210,12 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (word && word !== "status") usage(`Unknown command: ${word}`);
   const args = parseArgs(
-    { usage: USAGE, flags: ["--check", "--dry-run", "--no-push", "--json"], values: ["--stories", "--max-stories", "--parallel", "--harness", "--budget-usd"] },
+    { usage: USAGE, flags: ["--check", "--dry-run", "--markdown", "--no-push", "--json"], values: ["--stories", "--max-stories", "--parallel", "--harness", "--budget-usd"] },
     word ? rest : argv,
   );
 
   if (word === "status") return statusCommand(args.flags.has("--json"));
+  if (args.flags.has("--markdown") && !args.flags.has("--dry-run")) usage("--markdown goes with --dry-run.");
 
   if (process.env.CLAUDECODE || process.env.OPENCODE) {
     warn("kataster run commits and merges for you: start it in a terminal of your own, not inside a Claude Code or OpenCode session.");
@@ -259,6 +264,10 @@ export async function main(argv: string[]): Promise<number> {
     }
     const limits = runLimits(config.limits, { maxStories, budgetUsd });
     const rehearsal = rehearse({ probe: probed.probe, only, limits });
+    if (args.flags.has("--markdown")) {
+      for (const line of renderPlan(rehearsal, { probe: probed.probe, only, limits })) say(line);
+      return 0;
+    }
     for (const line of renderRehearsal(rehearsal, { probe: probed.probe, only, limits })) say(line);
     say("Conflict keys come with the scheduler (T16); this version builds one story at a time.");
     say("The base is not verified by --dry-run; `kataster run` does it before the first story.");

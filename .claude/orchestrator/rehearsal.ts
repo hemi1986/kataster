@@ -68,6 +68,7 @@ function leftOver(probe: RehearsalProbe, only: string[] | null, order: BacklogEn
     const status = probe.status[dep];
     if (status === undefined) return `${dep} (does not exist)`;
     if (status !== "ready") return `${dep} (${status})`;
+    if (probe.entries.find((e) => e.id === dep)?.human.length) return `${dep} (needs a person)`;
     return only && !only.includes(dep) ? `${dep} (not in --stories)` : dep;
   };
   const why = (id: string): string => {
@@ -75,6 +76,7 @@ function leftOver(probe: RehearsalProbe, only: string[] | null, order: BacklogEn
     if (status === undefined) return "does not exist";
     if (status !== "ready") return `is ${status}, not ready`;
     const entry = probe.entries.find((e) => e.id === id);
+    if (entry?.human.length) return `needs a person: ${entry.human[0]}${entry.human.length > 1 ? ` (+${entry.human.length - 1} more)` : ""}`;
     const waits = (entry?.openDeps ?? []).filter((dep) => !built.has(dep));
     return waits.length ? `waits for ${waits.map(wait).join(", ")}` : "after the stop";
   };
@@ -109,5 +111,54 @@ export function renderRehearsal(r: Rehearsal, opts: { probe: RehearsalProbe; onl
     out.push("Open questions in the model – a builder may not decide them and could stop there:");
     for (const h of r.hotspots) out.push(`  ${h.story}  ${h.id}: ${h.question}`);
   }
+  return out;
+}
+
+// --------------------------------------------------------------------------
+// The Markdown plan of `--dry-run --markdown`
+// --------------------------------------------------------------------------
+const CHECK_BY_READING = [
+  "Can each criterion hold when its story is built, or does it need a story that comes later?",
+  "Does a story use something another one builds, without `depends_on`?",
+  "Do two stories, or a story and an ADR, contradict each other?",
+  "Is there work only a person can do? Mark its checklist item with `(human)`.",
+];
+
+/**
+ * The rehearsal as a Markdown document for a person to read: every story of the order with what it promises. Pure and
+ * without a date, so the same checkout gives the same text. A line or section without content is left out, except
+ * *Stories in order*.
+ */
+export function renderPlan(r: Rehearsal, opts: RehearsalOptions): string[] {
+  const { probe, limits } = opts;
+  const out = ["# Run plan", "", "Rehearsal of `kataster run`. The order holds only if each story ends done.", "", "## Stories in order", ""];
+  if (!r.order.length) out.push("None.", "");
+  r.order.forEach((e, i) => {
+    out.push(`### ${i + 1}. ${e.id} – ${e.title}`, "");
+    const detail = probe.details[e.id];
+    if (detail) out.push(`- File: [${detail.file}](${detail.file})`);
+    out.push(`- Type: ${e.type}, lane ${e.lane}`);
+    if (e.openDeps.length) out.push(`- Waits for: ${e.openDeps.join(", ")}`);
+    if (e.touches.length) out.push(`- Touches: ${e.touches.join(", ")}`);
+    for (const h of r.hotspots.filter((x) => x.story === e.id)) out.push(`- Open question: ${h.id} – ${h.question}`);
+    if (detail?.criteria.length) {
+      out.push("- Criteria:");
+      for (const c of detail.criteria) out.push(`  - ${c}`);
+    }
+    out.push("");
+  });
+  out.push("## Where the run would end", "", `${r.stop.reason} – ${r.stop.detail}`);
+  const { budgetUsd, budgetTokens } = limits;
+  if (budgetUsd !== null || budgetTokens !== null) {
+    const set = [budgetUsd !== null ? `$${budgetUsd}` : "", budgetTokens !== null ? `${budgetTokens} tokens` : ""].filter(Boolean).join(" and ");
+    out.push("", `The budget (${set}) cannot be predicted: a real run may end earlier.`);
+  }
+  out.push("");
+  if (r.left.length) {
+    out.push("## Not built by this run", "");
+    for (const l of r.left) out.push(`- ${l.id} – ${l.why}`);
+    out.push("");
+  }
+  out.push("## What to check by reading", "", ...CHECK_BY_READING.map((c) => `- ${c}`));
   return out;
 }

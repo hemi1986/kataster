@@ -62,6 +62,16 @@ export function checklist(story: d.Story): { done: boolean; text: string }[] {
   return out;
 }
 
+/** The marker at the start of a checklist item that only a person can do (the same in every language). */
+export const HUMAN_MARKER = /^\(human\)\s+\S/i;
+
+/**
+ * The checklist items marked `(human)`, without the marker – ticked or not: a ticked one counts as well, the rest of the
+ * story then needs evidence a builder cannot give. Nothing guesses from the words of an item.
+ */
+export const humanItems = (story: d.Story): string[] =>
+  checklist(story).filter((c) => HUMAN_MARKER.test(c.text)).map((c) => c.text.replace(/^\(human\)\s+/i, ""));
+
 /** The test title every scenario must have, exactly: `ST-NNN: <scenario title>`. */
 export const testTitle = (id: string, scenario: string): string => `${id}: ${scenario}`;
 

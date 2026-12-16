@@ -99,6 +99,11 @@ criteria – it is neither the user's language nor a testable outcome, and it hi
 `chore` and `task` have a `## Task` section and acceptance as a short checklist (`- [ ] …`) or, if they really have
 observable behaviour, at most 4 scenarios. They do not need `aggregate`, `command`, `context` or `events`.
 
+Work only a person can do (a check on a real device, a contract, a deployment by hand, content) is a story of its own:
+mark each such checklist item `- [ ] (human) …`, and let the stories that need the result depend on it. `kataster run`
+never starts a story with the marker; a person finishes it with `/implement`. The marker is `(human)` in every language, at
+the start of the item – nothing else is recognised.
+
 `story` is the legacy name of `domain` and still validates. The linter reports it as a warning and relaxes the strict rules
 (missing `aggregate`/`command`, more than 4 scenarios) so an upgrade does not turn an existing backlog red – new work
 uses `domain`.

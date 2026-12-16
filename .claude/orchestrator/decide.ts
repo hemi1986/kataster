@@ -153,11 +153,11 @@ export function runLimits(config: Limits, overrides: { maxStories?: number; budg
 
 /**
  * The story that starts next: the first entry in backlog order that no run has taken (`taken`), that has no open
- * dependency and – when `only` is set – is named in it. The driver and the rehearsal both choose with this; T16 replaces
- * it by the scheduler.
+ * dependency, no checklist item that only a person can do (`human`, I3) and – when `only` is set – is named in it. The
+ * driver and the rehearsal both choose with this; T16 replaces it by the scheduler.
  */
 export function nextEntry(entries: readonly BacklogEntry[], taken: ReadonlySet<string>, only: readonly string[] | null): BacklogEntry | null {
-  return entries.find((e) => !taken.has(e.id) && !e.openDeps.length && (!only || only.includes(e.id))) ?? null;
+  return entries.find((e) => !taken.has(e.id) && !e.openDeps.length && !e.human.length && (!only || only.includes(e.id))) ?? null;
 }
 
 /**

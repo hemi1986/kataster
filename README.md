@@ -585,6 +585,7 @@ it is built in tasks, and this is what runs today (T01–T10, apart from what is
 ```bash
 kataster run --check                # the checks before a run, no model call
 kataster run --dry-run              # … then the rehearsal: order, end of the run, stories left, open questions
+kataster run --dry-run --markdown > plan.md   # the same as a document with the criteria of every story
 kataster run --stories ST-001 --no-push
 kataster run status [--json]        # the latest run: story, phase, rounds, time, tokens, reason
 ```
@@ -627,7 +628,13 @@ kataster run status [--json]        # the latest run: story, phase, rounds, time
   `is draft, not ready`, …) and the open hotspots of the model that the stories on the way name – a builder may not decide
   those and could stop there. `--stories`, `--max-stories` and `--budget-usd` count as in a run; a budget cannot be
   predicted, so a line says so. It is a hint, not a gate: exit 0 whatever it shows. It reads your checkout, a run starts
-  from the base.
+  from the base. `--dry-run --markdown` prints the same as a Markdown document – every story of the order with its file,
+  type, dependencies, `touches`, open questions and criteria, then where the run ends, what it leaves, and four questions to
+  check by reading – to stdout and nothing else, so `> plan.md` is the file; `--markdown` alone is wrong use (exit 2).
+- **`(human)` marks work only a person can do.** A checklist item that starts with `(human)` (`- [ ] (human) Check the
+  layout on two devices`, in any language, ticked or not) keeps its story out of every run: the run never starts it, the
+  rehearsal lists it as `needs a person: …`, and a story that depends on it waits and is listed with it. A person
+  finishes such a story with `/implement`. Nothing guesses from the words of an item: an unmarked one is not found.
 - **The flaky log** (`docs/stories/metrics/flaky.jsonl`) is written by the orchestrator on the integration branch, with
   `ST-NNN: done`; it is never on a story branch, so it cannot hold a worktree or make a rebase conflict.
 - **Nothing is pushed yet.** The run ends on the local integration branch; pushing it and the pull request come with T11.

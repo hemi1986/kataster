@@ -37,6 +37,7 @@ function entriesOf(stories: Map<string, d.Story>): BacklogEntry[] {
     touches: strings(s.meta.touches),
     openDeps: e.openDeps(s, stories),
     branch: storyBranch(s.path),
+    human: e.humanItems(s),
   }));
 }
 
@@ -62,11 +63,13 @@ export function rehearsal(): RehearsalProbe {
   const model = d.loadEventsModel();
   const all: d.Obj[] = model && Array.isArray(model.hotspots) ? model.hotspots : [];
   const hotspots: RehearsalProbe["hotspots"] = {};
+  const details: RehearsalProbe["details"] = {};
   for (const entry of entries) {
     const found = stories.get(entry.id);
     hotspots[entry.id] = found && all.length ? hotspotsOf(readFileSync(found.path, "utf8"), all) : [];
+    if (found) details[entry.id] = { file: d.rel(found.path), criteria: [...e.scenarioTitles(found), ...e.checklist(found).filter((c) => e.HUMAN_MARKER.test(c.text)).map((c) => c.text)] };
   }
-  return { entries, status: Object.fromEntries([...stories].map(([id, s]) => [id, String(s.meta.status)])), hotspots };
+  return { entries, status: Object.fromEntries([...stories].map(([id, s]) => [id, String(s.meta.status)])), hotspots, details };
 }
 
 export function story(id: string): StoryProbe {

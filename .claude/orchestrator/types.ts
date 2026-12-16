@@ -141,6 +141,8 @@ export interface Candidate {
 /** One entry of `probe.ts backlog`: the candidate and the branch its story gets (`storyBranch`). */
 export interface BacklogEntry extends Candidate {
   branch: string;
+  /** The checklist items marked `(human)`, without the marker (`humanItems`). A story with one is never handed out. */
+  human: string[];
 }
 
 /**
@@ -153,6 +155,8 @@ export interface RehearsalProbe {
   status: Record<string, string>;
   /** Per `ready` story the open hotspots that name it, or one of the rules it names (`hotspotsOf`). */
   hotspots: Record<string, { id: string; question: string }[]>;
+  /** Per `ready` story: its file (repo-relative) and what it promises – the scenario titles, then the `(human)` items. */
+  details: Record<string, { file: string; criteria: string[] }>;
 }
 
 /** What `probe.ts story ST-NNN` prints: the facts of one story in the worktree it runs in. */
