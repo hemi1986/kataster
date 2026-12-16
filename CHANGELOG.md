@@ -4,6 +4,15 @@
 
 Over 0.15.0.
 
+**A provider outage blocks no story.** When the provider was down for a few minutes, `kataster run` blocked one story after
+the other as `step-failed` and ended as `nothing-left`.
+
+- A 5xx, a broken stream or a lost connection is now `unavailable`, not a crash – with both harnesses. The step waits like
+  for a rate limit (1, 2, 4 … minutes, up to `rateLimitWaitMinutes` in all), says so in the terminal and goes on in the same
+  session. It is no attempt and no blocked story.
+- An outage that outlasts the limit stops the run with `harness-unavailable` and the provider's message; the story keeps
+  its phase and its worktree.
+
 **Questions document and answers (T12 of `docs/plans/deterministic-orchestrator.md`).** A blocked story of `kataster run`
 no longer ends in the summary alone.
 

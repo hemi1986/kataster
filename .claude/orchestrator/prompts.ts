@@ -322,6 +322,17 @@ export function retryPrompt(errors: readonly string[]): string {
   ].join("\n");
 }
 
+/** What goes on in the same session after the provider was down: the session has the task and the work so far. */
+export function continuePrompt(): string {
+  return [
+    "The model provider was unavailable for a while and cut your work off. The task has not changed.",
+    "",
+    "Look at `git status` and at your last steps, go on where you stopped and do not repeat what is done. End with the one",
+    "JSON object the task asks for.",
+    "",
+  ].join("\n");
+}
+
 // --------------------------------------------------------------------------
 // Rules files
 // --------------------------------------------------------------------------

@@ -10,7 +10,7 @@ import { git } from "../.claude/orchestrator/git.ts";
 import { newStory } from "../.claude/orchestrator/machine.ts";
 import {
   chooseDiff, contextPart, detailPart, diffPart, fence, filesPart, implementPrompt, isFullPrompt, loadRules, MAX_DIFF, MAX_FILES,
-  outputPart, previousPart, retryPrompt, reviewPrompt, statePart, taskPart,
+  continuePrompt, outputPart, previousPart, retryPrompt, reviewPrompt, statePart, taskPart,
 } from "../.claude/orchestrator/prompts.ts";
 import { IMPLEMENT_SCHEMA, REVIEW_SCHEMA } from "../.claude/orchestrator/schemas.ts";
 import {
@@ -697,6 +697,42 @@ test("runStep: a wait that is interrupted ends in `interrupted`", async () => {
   const result = await runStep({ ...d, signal: controller.signal, sleep: async () => controller.abort() }, job(s));
   assert.deepEqual([result.kind, result.reason], ["stop", "interrupted"]);
   assert.equal(adapter.calls.length, 1);
+});
+
+test("runStep: a provider that is down is waited for like a rate limit, and the same session goes on", async () => {
+  const s = setup();
+  const down = (session) => () => failure("unavailable", "provider.internal: server_error", { session });
+  const adapter = createFakeHarness([down(null), down("ses_1"), down("ses_1"), () => failure("timeout", "slow"), () => ok(implemented())]);
+  const { deps: d, slept } = deps(s, adapter);
+  const said = [];
+  const result = await runStep({ ...d, say: (l) => said.push(l) }, job(s));
+  assert.equal(result.kind, "implemented", "no outage counted as an attempt: the timeout had its second try");
+  assert.deepEqual(slept, [60_000, 120_000, 240_000]);
+  const [first, second, third, fourth] = adapter.calls;
+  assert.deepEqual([second.session, second.prompt], [null, first.prompt], "no session has the prompt yet: it is sent again");
+  assert.deepEqual([third.session, third.prompt], ["ses_1", continuePrompt()]);
+  assert.deepEqual([fourth.session, fourth.prompt], ["ses_1", continuePrompt()]);
+  assert.match(said[0], /ST-001: the model provider is unavailable – waiting 1 min \(provider\.internal/);
+});
+
+test("runStep: when the session is gone after an outage, the new one is told that there is work in the tree", async () => {
+  const s = setup();
+  const adapter = createFakeHarness([
+    () => failure("unavailable", "503", { session: "ses_1" }), () => failure("session-not-found", "404", { session: "ses_1" }), () => ok(implemented()),
+  ]);
+  assert.equal((await runStep(deps(s, adapter).deps, job(s))).kind, "implemented");
+  assert.equal(adapter.calls[2].session, null);
+  assert.match(adapter.calls[2].prompt, /an earlier pass was cut off/);
+});
+
+test("runStep: an outage that outlasts rateLimitWaitMinutes stops the run and says why", async () => {
+  const s = setup({ limits: { rateLimitWaitMinutes: 3 } });
+  const adapter = createFakeHarness(Array.from({ length: 4 }, () => () => failure("unavailable", "provider.internal: server_error", { session: "ses_1" })));
+  const { deps: d, slept } = deps(s, adapter);
+  const result = await runStep(d, job(s));
+  assert.deepEqual(slept, [60_000, 120_000]);
+  assert.deepEqual([result.kind, result.reason], ["stop", "harness-unavailable"]);
+  assert.equal(result.detail, "the model provider is unavailable: waited 3 min of 3, and the harness still says provider.internal: server_error");
 });
 
 test("runStep: a session that is gone is replaced at once by a new one with the full prompt – no attempt used", async () => {

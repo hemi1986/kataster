@@ -265,6 +265,14 @@ test("401 and 403 are auth, 429 and 529 are rate-limit without a wait that is no
   }
 });
 
+test("a 5xx of the API is `unavailable`, not a crash of the step", async () => {
+  for (const status of [500, 502, 503, 504]) {
+    const r = await answer({ result: failing({ api_error_status: status, result: "API Error" }) });
+    assert.equal(r.failure, "unavailable", String(status));
+    assert.ok(r.session, "the session can go on");
+  }
+});
+
 test("a rejected limit with resetsAt waits until then and a minute more; without it, or `allowed`, there is no time", async () => {
   const now = 1_800_000_000_000;
   const at = (ms) => (now + ms) / 1000;
@@ -284,7 +292,7 @@ test("a rejected limit with resetsAt waits until then and a minute more; without
   assert.equal(bare.failure, "rate-limit");
   assert.equal(bare.retryAfterMs, 3 * 60_000);
   const warning = await answer({ stdout: [limit("allowed_warning", at(2 * 60_000))], result: failing({ api_error_status: 500, result: "server error" }) });
-  assert.equal(warning.failure, "crash");
+  assert.equal(warning.failure, "unavailable");
   const ok = await answer({ stdout: [limit("rejected", at(2 * 60_000))], result: success() });
   assert.equal(ok.ok, true, "a good result is a good result");
 });

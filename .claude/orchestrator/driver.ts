@@ -46,6 +46,8 @@ export interface DriverDeps {
   signal: AbortSignal;
   /** Progress lines for the person at the terminal; default: standard output. */
   say?: (line: string) => void;
+  /** How a step waits (`StepDeps.sleep`); default: a timer. */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
 export interface RunResult {
@@ -287,7 +289,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     const run = read();
     const story = run.stories[id];
     const env = stepEnv(run.run, id, story.slot);
-    const deps2 = { adapter, store, config, now, signal };
+    const deps2 = { adapter, store, config, now, signal, say, sleep: deps.sleep };
 
     switch (story.phase) {
       case "planned": {

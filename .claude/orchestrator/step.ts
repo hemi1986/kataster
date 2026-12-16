@@ -11,6 +11,8 @@
  *   auth               the run stops (`harness-unavailable`); no story is blocked for it
  *   rate-limit         wait (`retryAfterMs`, else 1, 2, 4, 8 … minutes) up to `rateLimitWaitMinutes` in all, then stop;
  *                      it is no attempt
+ *   unavailable        the provider is down: waits like a rate limit, on the same limit, and is no attempt; then the same
+ *                      session goes on with a short prompt – or the same prompt again when no session has it yet
  *   budget / aborted   the run stops (`budget` / `interrupted`); the story stays in its phase
  *   session-not-found  at once a new session with the full prompt; no attempt
  *   timeout / crash    one second attempt – implement as `resume` in a new session, a review from scratch – then
@@ -26,7 +28,7 @@ import { siblingFindings } from "./decide.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import type { FailureKind, HarnessAdapter, StepReply, StepRequest, StepUsage } from "./harness/types.ts";
 import {
-  chooseDiff, decidedAnswers, DIFF_EXCLUDES, implementPrompt, isFullPrompt, loadRules, MAX_DIFF, retryPrompt, reviewPrompt, sayOf,
+  chooseDiff, continuePrompt, decidedAnswers, DIFF_EXCLUDES, implementPrompt, isFullPrompt, loadRules, MAX_DIFF, retryPrompt, reviewPrompt, sayOf,
 } from "./prompts.ts";
 import type { PreviousFinding, PromptFacts } from "./prompts.ts";
 import { lastReview } from "./reviews.ts";
@@ -251,8 +253,10 @@ export interface StepDeps {
   config: OrchestratorConfig;
   now: () => Date;
   signal: AbortSignal;
-  /** Waits for a rate limit; ends at once when the signal fires. Default: a timer. */
+  /** Waits for a rate limit or a provider that is down; ends at once when the signal fires. Default: a timer. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** A line for the person at the terminal: a wait can take an hour. Default: nothing. */
+  say?: (line: string) => void;
 }
 
 export interface StepJob {
@@ -462,18 +466,26 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
         afterReview();
         return stop("interrupted", reply.detail);
       }
-      if (failure === "rate-limit") {
+      if (failure === "rate-limit" || failure === "unavailable") {
+        const what = failure === "rate-limit" ? "rate limit" : "the model provider is unavailable";
         const left = limits.rateLimitWaitMinutes * MINUTE - waitedMs;
         const wait = reply.retryAfterMs ?? backoffMs(backoffs);
         if (left <= 0 || (reply.retryAfterMs !== null && reply.retryAfterMs > left)) {
           afterReview();
-          return stop("harness-unavailable", `rate limit: waited ${Math.round(waitedMs / MINUTE)} min of ${limits.rateLimitWaitMinutes}, and the harness still says wait${reply.retryAfterMs !== null ? ` ${Math.ceil(reply.retryAfterMs / MINUTE)} min` : ""}`);
+          return stop("harness-unavailable", `${what}: waited ${Math.round(waitedMs / MINUTE)} min of ${limits.rateLimitWaitMinutes}, and the harness still says ${failure === "rate-limit" ? "wait" : reply.detail}${reply.retryAfterMs !== null ? `${failure === "rate-limit" ? "" : " – wait"} ${Math.ceil(reply.retryAfterMs / MINUTE)} min` : ""}`);
         }
         const ms = Math.min(wait, left);
         if (reply.retryAfterMs === null) backoffs += 1;
         waitedMs += ms;
-        store.log({ type: "rate-limit", story: story.id, step, waitMs: ms, waitedMs });
+        store.log({ type: failure, story: story.id, step, waitMs: ms, waitedMs, detail: reply.detail });
+        deps.say?.(`${story.id}: ${what} – waiting ${Math.ceil(ms / MINUTE)} min (${reply.detail})`);
         await sleep(ms, signal);
+        if (failure === "unavailable" && reply.session !== null) {
+          session = reply.session;
+          prompt = continuePrompt();
+          // Should that session be gone, a new one has to know that there is work in the tree.
+          if (isImplement && order.kind === "build") order = { kind: "resume" };
+        }
         continue;
       }
       if (failure === "session-not-found" && session !== null) {

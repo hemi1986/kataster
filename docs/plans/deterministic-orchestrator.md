@@ -533,7 +533,7 @@ export interface StepRequest {
 
 export interface StepUsage { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null }
 
-export type FailureKind = "auth" | "rate-limit" | "timeout" | "aborted" | "session-not-found" | "budget" | "crash";
+export type FailureKind = "auth" | "rate-limit" | "unavailable" | "timeout" | "aborted" | "session-not-found" | "budget" | "crash";
 
 export type StepReply =
   | { ok: true; session: string; output: unknown; text: string; usage: StepUsage; denials: string[] }
@@ -787,6 +787,11 @@ Es gibt nichts fortzusetzen, denn der nächste Lauf wird von der reparierten Bas
      `harness-unavailable`. Zählt nicht als Versuch.
      **[Nachtrag, T13]** Nennt der Adapter eine längere Wartezeit, als davon noch übrig ist, ist es ein Nutzungslimit:
      bis zur Reset-Zeit warten, siehe T13, Schritt 6.
+   - **[Addendum, real run 2026-12-16]** `unavailable` (the provider is down: 5xx, OpenCode `provider.internal`,
+     `provider.transport`, `provider.timeout`, a lost connection to a server that still runs) → waits like a `rate-limit`,
+     on the same `rateLimitWaitMinutes`, and is no attempt. Then the **same** session goes on with a short prompt; where the
+     reply names no session, the prompt never arrived and is sent again. Past the limit: `harness-unavailable`, the story
+     keeps its phase.
    - `budget` → Lauf stoppt mit `budget`; die Story bleibt in ihrer Phase.
    - `aborted` → `interrupted`, Phase bleibt.
    - `session-not-found` → sofort mit neuer Session und vollem Prompt. Zählt nicht als Versuch.
