@@ -4,6 +4,11 @@
 
 Over 0.15.0.
 
+**Fixed: `kataster run` refused to start after a cold start of OpenCode.** The first `opencode serve` after hours can take
+over 30 seconds to answer (measured with 2.5.1), and the checks before a run ended with "does not list its agents: …
+timeout". They now ask again for up to two minutes while the server runs, and the server has 90 instead of 30 seconds to
+report its address. An agent that is really missing is still reported after 30 seconds.
+
 **Findings for other stories of the feature (T09b of `docs/plans/deterministic-orchestrator.md`, D10 of
 `docs/plans/feature-spec.md`).** `kataster run`: when a builder finds that its work means something for another story of
 the feature, the next story of the same run knows it – nobody edits a file.

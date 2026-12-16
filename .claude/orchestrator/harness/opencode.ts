@@ -38,14 +38,16 @@ export interface OpenCodeOptions {
   args?: string[];
   /** Between two looks at a running step. Default 1 s. */
   pollMs?: number;
-  /** How long a server may take to say where it listens. Default 30 s. */
+  /** How long a server may take to say where it listens. Default 90 s: the first start after hours took 26 s (2.5.1). */
   startTimeoutMs?: number;
   /** After SIGTERM, before SIGKILL. Default 5 s. */
   closeGraceMs?: number;
   /** One HTTP call that is not a step. Default 30 s. */
   requestTimeoutMs?: number;
-  /** How long a fresh server may take to list the project's agents (it loads them after its first request). Default 30 s. */
+  /** How long the list of agents may stay short after the server's first answer (it loads them late). Default 30 s. */
   agentWaitMs?: number;
+  /** How long a fresh server may leave the question for its agents unanswered altogether – a cold start. Default 120 s. */
+  agentAnswerMs?: number;
   /** Between two looks at that list. Default 0.5 s. */
   agentPollMs?: number;
 }
@@ -194,6 +196,7 @@ interface Settings {
   closeGraceMs: number;
   requestTimeoutMs: number;
   agentWaitMs: number;
+  agentAnswerMs: number;
   agentPollMs: number;
 }
 
@@ -323,10 +326,11 @@ export function createOpenCodeAdapter(options: OpenCodeOptions = {}): HarnessAda
     bin: options.bin ?? "opencode",
     args: options.args ?? [],
     pollMs: options.pollMs ?? 1000,
-    startTimeoutMs: options.startTimeoutMs ?? 30_000,
+    startTimeoutMs: options.startTimeoutMs ?? 90_000,
     closeGraceMs: options.closeGraceMs ?? 5000,
     requestTimeoutMs: options.requestTimeoutMs ?? 30_000,
     agentWaitMs: options.agentWaitMs ?? 30_000,
+    agentAnswerMs: options.agentAnswerMs ?? 120_000,
     agentPollMs: options.agentPollMs ?? 500,
   };
   let server: Server | null = null;
@@ -335,12 +339,21 @@ export function createOpenCodeAdapter(options: OpenCodeOptions = {}): HarnessAda
   /**
    * A fresh server answers `[]` to its first request and lists the project's agents a few seconds later (measured with
    * 2.4.1: ~3 s). Ask again until the required three are there; only a list that stays short is a finding.
+   * After a cold start a request can stay unanswered longer than one call may take (measured with 2.5.1: over 30 s): as
+   * long as the server runs, no answer is a reason to ask again. An HTTP error is an answer and reported at once.
    */
   const awaitAgents = async (srv: Server): Promise<{ missing: string[]; error: string | null }> => {
-    const deadline = Date.now() + settings.agentWaitMs;
+    const giveUp = Date.now() + settings.agentAnswerMs;
+    let deadline: number | null = null;
     for (;;) {
       const a = await call(srv, "GET", "/api/agent", undefined, settings.requestTimeoutMs);
+      const running = srv.proc.exitCode === null && srv.proc.signalCode === null;
+      if (a.status === 0 && running && Date.now() < giveUp) {
+        await new Promise((r) => setTimeout(r, settings.agentPollMs));
+        continue;
+      }
       if (!ok(a)) return { missing: [], error: errorText(a) };
+      deadline ??= Date.now() + settings.agentWaitMs;
       const known = new Set(asArray(data(a)).map((x) => str(asObject(x).id)));
       const missing: string[] = REQUIRED_AGENTS.filter((agent) => !known.has(agent));
       if (missing.length === 0 || Date.now() >= deadline) return { missing, error: null };
