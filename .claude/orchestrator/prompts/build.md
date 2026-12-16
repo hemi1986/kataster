@@ -12,9 +12,11 @@ and the context. These rules hold for every pass.
 - Code you are about to change that has no test yet gets a characterization test first, committed on its own before
   the story tests. When it contradicts the story, stop that part and return `spec-wrong`.
 - One commit per scenario (or per checklist item), message starting with `ST-NNN: `. Stage files by name – never
-  `git add -A` or `git add .`. `BACKLOG.md` and `DONE.md` are generated: leave them out of your commits.
+  `git add -A` or `git add .`.
+- `docs/stories/BACKLOG.md` and `DONE.md` are generated: a hook writes them again whenever you tick a box. Do not
+  commit them, do not reset them, do not edit them – the orchestrator puts them back before it checks your work.
 - Tick every acceptance item in the story file (`- [x]`), the last one too, and change nothing else in the story
-  file. Every pass ends with all work committed and the working tree clean.
+  file. Every pass ends with all work committed and the working tree clean – except for those two files.
 
 ## What is not yours
 

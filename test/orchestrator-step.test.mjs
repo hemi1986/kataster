@@ -392,6 +392,13 @@ test("build.md: the two paragraphs are those of WORKER.md – except the one cla
   assert.ok(build.includes(blockers.replace(clause, ".")), "the paragraph on merge blockers is the worker's without that clause");
 });
 
+test("build.md: BACKLOG.md and DONE.md are generated – not committed, not reset, not edited, and the clean tree leaves them out", () => {
+  const build = loadRules("build").replace(/\s+/g, " ");
+  assert.match(build, /`docs\/stories\/BACKLOG\.md` and `DONE\.md` are generated: a hook writes them again whenever you tick a box/);
+  assert.match(build, /Do not commit them, do not reset them, do not edit them – the orchestrator puts them back/);
+  assert.match(build, /working tree clean – except for those two files/);
+});
+
 test("build.md: the rules the plan lists, and no script of the marathon", () => {
   const build = loadRules("build");
   for (const rule of [/`tdd`/, /exactly as the\s+context pack lists/, /characterization test first/, /plain titles, \*\*never\*\* `ST-NNN: …`/, /One commit per scenario/, /Stage files by name/, /`- \[x\]`/, /No push, no branch switch/]) assert.match(build, rule);

@@ -602,8 +602,10 @@ kataster run status [--json]        # the latest run: story, phase, rounds, time
   repository is trusted); allow rules for `Edit(/**)` (needed with `dontAsk`, which refuses every write without it; not
   with `acceptEdits`), `git add`, `git commit` and your test commands in `.claude/settings.json` or your own settings.
   `.claude/settings.local.json` is not in a worktree, so it does not count, and `.claude/settings.json` must be committed:
-  the worktrees see the committed state. A step loads no MCP server of yours except the `.mcp.json` of the repository. The adapter never
-  writes a permission or a setting. `orchestrator.claude.permissionMode` is `dontAsk` (default) or `acceptEdits`;
+  the worktrees see the committed state. Worth adding as well, but not required – `--check` does not test it: `Bash(mkdir *)`.
+  `dontAsk` refuses `mkdir -p` without it (measured), and in one trial the builder gave up on that. Writing a file through the
+  shell (`cat > file <<EOF`) is refused too; the builder then uses the Write tool, which needs no rule of its own. A step loads
+  no MCP server of yours except the `.mcp.json` of the repository. The adapter never writes a permission or a setting. `orchestrator.claude.permissionMode` is `dontAsk` (default) or `acceptEdits`;
   `orchestrator.limits.budgetUsd` is enforced per call by `--max-budget-usd`, with what is left of it.
 - **Every lane.** A story goes from `ready` to `done` on the integration branch `marathon/<date>`: worktree, builder
   step, the five gates (protected paths, committed, spec unchanged, criteria, verify), the reviews of its lane, rebase,

@@ -18,6 +18,15 @@ starts a story whose work only a person can do, and the rehearsal can be read as
   before while no story has the marker.
 - `user-stories` says where the marker belongs; the help text of `kataster run` names Claude Code as well.
 
+**Findings of the first whole run with Claude Code (2026-12-16).**
+
+- The builder rules (`prompts/build.md`) now say that `docs/stories/BACKLOG.md` and `DONE.md` are generated – a hook writes
+  them again when a box is ticked – and that the builder neither commits, resets nor edits them; the clean working tree
+  leaves them out. The gates already put them back. Both builders of that run had tried to reset them, and every attempt was refused.
+- A refused command is one line in the summary: `describeDenial` (Claude Code) and `describePermission` (OpenCode) fold every
+  run of white space, line breaks included, into one space before they clip – a heredoc no longer spreads over the `notes` of a story.
+- README: `Bash(mkdir *)` is recommended for Claude Code (`dontAsk` refuses `mkdir -p`); a file written through the shell is refused.
+
 **`kataster run --harness claude` (T10 of `docs/plans/deterministic-orchestrator.md`).** The orchestrator now runs its steps
 with Claude Code as well as with OpenCode: `--harness claude`, or `orchestrator.harness` in `.claude/project.json`; one harness
 serves a whole run.
