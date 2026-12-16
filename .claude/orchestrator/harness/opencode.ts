@@ -38,6 +38,8 @@ export interface OpenCodeOptions {
   args?: string[];
   /** Between two looks at a running step. Default 1 s. */
   pollMs?: number;
+  /** How long `--version` may take – the first call, so a cold start has to load the whole program. Default 120 s: 18 s measured with 2.5.1. */
+  versionTimeoutMs?: number;
   /** How long a server may take to say where it listens. Default 90 s: the first start after hours took 26 s (2.5.1). */
   startTimeoutMs?: number;
   /** After SIGTERM, before SIGKILL. Default 5 s. */
@@ -192,6 +194,7 @@ interface Settings {
   bin: string;
   args: string[];
   pollMs: number;
+  versionTimeoutMs: number;
   startTimeoutMs: number;
   closeGraceMs: number;
   requestTimeoutMs: number;
@@ -326,6 +329,7 @@ export function createOpenCodeAdapter(options: OpenCodeOptions = {}): HarnessAda
     bin: options.bin ?? "opencode",
     args: options.args ?? [],
     pollMs: options.pollMs ?? 1000,
+    versionTimeoutMs: options.versionTimeoutMs ?? 120_000,
     startTimeoutMs: options.startTimeoutMs ?? 90_000,
     closeGraceMs: options.closeGraceMs ?? 5000,
     requestTimeoutMs: options.requestTimeoutMs ?? 30_000,
@@ -515,7 +519,14 @@ export function createOpenCodeAdapter(options: OpenCodeOptions = {}): HarnessAda
 
     async preflight(root) {
       const issues: PreflightIssue[] = [];
-      const v = spawnSync(settings.bin, [...settings.args, "--version"], { cwd: root, encoding: "utf8", timeout: 15_000 });
+      const v = spawnSync(settings.bin, [...settings.args, "--version"], { cwd: root, encoding: "utf8", timeout: settings.versionTimeoutMs });
+      if ((v.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
+        issues.push({
+          level: "error",
+          message: `\`${settings.bin} --version\` gave no answer within ${Math.round(settings.versionTimeoutMs / 1000)} s – the program is there but does not start; run it by hand to see why`,
+        });
+        return issues;
+      }
       if (v.error || v.status !== 0) {
         issues.push({
           level: "error",
