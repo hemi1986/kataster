@@ -66,6 +66,15 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   that. A full-lane story is never batched. For `in-progress`, `transitionErrors` also accepts a dependency that is
   `in-progress` with nothing left to build (`buildErrors`) – `done` still needs every dependency `done`. The
   traceability is per story: test titles and commits carry the ID of their own story.
+- **Feature spec:** `docs/features/<slug>.md` holds only what exists nowhere else (goal, limit, interactions); a lasting
+  rule lives in `events.yaml` and the spec names its ID (D2). The stories of an interaction are ordered through `depends_on`
+  and the last one builds and tests it (D5): `buildingStory` (`lib/feature-spec.ts`) is the one place that decides it. The
+  closing story (`type: feature-check`, D6) holds the criteria of the feature; `dependenciesOf` (`lib/discovery.ts`)
+  derives its dependencies, `hasScenarios` says its scenarios need tests, and it is always the full lane. `checkFeature`
+  decides the rules: always errors, pending ones (warnings while every story is `draft`/`review`) and a closed feature that
+  is only checked for late stories; where the file is missing there is a warning at most (D8). A builder never edits the
+  spec (D10). `interactions.ts` (rules in `lib/interactions.ts`) proposes candidates from the model, read-only – its
+  directory is pre-approved. Plan: `docs/plans/feature-spec.md`.
 - **Honest aggregates:** `status: target` (default when missing), `as-is` with evidence, or `unresolved` with an
   open hotspot. A story on an `unresolved` aggregate cannot leave `review`. `/adopt` writes `as-is`/`unresolved`,
   never an invented target.

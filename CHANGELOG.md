@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+**Candidates, skills and docs for the feature spec (F4 of `docs/plans/feature-spec.md`), with four follow-ups to F3.**
+
+- `interactions.ts <slug> [--json]` (`user-stories` skill, rules in `lib/interactions.ts`) proposes the pairs of stories that
+  interact, from the model only: a policy with an event of one story in `when` and the command of the other in `then` (both
+  directions), two stories with an event in `fed_by` of the same read model, the same aggregate. Partners are the other open
+  stories of the feature (not the closing story) and `done` stories of other features – at most 10 per story, the rest is
+  counted ("12 more share AGG-Order"). A pair a spec interaction holds is marked `(noted)`; superseded stories take no
+  part. Read-only (its directory is pre-approved), exit 0 also without a pair, exit 2 for an unknown slug.
+- `/feature` (step 5) runs it for a feature of two or more stories, writes `docs/features/<slug>.md` and the closing story and
+  lints the spec; `/review-stories` lints the spec and shows goal, limit, interactions and the closing story's scenarios
+  above the approval table; the `user-stories` skill has a section *Feature spec and closing story*; the `implement` skill
+  names `feature-check` beside `domain`. README, `guide/concepts.md`, `AGENTS.md`, `templates/docs/workflow.md` and
+  `templates/docs/stories/README.md` describe the spec; `kataster lint-story --help` says it takes a spec file. The skills say
+  that a warning on the spec blocks the next status change, and that a closing story has `## Task` in place of `## Story`.
+- Follow-ups to F3: the comment on `featureStories` and the F3 entry no longer say that `q` uses it (`featureView` in
+  `query.ts` builds the same shape from the story rows); the pack leaves out an empty goal or an empty limit with its label
+  and blank lines; `q feature` is tested with a superseded and an open closing story; `q feature <slug>` is in the README
+  and in `templates/docs/workflow.md`.
+
 **The feature in the context pack and `q feature` (F3 of `docs/plans/feature-spec.md`).**
 
 - The context pack of a story whose feature has at least one other story (not `superseded`) gets a section *Feature `<slug>`*
@@ -21,8 +40,8 @@
   the texts; an unknown slug is exit 2 with the three nearest. `q feature-pack --feature <slug>` shows the same answer
   (*Feature `<slug>`* replaces *Stories of feature*); an unknown feature stays exit 0 with *No story matches.*
   The story rows of `q` carry `deps`.
-- `featureStories` (`lib/discovery.ts`) is the one view of the stories the feature rules read; `featureCheck`, the pack
-  and `q` share it.
+- `featureStories` (`lib/discovery.ts`) is the one view of the stories the feature rules read; `featureCheck` and the pack
+  share it. `q` reads no files, so `featureView` (`lib/query.ts`) builds the same shape from its story rows.
 
 **The feature spec: parser, rules, gate (F2 of `docs/plans/feature-spec.md`).**
 

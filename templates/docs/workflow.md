@@ -33,6 +33,7 @@ is what to read when you are unsure where something belongs.
 | Existing boundary debt (generated) | `docs/architecture/boundaries.baseline.json` | `boundary-check.ts --update-baseline` |
 | Project checks (what runs when) | `docs/engineering/checks.yaml` | `/adopt`, user approves |
 | Architecture decisions (ADRs) | `docs/adr/` | `architect` skill / `domain-architect` (user accepts) |
+| Feature specs | `docs/features/<slug>.md` | `/feature` for a feature of two or more stories; the user sees it with the stories; final when the closing story is `done` |
 | Stories | `docs/stories/ST-NNN-*.md` | main session as spec engineer; linter gate; status by `/implement`; with a tracker this is the mirror |
 | Backlog backend | `.claude/project.json` → `backlog.provider` – `local`, `github` or `jira` | user |
 | Backlog mirror (with a tracker) | `docs/stories/` | `/backlog` |
@@ -87,7 +88,7 @@ is what to read when you are unsure where something belongs.
   - frontmatter keys and values (`status: accepted`, `type: domain`, `priority: must`),
   - story headings `## Story`, `## Acceptance Criteria`, `## Task`, `## Question`; research headings `## Question`,
     `## Findings`, `## Conflicts, caveats and gaps`, `## Open questions for the grilling`; the ADR heading
-    `## Editorial changes`,
+    `## Editorial changes`; the feature spec headings `## Goal`, `## Out of scope`, `## Interactions`,
   - the `CONTEXT.md` markers `**Term**:`, `_Avoid_:`, `_UI (<lang>)_`, and `[OPEN]`,
   - Gherkin keywords (`Scenario`, `Given`, `When`, `Then`) and IDs.
   The story sentence follows the artifact language (`Als <Rolle> möchte ich …` for `de`).
@@ -131,7 +132,11 @@ is what to read when you are unsure where something belongs.
   for an explicit refactoring.
 - **Ask, don't read.** `node .claude/skills/domain-model/scripts/q.ts` (or `kataster q`) answers from `events.yaml`, the
   context maps, the gap register, the data model, ADRs, glossary, stories and conventions: `q <ID>`, `q context BC-x`,
-  `q aggregate AGG-x`, `q find <words>`, `q feature-pack --find "<idea>"`. Read a whole file only to edit it.
+  `q aggregate AGG-x`, `q find <words>`, `q feature <slug>`, `q feature-pack --find "<idea>"`. Read a whole file only to edit it.
+- **The feature spec holds only what exists nowhere else.** `docs/features/<slug>.md` has the goal, the limit and the
+  interactions between the stories of one feature; a rule that holds after the feature is done lives in `events.yaml` and
+  the spec names its ID. The last story of an interaction builds and tests it; the closing story (`type: feature-check`)
+  holds the criteria of the whole feature. A builder never edits the spec.
 - **The spec linter is the gate.** `node .claude/skills/user-stories/scripts/lint-story.ts <file>` (or
   `kataster lint-story`) checks frontmatter, required fields, aggregate/command/event references, Gherkin and the
   scenario limit – deterministically, without an LLM. Green → `ready-for-human-review`; the user approves `ready`.

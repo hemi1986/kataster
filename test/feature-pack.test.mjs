@@ -281,6 +281,23 @@ test("a story without an interaction has no Interactions heading and no closing 
   assert.doesNotMatch(featureOf(pack(none, "ST-041")), /Interactions/);
 });
 
+test("an empty goal or an empty out of scope leaves out its text, its label and its blank lines", () => {
+  const empty = (goal, limit) =>
+    `---\nfeature: order-refunds\ntitle: Refund an order\n---\n\n## Goal\n\n${goal}\n\n## Out of scope\n\n${limit}\n\n## Interactions\n\n- none\n`;
+  const heading = "## Feature `order-refunds` (`docs/features/order-refunds.md`)\n\n### Stories of the feature\n\n";
+  // Both empty: the heading is followed by the list of stories, nothing between.
+  const both = featureOf(pack(project({ specText: empty("", "") }), "ST-041"));
+  assert.ok(both.startsWith(heading), `nothing between the heading and the stories:\n${both}`);
+  assert.doesNotMatch(both, /Out of scope|\n\n\n/);
+  // Only the goal is empty: the limit stays, under its label, without a leading blank pair.
+  const noGoal = featureOf(pack(project({ specText: empty("", "- Gift cards") }), "ST-041"));
+  assert.match(noGoal, /^## Feature `order-refunds` \(`docs\/features\/order-refunds\.md`\)\n\n\*\*Out of scope of the feature:\*\*\n\n- Gift cards\n\n### Stories of the feature/);
+  // Only the limit is empty: the goal stays and no label follows it.
+  const noLimit = featureOf(pack(project({ specText: empty("A clerk can refund.", "") }), "ST-041"));
+  assert.match(noLimit, /^## Feature `order-refunds` \(`docs\/features\/order-refunds\.md`\)\n\nA clerk can refund\.\n\n### Stories of the feature/);
+  assert.doesNotMatch(noLimit, /Out of scope/);
+});
+
 test("no spec: the heading without the path, and the list of stories only", () => {
   const dir = project({ specText: null });
   const f = featureOf(pack(dir, "ST-041"));
@@ -390,6 +407,19 @@ test("q feature: done and superseded stories are listed; a done closing story me
   assert.match(r.out, /ST-041 · done · task/);
   assert.match(r.out, /ST-046 · superseded · task/);
   assert.equal(JSON.parse(q(dir, "feature", "order-refunds", "--json").out).closed, true);
+});
+
+test("q feature: a superseded closing story is no closing story; only the open one is named", () => {
+  const stories = { ...STORIES, "ST-046": closingStory("ST-046", { status: "superseded" }) };
+  const dir = project({ stories });
+  const r = q(dir, "feature", "order-refunds");
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /ST-046 · superseded · feature-check/, "the superseded one is still a story of the feature");
+  assert.match(r.out, /Closing story: ST-045 \(review\)\.\s*$/);
+  assert.doesNotMatch(r.out, /Closing story:[^\n]*ST-046/);
+  const data = JSON.parse(q(dir, "feature", "order-refunds", "--json").out);
+  assert.deepEqual(data.closingStories, ["ST-045"]);
+  assert.equal(data.closed, false);
 });
 
 test("q feature: a feature that only stories name is answered without the texts", () => {

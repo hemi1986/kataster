@@ -22,6 +22,9 @@ Workflow: `draft → review → ready-for-human-review → ready → in-progress
 - A story that turns out wrong goes back to `review` with an `[OPEN]` and a row in `OPEN_QUESTIONS.md`.
 - `done` is final: a change to finished behaviour is a new story.
 - `feature: <slug>` links a story to the `/feature` run that derived it.
+- **A feature of two or more stories** has `docs/features/<slug>.md` (interactions between stories, see `docs/features/README.md`)
+  and one closing story, `type: feature-check`, with the scenarios of the whole feature; it is always built in the full lane
+  and waits for every other story of its feature.
 
 ## Metrics
 

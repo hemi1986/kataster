@@ -94,6 +94,7 @@ criteria – it is neither the user's language nor a testable outcome, and it hi
 | `task` | setup or a small non-domain change that is not a chore | same as `chore` |
 | `tech-task` | deliberate technical groundwork several stories need, with a checklist | checklist evidence, checked by the acceptance tester |
 | `spike` | a timeboxed question, checklist of what to answer | no TDD; evidence in the checklist |
+| `feature-check` | the closing story of a feature: criteria only the finished feature shows | TDD per scenario, always the full lane – *Feature spec and closing story* |
 
 `chore` and `task` have a `## Task` section and acceptance as a short checklist (`- [ ] …`) or, if they really have
 observable behaviour, at most 4 scenarios. They do not need `aggregate`, `command`, `context` or `events`.
@@ -101,6 +102,25 @@ observable behaviour, at most 4 scenarios. They do not need `aggregate`, `comman
 `story` is the legacy name of `domain` and still validates. The linter reports it as a warning and relaxes the strict rules
 (missing `aggregate`/`command`, more than 4 scenarios) so an upgrade does not turn an existing backlog red – new work
 uses `domain`.
+
+## Feature spec and closing story
+
+A feature with two or more stories has `docs/features/<slug>.md`, written by `/feature` from
+`.claude/skills/user-stories/templates/feature-template.md` (grammar and rules: `docs/features/README.md`, checked by the
+linter). It holds only what exists nowhere else – the goal, the limit and the **interactions** between stories. Single
+stories, bugs and chores have none.
+
+- A rule that lasts after the feature is done lives in `docs/domain/events.yaml`; the spec names its ID. An interaction
+  names its stories and a rule ID or `temporary`.
+- The stories of an interaction are ordered through `depends_on`; the last one **builds and tests** it, so it carries a
+  scenario for it and the rule ID in `## Context`. The earlier ones leave it alone.
+- `node .claude/skills/user-stories/scripts/interactions.ts <slug>` proposes pairs from the model (policy, read model,
+  same aggregate). It finds candidates, not every interaction.
+- The **closing story** (`type: feature-check`, `feature` set) holds the criteria of the whole feature: a `## Task`
+  section in place of `## Story`, 1 to 4 scenarios, no checklist, no `aggregate`, `command` or `events`. Its tests
+  are titled `ST-NNN: <scenario>`; a skipped test does not count. Where a scenario is red it fixes the code as far as the
+  documented rules say what is right; else it is `blocked`.
+- The user approves the spec with the stories. It is final when the closing story is `done`; a later change is a new feature.
 
 ## Risk decides the lane
 
@@ -113,6 +133,8 @@ it under `## Lane`):
 | `low` | the change is local and its acceptance criteria say all there is to check: a catalog entry, a text, a read model over existing data, a rule on one aggregate with no new input from outside | **fast** – no review | **light** – code reviewer; scenario ↔ test traceability instead of the acceptance tester | full |
 | `medium` (also when missing) | everything else | **light** – code reviewer | **full** – code reviewer and acceptance tester | full |
 | `high` | authorization, personal data, payment, a migration of existing data, an external system, concurrency | light, and the research gate | full, and the research gate (*Research as evidence*) | full, and the research gate |
+
+`feature-check` is always **full**, whatever its `risk` says.
 
 Never `low`: a story that adds or changes who may do something, takes input from outside, migrates data or touches
 security headers. A gate label (`security`, `auth`, …) outranks `risk: low`; the linter warns about the pair, and
@@ -152,7 +174,8 @@ the gate applies at the status change, never retroactively. Expiry is a warning,
 - Discovery ends at `ready`. The engineering workflow (`/implement`) sets `in-progress` and `done` with
   `node .claude/skills/implement/scripts/story-status.ts`; the validation hook enforces the same rules when the file
   is edited directly.
-- `in-progress` and `done` need all `depends_on` stories `done`.
+- `in-progress` and `done` need all `depends_on` stories `done`. A closing story (`feature-check`) needs every other story of
+  its feature `done` or `superseded` – the dependencies are derived, nobody writes them.
 - `done` for a domain story needs a test titled `ST-NNN: <scenario title>` for every scenario; for a chore, task,
   tech task or spike every checklist item is ticked `- [x]`.
 - A story that turns out wrong during implementation goes from `in-progress` (or `ready`) back to `review`, with

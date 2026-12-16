@@ -17,7 +17,8 @@ Usage:
   kataster init [dir]      Install the workflow into a repository (default: .)
   kataster upgrade [dir]   Update the workflow, keep project content and local changes
   kataster lint-story [ST-NNN|file]
-                           Deterministic spec linter for stories (no LLM); empty = all stories
+                           Deterministic spec linter for stories (no LLM); empty = all stories and feature specs;
+                           a file may be a story or docs/features/<slug>.md
   kataster q <ID|command> [--json]
                            Ask the discovery files a question instead of reading them (read-only);
                            \`kataster q --help\` lists the commands
