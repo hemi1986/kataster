@@ -1,0 +1,32 @@
+# Order of work
+
+The one list across all plans: the open tasks in the order they are built. What a task contains stands in its plan and
+nowhere else. The pull request of a task ticks its line here; a new idea becomes a task in a plan first, then a line here.
+
+Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](feature-spec.md) (`F…`) ·
+[feedback from issues](issue-feedback.md) (`I…`, `D…`)
+
+- [ ] **T09** – reviews as JSON
+- [ ] **I1** – the heading of the ADR log in the artifact language (#76). Before F1, because there is no release between F1 and F4
+- [ ] **F1** – the type `feature-check`
+- [ ] **F2** – the spec: parser, rules, gate
+- [ ] **F3** – context pack and `q feature`
+- [ ] **F4** – candidates, skills and docs
+- [ ] **T09b** – findings for other stories of the feature
+- [ ] **T09c** – `--dry-run` rehearses the run (#75)
+- [ ] **I2** – simulation and property tests, architecture questions (#75; ideas 9 and 13)
+- [ ] **D1** – decide with the user: may a model read the stories of a run side by side before it starts? (#75)
+- [ ] **T10** – Claude adapter
+- [ ] **T11** – conflicts, finish, push, pull request
+- [ ] **T12** – questions document and answers
+- [ ] **T13** – resume, interrupt, limits
+- [ ] **T14** – metrics and run export
+- [ ] **T15** – `touches` in story and skills
+- [ ] **T16** – parallel stories
+- [ ] **T17** – measurement; the user approves the cost first
+- [ ] **T18** – migration of `/marathon` and docs
+
+Done before this list: T01 to T08b.
+
+Open ideas without a task: numbers 4, 5 (trend, cost on another model), 11 (ADR hygiene), 12 (docs and switch) and 14 of
+[the field report ideas](../specs/blog-feedback-ideas.md).
