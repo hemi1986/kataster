@@ -331,6 +331,16 @@ test("preflight waits for a server that lists the project's agents late", async 
   assert.match(issues[0].message, /is missing in/);
 });
 
+test("preflight asks again when a cold server leaves the first requests unanswered, and gives up after agentAnswerMs", async () => {
+  const quick = { requestTimeoutMs: 150, agentPollMs: 20 };
+  assert.deepEqual(await preflightOn({ agentsSilentMs: 400 }, { ...quick, agentAnswerMs: 10_000 }), []);
+  // The wait for a short list starts with the first answer: the silence before it does not use it up.
+  assert.deepEqual(await preflightOn({ agentsSilentMs: 400, agentsAfterMs: 600 }, { ...quick, agentAnswerMs: 10_000, agentWaitMs: 5000 }), []);
+  const issues = await preflightOn({ agentsSilentMs: 60_000 }, { ...quick, agentAnswerMs: 400 });
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].message, /does not list its agents: .*timeout/);
+});
+
 test("preflight refuses a version before 2.4 and a program that is not there", async () => {
   const old = await preflightOn({ version: "2.3.9" });
   assert.equal(old.length, 1);

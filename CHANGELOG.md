@@ -19,6 +19,11 @@ the feature, the next story of the same run knows it – nobody edits a file.
   that `docs/features/` is never changed; the review rules are unchanged.
 - Not yet: the run's summary does not list the findings for the user – that part comes with the summary of T11.
 
+**Fixed: `kataster run` refused to start after a cold start of OpenCode.** The first `opencode serve` after hours can take
+over 30 seconds to answer (measured with 2.5.1), and the checks before a run ended with "does not list its agents: …
+timeout". They now ask again for up to two minutes while the server runs, and the server has 90 instead of 30 seconds to
+report its address. An agent that is really missing is still reported after 30 seconds.
+
 ## 0.15.0 – 2026-12-16
 
 A minor release: the feature spec, and the first version of `kataster run`.
