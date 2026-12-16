@@ -36,10 +36,21 @@ export type WorkOrder =
   | { kind: "resume" }
   | { kind: "gates"; failed: GateResult[] }
   | { kind: "findings"; findings: Finding[] }
-  | { kind: "conflict"; files: string[] }
-  | { kind: "answers"; answers: AnsweredQuestion[] };
+  /** `answers` only when the conflict is the extra round a user asked for (`answers`): what they said still applies. */
+  | { kind: "conflict"; files: string[]; answers?: AnsweredQuestion[] }
+  /** `then` is what the story was to do when it stopped: the findings to fix or the checks that were red. */
+  | { kind: "answers"; answers: AnsweredQuestion[]; then?: FollowUp };
+
+/** The part of a work order that an answer does not replace. */
+export type FollowUp = { kind: "gates"; failed: GateResult[] } | { kind: "findings"; findings: Finding[] };
 
 export interface AnsweredQuestion { id: string; question: string; answer: string }
+
+/**
+ * An answer the user gave to a question of this story. It goes into `docs/stories/OPEN_QUESTIONS.md` with the merge of
+ * the story, unless `recorded` says it is there already (`kataster run answers` wrote it).
+ */
+export interface UserAnswer { id: string; question: string; answer: string; askedAt: string; recorded?: boolean }
 
 /** What a builder or a reviewer found: the work of this story means something for **another** story of the feature. */
 export interface Interaction { story: string; effect: string }
@@ -82,6 +93,17 @@ export interface StoryRun {
   blocked: BlockReason | null;
   mergeCommit: string | null;
   steps: StepRecord[];
+  // The four below are written from T12 on; a state from before has none of them.
+  /** The builder's questions of the block the story is in (`blocked` / `spec-wrong`). */
+  asked?: StepQuestion[];
+  /** The work order the story could not get: the round limit blocked it instead (`fix-rounds`). */
+  stalled?: WorkOrder;
+  /** One return to work may pass the round limit: the user asked for this round (`answers`). */
+  extraRound?: boolean;
+  /** What the user answered to questions of this story. */
+  answered?: UserAnswer[];
+  /** The IDs of the findings the user accepted: no later review looks at them again. IDs count per run. */
+  accepted?: string[];
 }
 
 export interface RunState {
@@ -284,6 +306,48 @@ export interface ReviewRecord {
   summary?: string;
   findings: Finding[];
   questions: StepQuestion[];
+}
+
+// --------------------------------------------------------------------------
+// Questions for the user (`<run>/questions.json`, `.kataster/questions-<run>.md`)
+// --------------------------------------------------------------------------
+/** `round`: one more fix round · `accept`: merge with the findings · `replan`: back to planning (`spec`). */
+export type OptionEffect = "round" | "accept" | "replan";
+
+export interface QuestionOption {
+  key: string;
+  answer: string;
+  consequence: string;
+  /** Only on the options the orchestrator writes itself; the reviewers' and builder's options change nothing but the answer. */
+  effect?: OptionEffect;
+}
+
+export interface StoreQuestion {
+  /** `Q-001` …, stable over the run. */
+  id: string;
+  story: string;
+  source: "builder" | ReviewerName | "orchestrator";
+  /** The story waits for this answer. */
+  blocking: boolean;
+  kind: StepQuestion["kind"];
+  question: string;
+  evidence: string;
+  options: QuestionOption[];
+  recommended: string;
+  /** The applied answer as typed; null while the question is open. */
+  answer: string | null;
+  askedAt: string;
+  appliedAt: string | null;
+  /** Answers of earlier rounds, when the same question came up again. */
+  earlier?: string[];
+  /** The new run that continued the story, when the integration branch had been merged. */
+  continuedIn?: string;
+}
+
+export interface QuestionStore {
+  version: 1;
+  run: string;
+  questions: StoreQuestion[];
 }
 
 // --------------------------------------------------------------------------

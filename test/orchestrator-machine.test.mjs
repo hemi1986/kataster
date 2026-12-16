@@ -332,7 +332,11 @@ test("blocked: answered and retry go back to work on the branch, or to planned w
   const blocked = (o = {}) => at("blocked", { fixRounds: 3, blocked: { kind: "fix-rounds", detail: "d", from: "reviewing", at: NOW }, builderSession: "sess-1", ...o });
   const answers = EVENTS.answered.answers;
 
-  const kept = go(blocked(), EVENTS.answered);
+  // A block of the review or the round limit is one more round (T12): the rounds used stay counted.
+  const limited = go(blocked(), EVENTS.answered);
+  assert.deepEqual([limited.phase, limited.fixRounds, limited.blocked], ["implementing", 4, null]);
+
+  const kept = go(blocked({ blocked: { kind: "question", detail: "d", from: "implementing", at: NOW } }), EVENTS.answered);
   assert.equal(kept.phase, "implementing");
   assert.deepEqual(kept.order, { kind: "answers", answers });
   assert.equal(kept.fixRounds, 0);

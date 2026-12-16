@@ -580,7 +580,7 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
 `kataster run` is the marathon without a model steering it: a program in your terminal picks the stories, makes a
 worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
 Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
-it is built in tasks, and this is what runs today (T01–T11, apart from what is named below):
+it is built in tasks, and this is what runs today (T01–T12, apart from what is named below):
 
 ```bash
 kataster run --check                # the checks before a run, no model call
@@ -588,10 +588,11 @@ kataster run --dry-run              # … then the rehearsal: order, end of the 
 kataster run --dry-run --markdown > plan.md   # the same as a document with the criteria of every story
 kataster run --stories ST-001 --no-push
 kataster run status [--json]        # the latest run: story, phase, rounds, time, tokens, reason
+kataster run answers [<run>]        # apply your answers to the run's questions and go on (--budget-usd <n>)
 ```
 
 - **One story at a time, one harness per run.** `--harness opencode` (the default) or `--harness claude`, also
-  `orchestrator.harness` in `.claude/project.json`. `--parallel` above 1 (T16), `resume`, `answers` and `retry` (T12, T13)
+  `orchestrator.harness` in `.claude/project.json`. `--parallel` above 1 (T16), `resume` and `retry` (T13)
   are named when asked for and do nothing yet.
 - **With Claude Code** a step is one `claude -p` process (`--output-format stream-json --json-schema`, the prompt on stdin).
   `--check` tells you what is missing: Claude Code 2.1.259 or newer; the three agents in `.claude/agents`, the two
@@ -620,6 +621,20 @@ kataster run status [--json]        # the latest run: story, phase, rounds, time
   `artifacts.commitReviews: false`) and rendered again before the merge. A re-review gets the whole diff, the
   earlier findings with what the builder said, and – when the branch was neither rebased nor merged since – what
   changed since the reviewer's last review.
+- **Questions and answers.** As soon as a story blocks, and when the run ends, the run writes its questions to
+  `.kataster/questions-<run>.md` in your checkout (ignored by git). It holds what the builder asked, the `domain` and
+  `product` questions of every review round (merged stories too) and, for a story a review or the round limit stopped, a
+  question of the orchestrator's own: `A` one more fix round, `B` accept the finding and merge – with a merge blocker, or
+  where there is nothing to accept (red checks, a conflict), `B` sends the story back to planning instead. Write after
+  `**Answer:**` (`ok`, a letter, your own words or `talk`), then run `kataster run answers` in a terminal of your own
+  (`answers <run>` for another run than the latest with open questions). A story goes on when every question that blocks
+  it is answered; `spec` blocks are never continued (`/review-stories`), and a story blocked by a crashed step or a
+  failed setup waits for `retry`. While the pull request is open the same run goes on; once the integration branch is
+  merged, the continued stories are built afresh in a new run from the new base. Applied answers land in
+  `docs/stories/OPEN_QUESTIONS.md` on the integration branch; where a merged branch continues no story, the rows are
+  printed for you to paste. What you decided stands in every later full prompt of the story, the reviewers' included, and
+  an accepted finding is not raised again. A new run keeps the cost budget and counts from zero; in the same run a
+  used-up budget refuses the answers that would continue a story until `--budget-usd <n>` raises the limit of the run.
 - **The base is checked first.** Before the first story the integration worktree is set up like a story's and `verify.ts`
   runs there. A red base (or a failing install) ends the run at once – no story, no model call, exit 1 – because every
   story would inherit the failure. Fix the base and start again. `--check` and `--dry-run` do not do this.

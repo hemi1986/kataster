@@ -3,6 +3,7 @@
  *
  *   driver.json                         who drives (PID, host)
  *   <run>/run.json                      the state (`RunState`), changed only through `update`
+ *   <run>/questions.json                what the run asks the user (`QuestionStore`), changed only through `updateQuestions`
  *   <run>/log.jsonl                     every event with its time, append only
  *   <run>/steps/<st-nnn>-<nn>-<step>.json   prompt, raw output, checked result of one step
  *   <run>/gates/<st-nnn>-<nn>.log       the full output of one gate run (the path; `gates.ts` writes into it)
@@ -13,13 +14,13 @@
  *
  * The root is a parameter: the store works on any checkout (E9), not on the one this file sits in.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { isLane } from "../lib/lane.ts";
 import { type LockOptions, withStateLock, writeJson } from "../lib/state-file.ts";
 import { limitsErrors, MAX_PARALLEL } from "./config.ts";
-import type { BlockKind, HarnessName, RunState, StepRecord, StopReason } from "./types.ts";
+import type { BlockKind, HarnessName, QuestionStore, RunState, StepRecord, StopReason } from "./types.ts";
 import { PHASES, REVIEWERS } from "./types.ts";
 
 export class StoreError extends Error {}
@@ -67,6 +68,8 @@ const reviewOk = (r: unknown): boolean =>
   obj(r) && member(new Set(REVIEWERS), r.agent) && count(r.round) && str(r.at) && str(r.commit) && member(VERDICTS, r.verdict)
   && list(r.findings, findingOk) && list(r.questions, questionOk);
 
+const answerOk = (a: unknown): boolean => obj(a) && str(a.id) && text(a.question) && text(a.answer);
+
 const usageOk = (u: unknown): boolean =>
   u === null || (obj(u) && ["input", "output", "cacheRead", "cacheWrite"].every((k) => count(u[k])) && (u.costUsd === null || (typeof u.costUsd === "number" && Number.isFinite(u.costUsd))));
 
@@ -98,9 +101,15 @@ function orderErrors(raw: unknown, path: string): string[] {
     case "findings":
       return list(raw.findings, findingOk) ? [] : [`${path}.findings: must be a list of findings`];
     case "conflict":
-      return list(raw.files, str) ? [] : [`${path}.files: must be a list of paths`];
+      return [
+        ...(list(raw.files, str) ? [] : [`${path}.files: must be a list of paths`]),
+        ...(raw.answers === undefined || list(raw.answers, answerOk) ? [] : [`${path}.answers: must be a list of { id, question, answer }`]),
+      ];
     case "answers":
-      return list(raw.answers, (a) => obj(a) && str(a.id) && text(a.question) && text(a.answer)) ? [] : [`${path}.answers: must be a list of { id, question, answer }`];
+      return [
+        ...(list(raw.answers, answerOk) ? [] : [`${path}.answers: must be a list of { id, question, answer }`]),
+        ...(raw.then === undefined ? [] : orderErrors(raw.then, `${path}.then`)),
+      ];
     default:
       return [`${path}.kind: must be build, resume, gates, findings, conflict or answers, is ${JSON.stringify(raw.kind)}`];
   }
@@ -144,6 +153,12 @@ function storyErrors(raw: unknown, key: string): string[] {
   }
   if (!strOrNull(raw.mergeCommit)) bad("mergeCommit", "must be a string or null");
   else if ((raw.phase === "done") !== (raw.mergeCommit !== null)) bad("mergeCommit", raw.phase === "done" ? "a done story needs its merge commit" : "only a done story has a merge commit");
+  // Written from T12 on; a state from before has none of them.
+  if (raw.asked !== undefined && !list(raw.asked, questionOk)) bad("asked", "must be a list of questions");
+  if (raw.stalled !== undefined) errs.push(...orderErrors(raw.stalled, `${path}.stalled`));
+  if (raw.extraRound !== undefined && typeof raw.extraRound !== "boolean") bad("extraRound", "must be true or false");
+  if (raw.answered !== undefined && !list(raw.answered, (a) => answerOk(a) && str((a as Obj).askedAt))) bad("answered", "every entry needs id, question, answer and askedAt");
+  if (raw.accepted !== undefined && !list(raw.accepted, str)) bad("accepted", "must be a list of finding IDs");
   if (!Array.isArray(raw.steps)) bad("steps", "must be a list");
   else raw.steps.forEach((s, i) => errs.push(...stepRecordErrors(s, `${path}.steps[${i}]`)));
   return errs;
@@ -175,6 +190,30 @@ export function runStateErrors(raw: unknown): string[] {
   return errs;
 }
 
+const EFFECTS = new Set(["round", "accept", "replan"]);
+
+const storeQuestionOk = (q: unknown): boolean =>
+  obj(q) && str(q.id) && str(q.story) && member(new Set(["builder", "orchestrator", ...REVIEWERS]), q.source) && typeof q.blocking === "boolean"
+  && ["domain", "product", "technical"].includes(q.kind as string) && str(q.question) && text(q.evidence) && str(q.recommended)
+  && list(q.options, (o) => obj(o) && str(o.key) && str(o.answer) && str(o.consequence) && (o.effect === undefined || member(EFFECTS, o.effect)))
+  && strOrNull(q.answer) && str(q.askedAt) && strOrNull(q.appliedAt)
+  && (q.earlier === undefined || list(q.earlier, str)) && (q.continuedIn === undefined || str(q.continuedIn));
+
+/** Everything wrong with a question store (`<run>/questions.json`), empty when it is whole. */
+export function questionStoreErrors(raw: unknown): string[] {
+  if (!obj(raw)) return ["the question store is not a JSON object"];
+  const errs: string[] = [];
+  if (raw.version !== 1) errs.push(`version must be 1, is ${JSON.stringify(raw.version)}`);
+  if (!str(raw.run)) errs.push("run is missing");
+  if (!Array.isArray(raw.questions)) return [...errs, "questions must be a list"];
+  raw.questions.forEach((q, i) => {
+    if (!storeQuestionOk(q)) errs.push(`questions[${i}] is not a whole question`);
+  });
+  const ids = raw.questions.map((q) => (obj(q) ? q.id : undefined));
+  if (new Set(ids).size !== ids.length) errs.push("two questions have the same ID");
+  return errs;
+}
+
 // --------------------------------------------------------------------------
 // The store
 // --------------------------------------------------------------------------
@@ -200,6 +239,10 @@ export interface Store {
   create(state: RunState): RunState;
   /** Reads the state, applies `change`, validates the result and writes it, all under the lock. Returns the result. */
   update(change: (state: RunState) => RunState): RunState;
+  /** The questions of the run (`questions.json`), or null when there are none yet. A file that is broken is an error. */
+  readQuestions(): QuestionStore | null;
+  /** Like `update`, for the question store: under the lock of the state, validated, temp and rename. */
+  updateQuestions(change: (store: QuestionStore) => QuestionStore): QuestionStore;
   /** Appends one line to `log.jsonl`: `{ at, ...event }`. */
   log(event: { type: string } & Record<string, unknown>): void;
   /** Writes `steps/<st-nnn>-<nn>-<step>.json` and returns its path. */
@@ -225,6 +268,22 @@ const safe = (what: string, value: string): string => {
 };
 
 export const stateDir = (root: string): string => join(root, STATE_DIR);
+
+/** Every run of the checkout whose state can be read, the newest (by start time) first. */
+export function listRuns(root: string): RunState[] {
+  const dir = stateDir(root);
+  if (!existsSync(dir)) return [];
+  const runs: RunState[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory())) {
+    try {
+      const raw: unknown = JSON.parse(readFileSync(join(dir, entry.name, "run.json"), "utf8"));
+      if (!runStateErrors(raw).length) runs.push(raw as RunState);
+    } catch {
+      continue;
+    }
+  }
+  return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
 
 export function openStore(root: string, run: string, options: StoreOptions = {}): Store {
   const dir = join(stateDir(root), safe("run", run));
@@ -253,10 +312,35 @@ export function openStore(root: string, run: string, options: StoreOptions = {})
     return plain as RunState;
   };
 
+  const questionsFile = join(dir, "questions.json");
+  const readQuestionsFile = (): QuestionStore | null => {
+    if (!existsSync(questionsFile)) return null;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(questionsFile, "utf8"));
+    } catch (err) {
+      throw new StoreError(`${questionsFile} cannot be read: ${(err as Error).message}. It is left as it is – fix or remove it by hand.`);
+    }
+    const errors = questionStoreErrors(raw);
+    if (errors.length) throw new StoreError(`${questionsFile} is invalid and is left as it is:\n  - ${errors.join("\n  - ")}`);
+    return raw as QuestionStore;
+  };
+
   return {
     dir,
     file,
     read: readFile,
+    readQuestions: readQuestionsFile,
+    updateQuestions(change) {
+      // The lock of `run.json`: one writer of the run's directory at a time.
+      return withStateLock(file, () => {
+        const next: unknown = JSON.parse(JSON.stringify(change(structuredClone(readQuestionsFile() ?? { version: 1, run, questions: [] }))));
+        const errors = questionStoreErrors(next);
+        if (errors.length) throw new StoreError(`refusing to write an invalid question store:\n  - ${errors.join("\n  - ")}`);
+        writeJson(questionsFile, next);
+        return next as QuestionStore;
+      }, lock);
+    },
     create(state) {
       return withStateLock(file, () => {
         if (existsSync(file)) throw new StoreError(`${file} exists already`);

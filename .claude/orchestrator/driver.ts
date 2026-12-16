@@ -14,8 +14,10 @@
  * worktree, where the merge stands. When no story is left to start and the run is not stopped, `finishRun` checks the
  * integration branch once more, writes the summary, pushes and opens the pull request (`finish.ts`).
  *
- * Not yet (later tasks): questions and answers (T12), `resume` and the limits' details (T13), metrics (T14),
- * parallelism and the scheduler (T16).
+ * Questions (T12): when a story blocks and when the run ends, the store and the document of the questions are written
+ * anew (`questions.ts`); `kataster run answers` (`answers.ts`) reads them and starts this loop again.
+ *
+ * Not yet (later tasks): `resume` and the limits' details (T13), metrics (T14), parallelism and the scheduler (T16).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +27,7 @@ import type { StopFacts } from "./decide.ts";
 import { newStory, type StoryEvent, transition } from "./machine.ts";
 import { finishRun, type FinishReport } from "./finish.ts";
 import { abortMerge, mergeStory } from "./merge.ts";
+import { writeQuestions } from "./questions.ts";
 import { nextRound, recordReview, writeReviews } from "./reviews.ts";
 import { resetFlakyLog, runGates, runVerify } from "./gates.ts";
 import type { FlakyEntry } from "../lib/flaky.ts";
@@ -452,6 +455,16 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     }
   };
 
+  /** The questions of the run, written anew. A file that cannot be written is a warning, not the end of a run. */
+  const questions = (): void => {
+    try {
+      const written = writeQuestions(root, store, read(), now());
+      for (const warning of written?.warnings ?? []) say(`warning: ${warning}`);
+    } catch (error) {
+      say(`warning: the questions were not written: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   /** A story from where it is to `done` or `blocked`, or until the run has to stop. */
   const runStory = async (id: string): Promise<void> => {
     for (;;) {
@@ -470,6 +483,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
       return st;
     });
     say(end.phase === "done" ? `${id}: done` : `${id}: blocked (${end.blocked?.kind}) – ${end.blocked?.detail}`);
+    if (end.phase === "blocked") questions();
   };
 
   // ---- the next story -------------------------------------------------------
@@ -519,6 +533,19 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     return "red";
   };
 
+  /**
+   * Once per new run, before its first story: a run whose stories `answers` put there before it started has not been
+   * checked either. False when the run cannot go on.
+   */
+  const baseIsGood = async (run: RunState): Promise<boolean> => {
+    if (baseChecked || Object.values(run.stories).some((s) => s.phase !== "planned" || s.steps.length > 0)) return true;
+    baseChecked = true;
+    const base = await checkBase(run);
+    if (base === "interrupted") stopped.halt = { reason: "interrupted", detail: "the run was interrupted while the base was checked" };
+    if (base === "red") baseRed = true;
+    return base === "green";
+  };
+
   // ---- the loop ---------------------------------------------------------------
   try {
     try {
@@ -531,6 +558,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
       // A story that is under way (after `resume`, T13) is finished before a new one starts.
       const working = Object.values(run.stories).find((s) => WORK_PHASES.includes(s.phase));
       if (working) {
+        if (!(await baseIsGood(run))) break;
         await runStory(working.id);
         if (stopped.halt) break;
         continue;
@@ -548,18 +576,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
         reason = stop ?? { reason: "nothing-left", detail: "no story is left that can start" };
         break;
       }
-      if (!baseChecked && Object.keys(run.stories).length === 0) {
-        baseChecked = true;
-        const base = await checkBase(run);
-        if (base === "interrupted") {
-          stopped.halt = { reason: "interrupted", detail: "the run was interrupted while the base was checked" };
-          break;
-        }
-        if (base === "red") {
-          baseRed = true;
-          break;
-        }
-      }
+      if (!(await baseIsGood(run))) break;
       register(picked.entry);
       await runStory(picked.entry.id);
       if (stopped.halt) break;
@@ -591,5 +608,6 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     return st;
   });
   store.log({ type: "run-end", status: result.status, reason: result.stop?.reason ?? null });
+  questions();
   return { status: result.status, stop: result.stop, pr: result.pr, finish: finished };
 }

@@ -10,20 +10,23 @@
  *                                                     `--markdown` prints it as a document with the criteria of
  *                                                     every story, on stdout and nothing else (no file is written)
  *   kataster run status [--json]                      the latest run: story, phase, rounds, time, tokens, reason
+ *   kataster run answers [<run>] [--budget-usd n]     apply what was typed into `.kataster/questions-<run>.md` and go
+ *                                                     on (`answers.ts`); without a run: the latest with open questions
  *
  * Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped, `resume` possible.
  *
- * Not in this version: `resume` (T13), `answers` (T12), `retry` (T13), `--parallel` above 1 (T16). They are named when
+ * Not in this version: `resume` (T13), `retry` (T13), `--parallel` above 1 (T16). They are named when
  * asked for. `--harness` (or `orchestrator.harness`) picks the adapter: OpenCode (`harness/opencode.ts`) or Claude Code
  * (`harness/claude.ts`); one harness serves the whole run.
  *
  * The orchestrator commits, merges and pushes (T11: the finish, `finish.ts`). A harness session that started it could get
  * around a `deny` of the project (plan E5), so it refuses to start inside one, and it is in no `ALLOW` list.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "../lib/args.ts";
 import { ADOPT_STATE_FILE, runningRun, STATE_FILE } from "../lib/lease.ts";
+import { applyAnswers, runWithOpenQuestions } from "./answers.ts";
 import { loadOrchestratorConfig, type OrchestratorConfig } from "./config.ts";
 import { runLimits } from "./decide.ts";
 import { drive, readProfile, startRun } from "./driver.ts";
@@ -31,7 +34,8 @@ import { git, lines } from "./git.ts";
 import { createClaudeAdapter } from "./harness/claude.ts";
 import { createOpenCodeAdapter } from "./harness/opencode.ts";
 import type { HarnessAdapter, PreflightIssue } from "./harness/types.ts";
-import { driverAlive, openStore, readDriver, runStateErrors, stateDir, takeDriver } from "./store.ts";
+import { driverAlive, listRuns, openStore, readDriver, takeDriver, type Store, type TakenDriver } from "./store.ts";
+import { questionsDocPath } from "./questions.ts";
 import { rehearse, renderPlan, renderRehearsal } from "./rehearsal.ts";
 import type { HarnessName, RunState } from "./types.ts";
 import { probeRehearsal } from "./worktree.ts";
@@ -45,12 +49,16 @@ const USAGE = `Usage:
   kataster run --check
   kataster run --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>] [--markdown]
   kataster run status [--json]
+  kataster run answers [<run>] [--budget-usd <n>]
 
+  answers [<run>]      apply what you typed into .kataster/questions-<run>.md (the latest run with open questions
+                       without <run>) and go on: a story continues when every question that blocks it is answered
   --stories <ids>      build only these stories (comma separated)
   --max-stories <n>    stories the run may start (default: orchestrator.limits.maxStories)
   --parallel <n>       stories at the same time (this version: 1)
   --harness <name>     opencode (default) or claude (orchestrator.harness) – one harness for the whole run
-  --budget-usd <n>     stop starting stories when the steps have cost this much
+  --budget-usd <n>     stop starting stories when the steps have cost this much. With answers: the new limit for the
+                       whole run that goes on; a used-up limit refuses the answers that would continue a story
   --no-push            do not push the integration branch or open a pull request (the run is local, \`finish.push\` off)
   --check              only the checks before a run; calls no model
   --dry-run            the checks, then a rehearsal with the same limits: the order the stories would be built in
@@ -68,7 +76,6 @@ also when the push or the pull request failed)`;
 
 const later: Record<string, string> = {
   resume: "`kataster run resume` comes with T13 of docs/plans/deterministic-orchestrator.md",
-  answers: "`kataster run answers` comes with T12 of docs/plans/deterministic-orchestrator.md",
   retry: "`kataster run retry` comes with T13 of docs/plans/deterministic-orchestrator.md",
 };
 
@@ -155,30 +162,11 @@ function report(issues: PreflightIssue[]): boolean {
 // --------------------------------------------------------------------------
 // status
 // --------------------------------------------------------------------------
-/** The state of the latest run (by start time), or null when there is none. */
-function latestRun(root: string): RunState | null {
-  const dir = stateDir(root);
-  if (!existsSync(dir)) return null;
-  let latest: RunState | null = null;
-  for (const name of readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(readFileSync(join(dir, name, "run.json"), "utf8"));
-    } catch {
-      continue;
-    }
-    if (runStateErrors(raw).length) continue;
-    const state = raw as RunState;
-    if (!latest || state.startedAt > latest.startedAt) latest = state;
-  }
-  return latest;
-}
-
 const minutes = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`);
 const tokens = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
 function statusCommand(json: boolean): number {
-  const run = latestRun(ROOT);
+  const run = listRuns(ROOT)[0];
   if (!run) {
     say("No orchestrator run here yet – `kataster run` starts one.");
     return 0;
@@ -204,11 +192,140 @@ function statusCommand(json: boolean): number {
 }
 
 // --------------------------------------------------------------------------
+// The loop with its terminal
+// --------------------------------------------------------------------------
+/** Drives a run that has its state, with Ctrl+C, and prints how it ended. */
+async function driveRun(state: RunState, store: Store, adapter: HarnessAdapter, config: OrchestratorConfig): Promise<{ code: number; baseRed: boolean }> {
+  const abort = new AbortController();
+  let signals = 0;
+  const onSignal = (): void => {
+    signals += 1;
+    if (signals > 1) process.exit(130);
+    warn("interrupted – finishing the step in hand (press again to stop at once)");
+    abort.abort();
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  const result = await drive(state, { adapter, store, config, root: ROOT, now: () => new Date(), signal: abort.signal });
+  process.off("SIGINT", onSignal);
+  process.off("SIGTERM", onSignal);
+
+  const final = store.read();
+  say();
+  say(`Run ${state.run}: ${result.status}${result.stop ? ` – ${result.stop.reason}: ${result.stop.detail}` : ""}`);
+  for (const s of Object.values(final?.stories ?? {})) say(`  ${s.id}  ${s.phase}${s.blocked ? ` (${s.blocked.kind}: ${s.blocked.detail})` : ""}`);
+  const finish = result.finish;
+  if (finish) {
+    if (finish.pr) say(`Pull request: ${finish.pr}${finish.verify === "red" ? " (a draft: the final check is red)" : ""}`);
+    else if (finish.note) say(finish.note);
+    else if (finish.pushed) say(`Pushed ${state.integrationBranch}. No pull request was opened.`);
+    say(`Summary: ${finish.summaryPath}`);
+    if (finish.verify === "red") say(`The final check of ${state.integrationBranch} is RED – read ${join(store.dir, "final-verify.log")} before you merge.`);
+  } else if (Object.keys(final?.stories ?? {}).length) {
+    say(`The integration branch ${state.integrationBranch} is local.`);
+  }
+  if (store.readQuestions()?.questions.some((q) => q.appliedAt === null)) {
+    say(`Questions: ${questionsDocPath(ROOT, state.run)} – answer them, then \`kataster run answers ${state.run}\`.`);
+  }
+  const baseRed = result.stop?.reason === "integration-red" && Object.values(final?.stories ?? {}).every((s) => s.steps.length === 0);
+  // A red base is a finished run with nothing to resume – and an error: the user has something to fix.
+  if (result.status === "finished" && result.stop?.reason === "integration-red") return { code: 1, baseRed };
+  return { code: result.status === "finished" ? 0 : 3, baseRed };
+}
+
+/** Takes the driver's place for `work`; another driver at work is an error. */
+async function asDriver(adapter: HarnessAdapter, work: () => Promise<number>): Promise<number> {
+  let taken: TakenDriver;
+  try {
+    taken = takeDriver(ROOT);
+  } catch (e) {
+    warn(`error: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+  if (taken.warning) warn(`warning: ${taken.warning}`);
+  try {
+    return await work();
+  } catch (e) {
+    warn(`error: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  } finally {
+    await adapter.close();
+    taken.release();
+  }
+}
+
+/** Refuses inside a harness session (plan E5): the run commits and merges. */
+function insideHarness(): boolean {
+  if (!process.env.CLAUDECODE && !process.env.OPENCODE) return false;
+  warn("kataster run commits and merges for you: start it in a terminal of your own, not inside a Claude Code or OpenCode session.");
+  return true;
+}
+
+const adapterFor = (harness: HarnessName, config: OrchestratorConfig): HarnessAdapter =>
+  harness === "claude" ? createClaudeAdapter({ permissionMode: config.claude.permissionMode }) : createOpenCodeAdapter();
+
+// --------------------------------------------------------------------------
+// answers
+// --------------------------------------------------------------------------
+/** `--budget-usd`, checked the same way for `run` and `answers`. */
+function budgetOf(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (!(Number.isFinite(n) && n > 0)) usage(`--budget-usd must be a number above 0, is '${raw}'.`);
+  return n;
+}
+
+async function answersCommand(argv: string[]): Promise<number> {
+  const name = argv[0] && !argv[0].startsWith("-") ? argv[0] : null;
+  const args = parseArgs({ usage: USAGE, values: ["--budget-usd"] }, name ? argv.slice(1) : argv);
+  const budgetUsd = budgetOf(args.values.get("--budget-usd"));
+  if (insideHarness()) return 2;
+
+  const run = name ? listRuns(ROOT).find((r) => r.run === name) : runWithOpenQuestions(ROOT);
+  if (!run) {
+    if (name) {
+      warn(`error: no run '${name}' here`);
+      return 1;
+    }
+    say("No run has open questions.");
+    return 0;
+  }
+  const profile = readProfile(ROOT);
+  const loaded = loadOrchestratorConfig(profile);
+  const config: OrchestratorConfig = { ...loaded.config, harness: run.harness };
+  const adapter = adapterFor(config.harness, config);
+  if (report(await preflight(ROOT, profile, adapter, loaded.errors))) return 1;
+
+  return asDriver(adapter, async () => {
+    const answered = applyAnswers({ root: ROOT, config, profile, now: () => new Date(), run, budgetUsd });
+    if (!answered.ok) {
+      warn(`error: ${answered.detail}`);
+      return 1;
+    }
+    for (const w of answered.warnings) warn(`warning: ${w}`);
+    for (const line of answered.lines) say(line);
+    const go = answered.go;
+    if (!go) {
+      say("No story to continue and nothing applied – no run was started.");
+      return 0;
+    }
+    say(`Run ${go.state.run} on ${go.state.integrationBranch} (from ${go.state.base}), harness ${config.harness}`);
+    const result = await driveRun(go.state, go.store, adapter, config);
+    if (result.baseRed && go.undo) {
+      go.undo();
+      say("The answers are not marked as applied: nothing was built on them.");
+    }
+    return result.code;
+  });
+}
+
+// --------------------------------------------------------------------------
 // run
 // --------------------------------------------------------------------------
 export async function main(argv: string[]): Promise<number> {
   const [first, ...rest] = argv;
   const word = first && !first.startsWith("-") ? first : null;
+  if (word === "answers") return answersCommand(rest);
   if (word && later[word]) {
     warn(later[word]);
     return 2;
@@ -222,10 +339,7 @@ export async function main(argv: string[]): Promise<number> {
   if (word === "status") return statusCommand(args.flags.has("--json"));
   if (args.flags.has("--markdown") && !args.flags.has("--dry-run")) usage("--markdown goes with --dry-run.");
 
-  if (process.env.CLAUDECODE || process.env.OPENCODE) {
-    warn("kataster run commits and merges for you: start it in a terminal of your own, not inside a Claude Code or OpenCode session.");
-    return 2;
-  }
+  if (insideHarness()) return 2;
 
   const int = (name: string, min: number, max = Number.MAX_SAFE_INTEGER): number | undefined => {
     const raw = args.values.get(name);
@@ -237,9 +351,7 @@ export async function main(argv: string[]): Promise<number> {
   const maxStories = int("--max-stories", 1);
   const parallel = int("--parallel", 1, 4);
   if (parallel !== undefined && parallel > 1) usage("--parallel above 1 comes with T16 of docs/plans/deterministic-orchestrator.md – this version builds one story at a time.");
-  const budgetRaw = args.values.get("--budget-usd");
-  const budgetUsd = budgetRaw === undefined ? undefined : Number(budgetRaw);
-  if (budgetUsd !== undefined && !(Number.isFinite(budgetUsd) && budgetUsd > 0)) usage(`--budget-usd must be a number above 0, is '${budgetRaw}'.`);
+  const budgetUsd = budgetOf(args.values.get("--budget-usd"));
   const harness = args.values.get("--harness");
   if (harness !== undefined && harness !== "opencode" && harness !== "claude") usage(`--harness must be opencode or claude, is '${harness}'.`);
   const only = args.values.has("--stories")
@@ -252,7 +364,7 @@ export async function main(argv: string[]): Promise<number> {
   const config: OrchestratorConfig = loaded.config;
   if (harness) config.harness = harness as HarnessName;
   if (args.flags.has("--no-push")) config.finish.push = false;
-  const adapter = config.harness === "claude" ? createClaudeAdapter({ permissionMode: config.claude.permissionMode }) : createOpenCodeAdapter();
+  const adapter = adapterFor(config.harness, config);
 
   const issues = await preflight(ROOT, profile, adapter, loaded.errors);
   const failed = report(issues);
@@ -280,15 +392,7 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   // ---- the run ----------------------------------------------------------------
-  let taken;
-  try {
-    taken = takeDriver(ROOT);
-  } catch (e) {
-    warn(`error: ${e instanceof Error ? e.message : String(e)}`);
-    return 1;
-  }
-  if (taken.warning) warn(`warning: ${taken.warning}`);
-  try {
+  return asDriver(adapter, async () => {
     const started = startRun({ root: ROOT, config, profile, now: new Date(), only, overrides: { maxStories, budgetUsd } });
     if (!started.ok) {
       warn(`error: ${started.detail}`);
@@ -298,45 +402,8 @@ export async function main(argv: string[]): Promise<number> {
     const store = openStore(ROOT, started.state.run);
     store.create(started.state);
     say(`Run ${started.state.run} on ${started.state.integrationBranch} (from ${started.state.base}), harness ${config.harness}`);
-
-    const abort = new AbortController();
-    let signals = 0;
-    const onSignal = (): void => {
-      signals += 1;
-      if (signals > 1) process.exit(130);
-      warn("interrupted – finishing the step in hand (press again to stop at once)");
-      abort.abort();
-    };
-    process.on("SIGINT", onSignal);
-    process.on("SIGTERM", onSignal);
-    const result = await drive(started.state, { adapter, store, config, root: ROOT, now: () => new Date(), signal: abort.signal });
-    process.off("SIGINT", onSignal);
-    process.off("SIGTERM", onSignal);
-
-    const final = store.read();
-    say();
-    say(`Run ${started.state.run}: ${result.status}${result.stop ? ` – ${result.stop.reason}: ${result.stop.detail}` : ""}`);
-    for (const s of Object.values(final?.stories ?? {})) say(`  ${s.id}  ${s.phase}${s.blocked ? ` (${s.blocked.kind}: ${s.blocked.detail})` : ""}`);
-    const finish = result.finish;
-    if (finish) {
-      if (finish.pr) say(`Pull request: ${finish.pr}${finish.verify === "red" ? " (a draft: the final check is red)" : ""}`);
-      else if (finish.note) say(finish.note);
-      else if (finish.pushed) say(`Pushed ${started.state.integrationBranch}. No pull request was opened.`);
-      say(`Summary: ${finish.summaryPath}`);
-      if (finish.verify === "red") say(`The final check of ${started.state.integrationBranch} is RED – read ${join(store.dir, "final-verify.log")} before you merge.`);
-    } else if (Object.keys(final?.stories ?? {}).length) {
-      say(`The integration branch ${started.state.integrationBranch} is local.`);
-    }
-    // A red base is a finished run with nothing to resume – and an error: the user has something to fix.
-    if (result.status === "finished" && result.stop?.reason === "integration-red") return 1;
-    return result.status === "finished" ? 0 : 3;
-  } catch (e) {
-    warn(`error: ${e instanceof Error ? e.message : String(e)}`);
-    return 1;
-  } finally {
-    await adapter.close();
-    taken.release();
-  }
+    return (await driveRun(started.state, store, adapter, config)).code;
+  });
 }
 
 if (import.meta.main) {

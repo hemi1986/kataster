@@ -696,7 +696,7 @@ stateDiagram-v2
 | reviewing | `reviewed` | letzter Reviewer | nach `decideReview` | siehe 5.4 |
 | merging | `merge-conflict` | – | implementing oder blocked `fix-rounds` | `order = conflict` |
 | merging | `merged` | – | done | `mergeCommit`; Worktree und Slot auf null |
-| blocked | `answered` | `fresh: false` und Branch da | implementing | `order = answers`, `fixRounds = 0`, `blocked = null` |
+| blocked | `answered` | `fresh: false` und Branch da | implementing | `order = answers`, `fixRounds = 0`, `blocked = null` (T12: not for `review-block`, `still-open`, `fix-rounds` – one more round, see *Decided while building*) |
 | blocked | `answered` | sonst | planned | ebenso, dazu Branch, Worktree, Slot und `builderSession` auf null |
 | blocked | `retry` | Branch da | implementing | `order = resume`, `fixRounds = 0` |
 | blocked | `retry` | kein Branch | planned | `order = build`, `fixRounds = 0` |
@@ -851,6 +851,7 @@ Jeder Prompt ist Markdown auf Englisch (wie alle Skill-Texte) und besteht aus di
 | Dateien: vorhandene Treffer von `touches` (höchstens 80 Pfade), ungetestete laut `characterize.ts --story ST-NNN --json` | ja | – | – |
 | Stand: `git log --oneline <base>..HEAD`, `git status --short` | resume, answers | – | ja |
 | Detail: Gate-Auszüge, Findings mit ID, Konfliktdateien oder Antworten | answers | ja | – |
+| **[T12]** Decided by the user: every answer of the story, question and answer without the ID | ja | – | ja |
 | Diff gegen die Basis ohne `docs/reviews/` und `docs/stories/metrics/` | – | – | bis 120 000 Zeichen, sonst `--stat` und der Befehl |
 | Alte Findings mit ID und was der Builder dazu sagt | – | – | Re-Review |
 | **[Nachtrag, T09]** Fix-Diff: was sich seit dem letzten Review dieses Reviewers geändert hat, **zusätzlich** zum ganzen Diff | – | – | Re-Review |
@@ -874,7 +875,7 @@ question* **wortgleich** aus `implement/WORKER.md`. Ein Test hält die Absätze 
 | `kataster run --dry-run` | Vorprüfung und geplante Reihenfolge mit Konfliktschlüsseln; **[Nachtrag]** dazu, wo der Lauf enden würde und was er nicht baut (T09c) |
 | `kataster run resume` | letzten Lauf mit Status `running` (toter Driver) oder `stopped` fortsetzen |
 | `kataster run status [--json]` | Tabelle: Story, Phase, Runden, Zeit, Tokens, Grund |
-| `kataster run answers` | Antworten aus dem Fragen-Dokument übernehmen und weiterlaufen |
+| `kataster run answers [<run>]` | Antworten aus dem Fragen-Dokument übernehmen und weiterlaufen. **[T12]** `--budget-usd n`: the cost limit of the whole run that goes on |
 | `kataster run retry ST-NNN` | blockierte Story ohne Antwort noch einmal, etwa nach einem Umgebungsproblem |
 
 Exit-Codes: 0 abgeschlossen · 1 Fehler · 2 falsche Benutzung · 3 gestoppt, `resume` möglich.
@@ -1585,6 +1586,50 @@ only a run the orchestrator made itself.
 `answers` nicht fortgesetzt · dieselbe Antwort zweimal anzuwenden ändert nichts · die Adopt-Tests laufen unverändert.
 **Tests:** alle Antwortformen, Teilantworten, offener und gemergter Lauf, Merge-Blocker ohne Akzeptieren-Option.
 **Abhängigkeiten:** T11.
+
+**Decided while building.**
+
+- *Paths (E20).* The store is `<run>/questions.json`, written through the store under the lock of `run.json`; the document
+  is `.kataster/questions-<run>.md` in the main checkout. Both are written when a story blocks and when the run ends (also
+  on a stop). Text after `**Answer:**` survives every rewrite; applied questions are one line each under *Applied*. IDs are
+  stable per run: the same story, source and normalised text keeps its ID, and a question that blocks again after it was
+  answered is open again under that ID, with *Earlier answer* shown.
+- *No question for* `invalid-output`, `step-failed`, `setup`, and `spec` without a builder question: they stand under
+  *Blocked without a question*. `answers` never continues them, and never a `spec` block; an answer to a `spec` question is
+  recorded in `OPEN_QUESTIONS.md` only.
+- *Merge blockers* are read from `mergeBlocker` of the finding, never from text. With one, `B` is "back to planning"
+  (`blocked`, `spec`). The same `B` where there is nothing to accept: `fix-rounds` over red checks or a conflict.
+- *One more round.* The story goes to `implementing` with `order: { kind: "answers", answers, then }` (`then`: the open
+  findings or the red checks); every decision of the story not yet written travels along. `fixRounds` is not reset and
+  counts the round. A round the limit stopped over a conflict goes to `merging` instead, because the merge was aborted:
+  `extraRound: true` lets that one conflict pass the limit. A `question` block resets `fixRounds` as before (5.2).
+- *`OPEN_QUESTIONS.md`* is never written on a story branch. Answers of a story that merges go into `ST-NNN: done`; all
+  others into `ST-NNN: answered questions` in the integration worktree. A story that blocks again and never merges has its
+  earlier answers in the run's state and document only. A row that is there is not added twice.
+- *Merged* means: the integration branch is gone, or has commits of its own and is an ancestor of the default branch
+  (`origin/` when there is one), or `gh pr view` says `MERGED` (squash merge). A failing `gh` is an error and nothing is
+  applied.
+- *New run.* The continued stories, fresh, with the harness, the delivery settings and a raised lane of the old run. The
+  old blocked worktree is detached so that its branch can be renamed (nothing in it is deleted). The old `run.json` is
+  unchanged; its store gets `appliedAt`, and `answered` is in both logs. A red base takes `appliedAt` back. Accepting a
+  finding here cannot merge the old work: the story is built again and only told that the finding is accepted. With nothing
+  to continue no run is started, and answers that only a merged branch could hold are reported, not marked applied.
+- `answers` refuses while a story of the run is half way (`resume`, T13), takes the driver lock and refuses inside a harness
+  session like `run`. It prints one line per question and exits 0 without a run when nothing is applied.
+- *Decided by the user* (review of PR #105). Every full prompt names what the user answered about the story, recorded
+  answers too: per normalised question text the last one, without the ID. A builder prompt leaves out what its order
+  already lists under *Answers*. A new run therefore carries the recorded answers over, and those applied with the same
+  call. An accepted finding's ID is kept in `StoryRun.accepted` and is no earlier finding of a later review; a new run does
+  not take the field over, its IDs count anew.
+- *Answers are joined by question text,* never by ID: a new run counts from `Q-001` again.
+- *Budget.* A new run keeps the old run's `budgetUsd` and counts from zero. In the same run `answers` refuses (exit 1),
+  before anything is applied, when a story would go on and the budget is used up; `--budget-usd <n>` is the new limit of
+  the whole run and is kept in the state of the run that goes on.
+- *Blocked in a row* is reset only when a story goes on (`round`, `accept`): answering a non-blocking question after
+  `max-failures` starts nothing.
+- *Nothing applied* writes the document again, unless it cannot be read as a whole or answers an unknown ID. On a merged
+  branch with no story to continue the finished `OPEN_QUESTIONS.md` rows are printed. Option `B` says that after a merged
+  pull request the story is built again.
 
 ### T13 – Fortsetzen, Abbruch, Grenzen
 

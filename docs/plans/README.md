@@ -21,7 +21,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **I3** – stories that need a person, and the run plan as Markdown (#75)
 - [x] **T11** – conflicts, finish, push, pull request
 - [x] **T11b** – the builder runs no gate; the gate reuses only its own run
-- [ ] **T12** – questions document and answers
+- [x] **T12** – questions document and answers
 - [ ] **T13** – resume, interrupt, limits
 - [ ] **T14** – metrics and run export
 - [ ] **T15** – `touches` in story and skills

@@ -29,6 +29,8 @@ Usage:
                            Build the ready stories without an agent steering: a program starts a headless
                            session per step, checks its JSON, runs the gates and merges (OpenCode or Claude Code);
                            \`kataster run --check|--dry-run|status\`, \`kataster run --help\`
+  kataster run answers [<run>]
+                           Apply what you typed into .kataster/questions-<run>.md and go on
   kataster doctor [dir]    Check the installation
   kataster --version
   kataster --help

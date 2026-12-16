@@ -6,7 +6,8 @@
  *   2. gates     the five gates once more, on the updated branch; gate 5 reuses the orchestrator's own green
  *                run when the code is unchanged
  *   3. merge     `git merge --no-ff` in the integration worktree; the tree must equal the story branch's tree
- *   4. books     status `done`, the backlog, the repo map, the checks – one commit `ST-NNN: done`
+ *   4. books     status `done`, the backlog, the repo map, the checks, the user's answers to the story's questions in
+ *                `OPEN_QUESTIONS.md` (never on the story branch: gate 1 protects the file) – one commit `ST-NNN: done`
  *
  * Before the first step the review files are rendered again from the run's state (`reviews.ts`) and committed when they
  * differ. A conflict is the conflict round (T11): the merge is left standing in the story's worktree with its markers,
@@ -21,6 +22,7 @@ import { join } from "node:path";
 import { appendFlaky, type FlakyEntry } from "../lib/flaky.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import { FLAKY_LOG, runGates } from "./gates.ts";
+import { addOpenQuestions } from "./questions.ts";
 import { writeReviews } from "./reviews.ts";
 import type { CriterionEvidence, GateReport, RunState, StoryRun } from "./types.ts";
 
@@ -199,6 +201,11 @@ function integrate(ctx: MergeContext, gates: GateReport): MergeOutcome {
   for (const [path, args] of calls) {
     const r = script(where, path, args, ctx.env);
     if (!r.ok) return red(`bookkeeping after the merge of ${story.id}: ${r.detail}`);
+  }
+  try {
+    addOpenQuestions(where, (story.answered ?? []).filter((a) => !a.recorded).map((a) => ({ story: story.id, question: a.question, askedAt: a.askedAt, answer: a.answer })));
+  } catch (error) {
+    return red(`writing the answers to OPEN_QUESTIONS.md: ${error instanceof Error ? error.message : String(error)}`);
   }
   const entries = flakyEntries(ctx, gates);
   if (entries.length) {

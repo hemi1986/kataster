@@ -20,6 +20,16 @@ export function currentRound(story: Pick<StoryRun, "reviews">): ReviewRecord[] {
 }
 
 const blocking = (f: Finding): boolean => f.severity === "blocker" || f.severity === "major" || f.mergeBlocker !== null;
+
+/**
+ * The findings a blocked story has open, the ones a user can accept (unless one is a merge blocker) or send back for one
+ * more round: those of the order the round limit held back, else the blocking ones of the last review round. A story that
+ * the limit stopped over red checks or a conflict has none.
+ */
+export function openFindings(story: Pick<StoryRun, "reviews" | "stalled" | "blocked">): Finding[] {
+  if (story.blocked?.kind === "fix-rounds") return story.stalled?.kind === "findings" ? story.stalled.findings : [];
+  return currentRound(story).flatMap((r) => r.findings).filter(blocking);
+}
 const fixNowMinor = (f: Finding): boolean => f.severity === "minor" && f.fixNow && f.mergeBlocker === null;
 const where = (f: Finding): string => `${f.id} (${f.file}${f.line === null ? "" : `:${f.line}`})`;
 
