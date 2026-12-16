@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { runCommand } from "../.claude/orchestrator/gates.ts";
 import { createClaudeAdapter } from "../.claude/orchestrator/harness/claude.ts";
 import { createOpenCodeAdapter } from "../.claude/orchestrator/harness/opencode.ts";
-import { readChildren, takeDriver } from "../.claude/orchestrator/store.ts";
+import { processStart, readChildren, takeDriver } from "../.claude/orchestrator/store.ts";
 import { driverProcess, stateOf } from "./fixtures/orchestrator/killed.mjs";
 import { claudeFixture, project } from "./fixtures/orchestrator/project.mjs";
 
@@ -66,11 +66,32 @@ test("a gate that outlives a killed driver is ended by `resume`, which says so",
   assert.deepEqual(readChildren(p.dir), []);
 });
 
+const linux = process.platform === "linux";
+const bootId = () => readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+const startTicks = (pid) => readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\)/s, "").trim().split(/\s+/)[19];
+
+test("on Linux the start time is the boot and the ticks since it: no correction of the clock moves it", { skip: !linux && "no /proc" }, async () => {
+  // The kernel takes the process name from the file: blanks and parentheses in it must not shift the fields.
+  const odd = join(scratch(), "a) 1 (b c");
+  copyFileSync("/bin/sleep", odd);
+  chmodSync(odd, 0o755);
+  const child = spawn(odd, ["30"], { stdio: "ignore" });
+  try {
+    assert.ok(await until(() => readFileSync(`/proc/${child.pid}/stat`, "utf8").includes("(a) 1 (b c)")));
+    assert.equal(processStart(child.pid), `${bootId()} ${startTicks(child.pid)}`);
+    assert.match(processStart(process.pid), /^[0-9a-f-]{36} \d+$/);
+  } finally {
+    child.kill("SIGKILL");
+  }
+  assert.equal(processStart(2 ** 30), null);
+});
+
 test("a recorded pid that has another start time now is a stranger: it is not touched, the record goes", async () => {
   const root = scratch();
   const stranger = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
   try {
-    for (const start of ["Mon Jan  1 00:00:00 2001", null]) {
+    const rebooted = linux ? [`00000000-0000-0000-0000-000000000000 ${startTicks(stranger.pid)}`] : [];
+    for (const start of ["Mon Jan  1 00:00:00 2001", null, ...rebooted]) {
       records(root, [{ pid: stranger.pid, start }, { pid: 1, start: null }, { pid: 0, start: null }]);
       const taken = takeDriver(root, { now: () => new Date() });
       taken.release();
@@ -89,7 +110,8 @@ test("runCommand, the Claude adapter and the OpenCode adapter each record what t
   try {
     const gate = runCommand("sleep", ["0.3"], { cwd: root, timeoutMs: 10_000, signal: new AbortController().signal });
     assert.equal(readChildren(root).length, 1);
-    assert.match(readChildren(root)[0].start, /\d{4}$/);
+    const [recorded] = readChildren(root);
+    assert.equal(recorded.start, processStart(recorded.pid));
     await gate;
     assert.deepEqual(readChildren(root), []);
 

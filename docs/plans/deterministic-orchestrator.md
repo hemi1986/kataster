@@ -1684,8 +1684,10 @@ doppelter Merge, kein doppelter Commit `ST-NNN: done` Â· `auth` mitten im Lauf â
 
 *Children that outlive the driver.*
 
-- Every detached child is written to `.claude/state/orchestrator/children.json` (pid and `ps -o lstart=` with `LC_ALL=C`),
-  under a lock, and taken out when its group is gone. Whoever takes the driver's claim ends what is recorded before anything
+- Every detached child is written to `.claude/state/orchestrator/children.json` (pid and start time), under a lock, and
+  taken out when its group is gone. On Linux the start time is the boot ID and field 22 of `/proc/<pid>/stat`, elsewhere
+  `ps -o lstart=` with `LC_ALL=C`: `ps` computes the date from the boot time, which moves with every correction of the
+  clock (measured under WSL2: 3 s within 6 s), and the orphaned builder would pass for a stranger and go on. Whoever takes the driver's claim ends what is recorded before anything
   else runs, also when there was no claim left. A pid that runs with another start time, or whose start time cannot be
   compared, is left alone. Windows: nothing is recorded.
 
@@ -1694,9 +1696,13 @@ doppelter Merge, kein doppelter Commit `ST-NNN: done` Â· `auth` mitten im Lauf â
 - `resume [<run>] [--budget-usd <n>]`; without a run the newest one that is not `finished`. Harness, limits and `finish` are
   the run's. It refuses, before anything changes: a finished run, a merged or gone integration branch, a used-up budget
   while a story is under way, and a story whose worktree and branch are both gone.
+- `resume` and `retry` also refuse while an `index.lock` lies in the integration worktree or in the worktree of a story
+  they take up: a killed git leaves it, every commit would fail and use up the fix rounds. Nothing deletes it.
 - The integration worktree is added again when gone, a standing merge is aborted, and what is left over is stashed
   (`--include-untracked`), never reset. A missing story worktree is added again; a `blocked` story's merge is aborted; a
   `done` story's worktree is removed.
+- A review step that the run stopped (`result: "stopped: â€¦"`) does not count in `nextRound`: the review after `resume`
+  is the same round, not a repeat of the one that asked for the fix. Its record stays, for the cost.
 - The machine event `resumed` (working phases; in `planned` it changes nothing): in `implementing`, `build` becomes
   `resume` and the builder session is dropped. Per phase: `planned` removes what a cut-off setup left (refused when it
   holds a commit other than `ST-NNN: start`); `reviewing` stashes what the reviewer left; `merging` aborts a rebase and a

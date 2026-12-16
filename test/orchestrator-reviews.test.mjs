@@ -68,6 +68,16 @@ test("nextRound: the first review is round 1, a second reviewer shares it, the f
   assert.equal(nextRound({ reviews: [r1], steps: [step("implement", 1), step("code-reviewer", 3), step("gates", 4), step("merge", 5)] }), 1, "gates and merges are no builder pass");
 });
 
+test("nextRound: a review the run stopped in the middle of is no review – the builder pass before it still counts", () => {
+  const stopped = (name, n) => ({ ...step(name, n), result: "stopped: harness-unavailable" });
+  const r1 = rec("code-reviewer", 1, {});
+  assert.equal(nextRound({ reviews: [r1], steps: [step("code-reviewer", 2), step("implement", 3), stopped("code-reviewer", 4)] }), 2);
+  const a1 = rec("acceptance-tester", 1, {});
+  const r2 = rec("code-reviewer", 2, {}, story({ reviews: [r1, a1] }));
+  const steps = [step("code-reviewer", 2), step("acceptance-tester", 3), step("implement", 4), step("code-reviewer", 5), stopped("acceptance-tester", 6)];
+  assert.equal(nextRound({ reviews: [r1, a1, r2], steps }), 2, "the second reviewer of round 2 shares it");
+});
+
 // --------------------------------------------------------------------------
 // Rendering: the readers of the file count what the JSON says
 // --------------------------------------------------------------------------

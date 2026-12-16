@@ -474,7 +474,7 @@ export function takeDriver(root: string, options: { now?: () => Date; lock?: Loc
 export interface ChildRecord {
   /** The leader of the group. */
   pid: number;
-  /** `ps -o lstart=` of the leader – a pid that has been given out again has another one. Null: `ps` could not say. */
+  /** `processStart` of the leader – a pid that has been given out again has another one. Null: it could not be told. */
   start: string | null;
 }
 
@@ -483,8 +483,33 @@ const childrenFile = (root: string): string => join(stateDir(root), "children.js
 /** The checkout this process drives; set while it holds the claim. Outside it nothing is recorded. */
 let childrenRoot: string | null = null;
 
-/** When the process started, as `ps` says it; null when there is no such process or `ps` cannot tell. */
+/** The ID of this boot, or null where it cannot be read. */
+function bootId(): string | null {
+  try {
+    return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * When the process started; null when there is no such process or it cannot be told. On Linux "<boot_id> <starttime>",
+ * the clock ticks from boot to start as `/proc` has them: `ps -o lstart=` adds them to the boot time, which moves with
+ * every correction of the clock (measured under WSL2: 3 s within 6 s), and a driver's own orphan would look like a
+ * stranger. Elsewhere, and without a boot ID, the date `ps` prints.
+ */
 export function processStart(pid: number): string | null {
+  const boot = process.platform === "linux" ? bootId() : null;
+  if (boot !== null) {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      // Field 2, the name, is in parentheses and may hold blanks and parentheses: count from behind the last one.
+      const ticks = stat.slice(stat.lastIndexOf(")") + 1).trim().split(" ")[19];
+      return ticks ? `${boot} ${ticks}` : null;
+    } catch {
+      return null;
+    }
+  }
   const r = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
   return !r.error && r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
 }

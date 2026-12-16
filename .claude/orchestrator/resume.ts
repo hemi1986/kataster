@@ -7,7 +7,8 @@
  *   retry    one blocked story of a run is tried again without an answer (event `retry`)
  *
  * Both refuse before anything is changed when the integration branch is merged or gone, when a branch a story needs
- * is gone, and when a story would go on although the cost budget is used up.
+ * is gone, when a story would go on although the cost budget is used up, and when a git that was killed left an
+ * `index.lock` in a worktree they would commit in.
  *
  * Nothing here resets or cleans a worktree: what is in the way is stashed. The one exception is what a cut-off setup
  * left behind – a worktree and a branch with no commit but the story's start, so only setup output can be in them.
@@ -218,6 +219,20 @@ function lostBranch(root: string, story: StoryRun): string | null {
   return `the worktree of ${story.id} (${story.worktree}) and its branch '${story.branch}' are both gone – there is nothing to go on with`;
 }
 
+/** A git that was killed leaves `index.lock` behind, and every commit after it fails. Why the run may not go on, or null. */
+function leftLock(worktrees: (string | null)[]): string | null {
+  for (const worktree of worktrees) {
+    if (worktree === null || !existsSync(worktree)) continue;
+    const path = git(worktree, ["rev-parse", "--git-path", "index.lock"]);
+    if (!path.ok) continue;
+    const lock = resolve(worktree, path.stdout.trim());
+    if (existsSync(lock)) {
+      return `${lock} exists – a git that was cut off left the lock behind, and nothing can be committed there. Make sure no git is at work in ${worktree}, then delete the file and call the command again`;
+    }
+  }
+  return null;
+}
+
 /** The story's worktree again, when somebody removed it. */
 function restoreStoryWorktree(opts: ResumeOptions, story: StoryRun): Outcome {
   if (story.worktree === null || story.branch === null || existsSync(story.worktree)) return { ok: true };
@@ -285,6 +300,8 @@ export function resumeRun(opts: ResumeOptions): Resumed {
     const lost = lostBranch(root, story);
     if (lost) return fail(lost);
   }
+  const locked = leftLock([run.integrationWorktree, ...under.map((s) => s.worktree)]);
+  if (locked) return fail(locked);
 
   const integration = repairIntegration(opts, warnings);
   if (!integration.ok) return integration;
@@ -361,6 +378,8 @@ export function retryStory(opts: ResumeOptions & { story: string }): Resumed {
   if (refused) return fail(refused);
   const lost = lostBranch(root, story);
   if (lost) return fail(lost);
+  const locked = leftLock([run.integrationWorktree, story.worktree]);
+  if (locked) return fail(locked);
 
   const integration = repairIntegration(opts, warnings);
   if (!integration.ok) return integration;
