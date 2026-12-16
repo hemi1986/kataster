@@ -125,3 +125,96 @@ through `/review-stories` again · the rule in `AGENTS.md` is changed in the sam
 
 Build it only when they show cases that neither the feature spec nor T09c would have caught. If there is too little to judge, decide
 again after T17, which counts the blocked stories.
+
+**Decided 2026-12-16: not now; again after T17.**
+- The answer in #75: of 35 escalations, 10 (6 stories) needed the stories side by side, or against the model and the ADRs. 15 (10 stories)
+  were work only a person can do and stood in a single story. 7 were the environment, 2 false alarms, 1 showed only in the code.
+- Two of the six stories were order versus criteria; the author expects the feature spec to catch them. What is left is little, and
+  he calls the model "a nice-to-have".
+- The two real runs with a whole feature since F4 (five stories each) ended without a blocked story.
+- The larger group needs no model: **I3** lets a run leave the stories that need a person, and prints the plan as Markdown, for the user
+  to read or to give to an agent of their choice. Kataster itself still starts no model for it, and no gate reads the result.
+
+---
+
+## I3 – Stories that need a person, and the run plan as Markdown (#75)
+
+**Problem.** 15 of 35 escalations in #75 were foreseeable: a check on two devices, reading a licence, a deployment by hand. A run starts such
+a story, pays for it and blocks, and so does every later run. And the rehearsal shows the order, but not what the stories promise, so nobody
+can see in one place that a criterion needs a story that comes later.
+
+**Decision.** A fixed marker, `(human)`, at the start of a checklist item says that only a person can do it. `kataster run` never starts a
+story that has one; the rehearsal says so. `--dry-run --markdown` prints the rehearsal as a Markdown document with the criteria of every
+story. Nothing guesses from the words of an item: an unmarked one is not found, and the skill says where the marker belongs.
+
+**Not part of it:** `/marathon` (replaced in T18) · a linter rule · a frontmatter field · any change to the gates or the prompts – a story
+with the marker never reaches a builder of a run.
+
+**Files:** `.claude/orchestrator/{types,probe,decide,rehearsal,main}.ts`, `.claude/lib/engineering.ts`,
+`.claude/skills/user-stories/SKILL.md`, `README.md`, `CHANGELOG.md`, `test/orchestrator-rehearsal.test.mjs`,
+`test/orchestrator-rehearsal-real.test.mjs`, `test/orchestrator-run-cli.test.mjs`, and test fixtures that build a `BacklogEntry`.
+
+**Steps:**
+1. `engineering.ts`: `humanItems(story): string[]` – the texts of `checklist(story)` that match `/^\(human\)\s+\S/i`, without the marker,
+   **ticked or not**. A ticked one counts as well: the rest of the story then needs evidence a builder cannot give. A person finishes
+   such a story with `/implement`.
+2. `types.ts`: `BacklogEntry` gets `human: string[]`. `RehearsalProbe` gets
+   `details: Record<string, { file: string; criteria: string[] }>` for every `ready` story: `file` relative to the repository (`d.rel`),
+   `criteria` = `scenarioTitles(story)`, then the texts of `checklist(story)` with the marker. `probe.ts` fills both.
+3. `decide.ts`, `nextEntry`: an entry with a non-empty `human` is never handed out. Nothing else changes: the stories that depend on it
+   keep an open dependency and wait.
+4. `rehearsal.ts`, `leftOver`, in this order: `does not exist` · `is <status>, not ready` · **new** `needs a person: <first item>`, with
+   ` (+<n> more)` when there are more · `waits for …` · `after the stop`. In `waits for …` a `ready` dependency with the marker is
+   `ST-005 (needs a person)`; this comes before `(not in --stories)`.
+5. `rehearsal.ts`: `renderPlan(r, opts)` next to `renderRehearsal`, same options, returns lines. Pure, no date, so the same checkout gives the
+   same text. A line or section without content is left out, except *Stories in order* (`None.`):
+   ```markdown
+   # Run plan
+
+   Rehearsal of `kataster run`. The order holds only if each story ends done.
+
+   ## Stories in order
+
+   ### 1. ST-001 – Place a booking
+
+   - File: [docs/stories/ST-001-place-a-booking.md](docs/stories/ST-001-place-a-booking.md)
+   - Type: domain, lane full
+   - Waits for: ST-004
+   - Touches: src/bookings/**
+   - Open question: HS-12 – Who may cancel a paid booking?
+   - Criteria:
+     - A free slot is booked
+
+   ## Where the run would end
+
+   max-stories – the run has started 6 stories (limit 6)
+
+   ## Not built by this run
+
+   - ST-007 – needs a person: Read the licence of the map data
+
+   ## What to check by reading
+
+   - Can each criterion hold when its story is built, or does it need a story that comes later?
+   - Does a story use something another one builds, without `depends_on`?
+   - Do two stories, or a story and an ADR, contradict each other?
+   - Is there work only a person can do? Mark its checklist item with `(human)`.
+   ```
+   The budget line of `renderRehearsal` stands under *Where the run would end*. `Waits for` lists `openDeps`.
+6. `main.ts`: the flag `--markdown`. Without `--dry-run` it is wrong use (exit 2). With both, `renderPlan` goes to stdout and nothing else
+   does: the two closing lines of `--dry-run` are left out, the warnings of the checks already go to stderr. No file is written;
+   `kataster run --dry-run --markdown > plan.md` does it. The usage text and the comment at the top name the flag.
+7. `user-stories/SKILL.md`, in the section on `chore` and `task`: work only a person can do (a check on a real device, a contract, a
+   deployment by hand, content) is a story of its own with its items marked `- [ ] (human) …`, and the stories that need the result depend on
+   it; `kataster run` does not start it. The marker is the same in every language.
+8. README: `--markdown` in the list of commands, the marker in the paragraph on `--dry-run`.
+
+**Acceptance criteria:** with a fake adapter that ends every story `done`, the real run builds exactly the stories of `order`, and never one
+with the marker · a story that depends on one with the marker is in `left` with `needs a person` · `--dry-run` without `--markdown` prints what
+it prints today when no story has a marker · `--dry-run --markdown` writes to stdout only the document and changes no file.
+
+**Tests:** `humanItems`: marker in capitals, in the middle of an item (does not count), ticked, alone without text (does not count) ·
+`nextEntry` skips the entry · each text of step 4, also two items and a dependency outside `--stories` · `renderPlan` as a whole text
+once, and once with an empty order · `--markdown` alone is exit 2 · stdout of the command starts with `# Run plan`.
+
+**Depends on:** T09c.
