@@ -8,6 +8,7 @@
  *   before, a run left hundreds of projects in the temp directory. `KATASTER_KEEP_TMP=1` keeps it and prints where.
  * - In memory (`/dev/shm`) when there is room: git writes many small files. Otherwise the normal temp directory.
  * - A compile cache for the scripts the tests start. Without it every start strips the types of its modules again.
+ *   Node 22 does not keep stripped types in it and gains next to nothing; CI shares the suite among runners instead.
  */
 import { mkdtempSync, readFileSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";

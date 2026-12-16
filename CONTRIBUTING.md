@@ -27,8 +27,8 @@ npm test
 npm pack --dry-run
 ```
 
-`npm test` runs the whole suite in `test/` (Node's own test runner, no framework). CI runs the same three commands
-on Node 22 and 24, so a green local run is the whole gate.
+`npm test` runs the whole suite in `test/` (Node's own test runner, no framework). CI runs the same
+checks on Node 22 and 24, the suite shared among three runners each, so a green local run is the whole gate.
 
 If your change touches the installer or the payload, also install the tarball once and start a throwaway project
 with it – a tarball that installs is not the same as a tarball that works:
