@@ -1479,6 +1479,8 @@ die schon `done` war; 6 weitere fielen der Grenze zum Opfer. Der Code vergleicht
 3. Es wird gemerged statt rebased, wenn `story.mergedIn` gesetzt ist **oder** `git rev-list --merges <integration>..HEAD`
    nicht leer ist (nach einem Merge-Commit legt ein Rebase die gelöste Auflösung erneut vor).
 4. Mit `mergedIn` und Konflikt bleibt der Merge stehen, kein `--abort`; jeder andere Fehler bricht ab und ist `failed`.
+   Endet eine Konfliktrunde blockiert (Builder meldet `blocked`/`spec-wrong`, der Schritt scheitert, `fix-rounds` ist erreicht),
+   bricht der Driver den stehenden Merge im Worktree ab (`abortStandingMerge`) und vermerkt es in den Notizen.
    Der Driver wendet für „conflict" `merge-conflict`, für „failed" `step-failed` an.
 5. `runGates`: Existiert `MERGE_HEAD`, läuft kein anderes Gate; das Ergebnis ist ein einziges `committed` rot („the merge is not
    finished", offene Dateien, „stage them by name and finish with git commit --no-edit"). Ein leerer `git status` bei gesetztem
@@ -1498,8 +1500,9 @@ die schon `done` war; 6 weitere fielen der Grenze zum Opfer. Der Code vergleicht
 - Push: `git push -u origin refs/heads/<b>:refs/heads/<b>` aus dem Integrationsworktree, nie `--force`; verweigert für den
   Default-Branch und für alles außer `marathon/…`; Frist `gateTimeoutMinutes`. Kein `origin`: kein Push, kein PR, eine Zeile in
   Zusammenfassung und Terminal, Status `finished`. PR nur nach erfolgreichem Push und nur bei `finish.pullRequest` und
-  `review.pullRequest: "gh"`; offener PR über `gh pr list --head <b> --state open --json url,number` (nicht `gh pr view`, das findet auch
-  geschlossene); sonst `gh pr create --base <Default-Branch> --head <b> --title … --body-file …` (`--draft` bei rotem Verify);
+  `review.pullRequest: "gh"`; offener PR über `gh pr list --head <b> --state open --json url,number,isDraft` (nicht `gh pr view`, das findet auch
+  geschlossene); bei rotem Verify wird ein offener PR, der noch kein Entwurf ist, nach `gh pr edit` mit `gh pr ready <n> --undo` zum
+  Entwurf (Grün ändert den Entwurfsstatus nie – ihn zu verlassen ist Sache des Nutzers; ein Fehler ist `finish-failed`); sonst `gh pr create --base <Default-Branch> --head <b> --title … --body-file …` (`--draft` bei rotem Verify);
   Titel „Marathon <run>: <n> stories". `gh` ohne Shell, `GH_PROMPT_DISABLED=1`, mit Frist. Die URL steht in `run.pr`.
 - Scheitern Push oder PR: `stopped` mit dem neuen `StopReason` `finish-failed`; `finishRun` ist eine eigene, wiederholbare Funktion
   (T13 ruft sie beim Fortsetzen auf; das Fortsetzen selbst ist nicht gebaut). `RunState.finish?: { push, pullRequest }` wird beim

@@ -185,6 +185,16 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     return state.stories[id];
   };
 
+  /**
+   * A story that is blocked while a merge of the integration branch stands in its worktree (the conflict round ended, or no
+   * round is left) is left as it was, not in the middle of a merge. Anything else stands.
+   */
+  const abortStandingMerge = (id: string, worktree: string, branch: string): void => {
+    if (read().stories[id]?.phase !== "blocked") return;
+    const undone = abortMerge(worktree);
+    apply(id, null, { notes: [undone.ok ? `the merge with ${branch} was aborted: the story is blocked` : `the merge with ${branch} could not be aborted and stands in ${worktree}: ${undone.detail}`] });
+  };
+
   const leftovers = (step: StepDone): string[] => [...step.notes, ...step.denials.map((d) => `the harness refused: ${d}`)];
 
   /** What the builder said in a finished pass (`ready`), from its step file; null when the file cannot be read. */
@@ -292,14 +302,19 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
         say(`${id}: building (round ${story.fixRounds})`);
         const result = await runStep(deps2, { step: "implement", run, story });
         const extra = { record: result.record, notes: leftovers(result) };
+        // A conflict round that ends blocked (a question, a wrong spec, a step that failed) leaves its merge standing.
+        const inConflict = story.order.kind === "conflict";
+        const worktree = story.worktree ?? "";
         switch (result.kind) {
           case "implemented": {
             const open = result.output.questions.map((q) => `open question (${q.kind}): ${q.question}`);
             apply(id, { type: "implemented", output: result.output, session: result.session }, { ...extra, notes: [...extra.notes, ...(result.output.result === "ready" ? [] : open)] });
+            if (inConflict) abortStandingMerge(id, worktree, run.integrationBranch);
             return;
           }
           case "failed":
             apply(id, { type: "step-failed", step: "implement", kind: result.failure, detail: result.detail }, extra);
+            if (inConflict) abortStandingMerge(id, worktree, run.integrationBranch);
             return;
           case "stop":
             apply(id, null, extra);
@@ -410,12 +425,9 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
             return;
           case "conflict": {
             // The merge stands in the story's worktree with its markers: the builder resolves it (the order `conflict`).
-            const after = apply(id, { type: "merge-conflict", files: outcome.files }, { record });
-            if (after.phase === "blocked") {
-              // No more fix rounds: the story is left as it was, not in the middle of a merge.
-              const undone = abortMerge(worktree);
-              apply(id, null, { notes: [undone.ok ? `the merge with ${run.integrationBranch} was aborted: the story is blocked` : `the merge with ${run.integrationBranch} could not be aborted and stands in ${worktree}: ${undone.detail}`] });
-            }
+            apply(id, { type: "merge-conflict", files: outcome.files }, { record });
+            // No more fix rounds: the story is blocked.
+            abortStandingMerge(id, worktree, run.integrationBranch);
             return;
           }
           case "failed":

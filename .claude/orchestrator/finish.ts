@@ -7,7 +7,8 @@
  *                        the summary says so
  *   3. summary           `<run>/summary.md` (`summary.ts`), redacted: it holds absolute paths and refused commands
  *   4. push              `git push -u origin refs/heads/<b>:refs/heads/<b>`, never `--force`, never the default branch
- *   5. pull request      `gh pr list --head <b> --state open` – found: `gh pr edit`, else `gh pr create`
+ *   5. pull request      `gh pr list --head <b> --state open` – found: `gh pr edit` (and, with a red check, `gh pr ready
+ *                        --undo` for one that is not a draft yet; green never changes the state), else `gh pr create`
  *
  * `finishRun` can be called again after it failed: the check runs again, a push of what is there is no harm, and an open
  * pull request is edited, not opened a second time. `resume` (T13) calls it that way. The integration worktree stays –
@@ -216,15 +217,17 @@ export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
   };
 
   say("pull request");
-  const listed = await gh(["pr", "list", "--head", branch, "--state", "open", "--json", "url,number"]);
+  const listed = await gh(["pr", "list", "--head", branch, "--state", "open", "--json", "url,number,isDraft"]);
   const listProblem = problem(`gh pr list --head ${branch}`, listed);
   if (listProblem) return listProblem;
-  let open: { url: string; number: number }[];
+  let open: { url: string; number: number; isDraft: boolean }[];
   try {
     const json = listed.output.slice(listed.output.indexOf("["), listed.output.lastIndexOf("]") + 1);
     const parsed: unknown = JSON.parse(json);
     if (!Array.isArray(parsed)) throw new Error("not a list");
-    open = parsed.filter((p): p is { url: string; number: number } => p !== null && typeof p === "object" && typeof (p as Obj).url === "string" && Number.isInteger((p as Obj).number));
+    open = parsed
+      .filter((p): p is { url: string; number: number; isDraft?: unknown } => p !== null && typeof p === "object" && typeof (p as Obj).url === "string" && Number.isInteger((p as Obj).number))
+      .map((p) => ({ url: p.url, number: p.number, isDraft: p.isDraft === true }));
   } catch {
     return failed("finish-failed", `gh pr list printed no list of pull requests: ${tail(listed.output, 300)}`);
   }
@@ -237,6 +240,13 @@ export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
     const edited = await gh(["pr", "edit", String(open[0].number), "--title", title, "--body-file", bodyFile]);
     const editProblem = problem(`gh pr edit ${open[0].number}`, edited);
     if (editProblem) return editProblem;
+    // A red final check turns a pull request that is ready into a draft; a green one never changes the state – leaving
+    // a draft is the user's call.
+    if (!green && !open[0].isDraft) {
+      const undone = await gh(["pr", "ready", String(open[0].number), "--undo"]);
+      const undoProblem = problem(`gh pr ready ${open[0].number} --undo`, undone);
+      if (undoProblem) return undoProblem;
+    }
     url = open[0].url;
   } else {
     const created = await gh(["pr", "create", "--base", defaultBranch(profile), "--head", branch, "--title", title, "--body-file", bodyFile, ...(green ? [] : ["--draft"])]);

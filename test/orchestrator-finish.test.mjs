@@ -33,7 +33,7 @@ test("a run that merged a story ends in a pushed branch and a pull request whose
 
   const [list, create, ...more] = gh.calls();
   assert.equal(more.length, 0);
-  assert.deepEqual(list.args, ["pr", "list", "--head", BRANCH, "--state", "open", "--json", "url,number"]);
+  assert.deepEqual(list.args, ["pr", "list", "--head", BRANCH, "--state", "open", "--json", "url,number,isDraft"]);
   assert.equal(create.args.slice(0, 2).join(" "), "pr create");
   const flag = (name) => create.args[create.args.indexOf(name) + 1];
   assert.equal(flag("--base"), "main", "the default branch, not origin/main");
