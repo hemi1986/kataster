@@ -96,6 +96,6 @@ test("mergeStory: a story without a branch fails with a reason, it does not thro
   const r = await launch(p, []);
   const run = r.state;
   const fake = { id: "ST-009", title: "x", branch: null, mergedIn: false, reviews: [] };
-  const out = await mergeStory({ run, story: fake, worktree: run.integrationWorktree, criteria: [], env: {}, gateTimeoutMs: 1000, gateLog: join(p.scratch, "g.log"), e2e: false, noTracker: false, commitReviews: true, baseFlaky: [], root: p.dir, signal: new AbortController().signal });
+  const out = await mergeStory({ run, story: fake, worktree: run.integrationWorktree, criteria: [], env: {}, gateTimeoutMs: 1000, gateLog: join(p.scratch, "g.log"), e2e: false, ownVerify: join(p.scratch, "own-verify.json"), noTracker: false, commitReviews: true, baseFlaky: [], root: p.dir, signal: new AbortController().signal });
   assert.ok(["failed", "gates"].includes(out.outcome.kind), JSON.stringify(out.outcome));
 });

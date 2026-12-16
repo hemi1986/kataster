@@ -401,6 +401,13 @@ test("build.md: BACKLOG.md and DONE.md are generated – not committed, not rese
   assert.match(build, /working tree clean – except for those two files/);
 });
 
+test("build.md: the builder runs no gate – the orchestrator does", () => {
+  const build = loadRules("build").replace(/\s+/g, " ");
+  assert.ok(build.includes("Do not run `verify.ts`, the whole test suite or the browser tests"));
+  assert.match(build, /the orchestrator runs them as a gate after every pass/);
+  assert.match(build, /tick it and name it in `criteria` with a `note` – the gate proves it/);
+});
+
 test("build.md: the rules the plan lists, and no script of the marathon", () => {
   const build = loadRules("build");
   for (const rule of [/`tdd`/, /exactly as the\s+context pack lists/, /characterization test first/, /plain titles, \*\*never\*\* `ST-NNN: …`/, /One commit per scenario/, /Stage files by name/, /`- \[x\]`/, /No push, no branch switch/]) assert.match(build, rule);

@@ -9,6 +9,8 @@
  * - The same files of an adopt marathon (.claude/state/adopt-marathon*) → blocked; adopt-state.ts is their writer.
  * - The state of an orchestrator run (.claude/state/orchestrator/: run.json, log, steps, gate logs, the driver's claim) →
  *   blocked; `kataster run` is its only writer, and a session that edits it could make a blocked story look done.
+ * - The result of the last verify run (.claude/state/last-verify.json) → blocked; verify.ts is its only writer, and a hand
+ *   edit would fake a green gate.
  * - The question store of an adopt marathon (docs/domain/adoption/questions-*.json) → blocked; adopt-questions.ts
  *   writes it, and answers are typed into the document next to it.
  * - Accepted ADRs are not edited, only superseded. Two changes are allowed:
@@ -83,6 +85,9 @@ if (r.startsWith(".claude/state/adopt-marathon")) {
 }
 if (r.startsWith(".claude/state/orchestrator/")) {
   block(`'${r}' is the state of an orchestrator run – only \`kataster run\` writes it (locked, atomic, validated).`);
+}
+if (r === ".claude/state/last-verify.json") {
+  block(`'${r}' is the result of the last verify run – only \`node .claude/skills/implement/scripts/verify.ts\` writes it; a hand edit would fake a green gate.`);
 }
 if (/^docs\/domain\/adoption\/questions-[^/]+\.json$/.test(r)) {
   block(`'${r}' is the question store of an adopt marathon – only \`adopt-questions.ts\` writes it; answers go into the .md next to it.`);

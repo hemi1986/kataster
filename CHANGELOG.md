@@ -4,6 +4,16 @@
 
 Over 0.15.0.
 
+**The builder runs no gate; the gate reuses only its own run (T11b of `docs/plans/deterministic-orchestrator.md`).** In a
+`kataster run` the full suite ran more often than needed, and gate 5 trusted a state file the builder could write.
+
+- The build prompt tells the builder to run only the tests it works on and the type check – never `verify.ts`, the whole
+  suite or the browser tests. The orchestrator runs them as a gate after every pass.
+- The gate after a builder pass runs `verify.ts` without `--reuse`. The merge gate reuses only the orchestrator's own last
+  run of the story, kept in the run's directory (`verify-<ID>.json`) and copied into the worktree before the run; a state
+  file the builder left is overwritten, never read.
+- `protect-files` blocks a hand edit of `.claude/state/last-verify.json`.
+
 **Conflicts, finish, push and pull request (T11 of `docs/plans/deterministic-orchestrator.md`).** `kataster run` now brings a
 run to a pull request.
 

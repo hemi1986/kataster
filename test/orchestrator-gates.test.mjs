@@ -177,6 +177,8 @@ const gates = (w, over = {}) =>
     timeoutMs: 60_000,
     logFile: join(scratch, "logs", `${w.id}-${(logs += 1)}.log`),
     signal: new AbortController().signal,
+    reuse: false,
+    ownVerify: join(scratch, "own", `${w.id}.json`),
     ...over,
   });
 const names = (r) => r.results.map((g) => `${g.name}:${g.ok ? "ok" : "red"}`);
@@ -217,14 +219,14 @@ test("gates: no gate runs after the first red one", async () => {
   assert.equal(r.ok, false);
 });
 
-test("gates: --e2e only when `gates.e2e` says so, and --reuse --json always", async () => {
+test("gates: --e2e only when `gates.e2e` says so, and no --reuse after a builder pass", async () => {
   const w = finished();
   const args = join(scratch, "args.txt");
   await gates(w, { criteria: evidence, env: { KATASTER_ORCHESTRATED: "1", STUB_ARGS: args } });
   await gates(w, { criteria: evidence, e2e: true, env: { KATASTER_ORCHESTRATED: "1", STUB_ARGS: args } });
   const [plain, e2e] = readFileSync(args, "utf8").trim().split("\n");
-  assert.match(plain, /^--reuse --json \S+$/);
-  assert.match(e2e, /^--reuse --e2e --json \S+$/);
+  assert.match(plain, /^--json \S+$/);
+  assert.match(e2e, /^--e2e --json \S+$/);
 });
 
 // --------------------------------------------------------------------------
