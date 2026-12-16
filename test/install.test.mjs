@@ -93,6 +93,7 @@ test("installs the workflow into an existing repository", () => {
     "docs/product/initiatives/README.md",
     "docs/prototypes/README.md",
     "docs/engineering/conventions.md",
+    "docs/features/README.md",
     "docs/research/README.md",
     "docs/stories/README.md",
   ]) {

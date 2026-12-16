@@ -129,6 +129,7 @@ export function transitionErrors(story: d.Story, from: string, to: string, stori
   // or `done` story is not re-opened because the gate learned about its risk after approval.
   if (to === "ready-for-human-review" || to === "ready") {
     errs.push(...research.researchGateErrors(story.meta));
+    errs.push(...featureErrors(story, stories));
   }
   // The linter gate and the user's approval are two separate steps; skipping one defeats the workflow.
   if (to === "ready" && from !== "ready-for-human-review") {
@@ -136,6 +137,18 @@ export function transitionErrors(story: d.Story, from: string, to: string, stori
   }
   if (to === "done") errs.push(...buildErrors(story));
   return errs;
+}
+
+/**
+ * The feature spec of the story's feature, as far as it blocks the approval: every error and every pending finding
+ * (P1 to P4), with the prefix `feature <slug>: `. A feature without a spec file blocks nothing.
+ */
+function featureErrors(story: d.Story, stories: Map<string, d.Story>): string[] {
+  const slug = d.featureOf(story.meta);
+  if (slug === null) return [];
+  const result = d.featureCheck(slug, stories, d.loadEventsModel());
+  if (!result) return [];
+  return [...result.errors, ...result.pending].map((f) => `feature ${slug}: ${f.story ? `${f.story}: ` : ""}${f.message}`);
 }
 
 /** What is left to build before a story can be `done`: a scenario without its test, an unticked checklist item. */

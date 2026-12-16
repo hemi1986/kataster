@@ -13,7 +13,7 @@
  * and are checked with the small built-in validator in json-schema.ts.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml, YAMLError } from "yaml";
 import {
   invalidSentencePatterns,
@@ -26,6 +26,16 @@ import {
   type SentenceForm,
 } from "./config.ts";
 import { isType, schemaErrors as schemaErrorsOf } from "./json-schema.ts";
+import {
+  checkFeature,
+  isSlug,
+  lateStories,
+  parseFeature,
+  type FeatureSpec,
+  type FeatureStory,
+  type Finding,
+  type Rules,
+} from "./feature-spec.ts";
 import { storyLane } from "./lane.ts";
 import * as research from "./research.ts";
 
@@ -39,6 +49,7 @@ const EVENTS_SCHEMA = join(SKILLS, "event-storming", "schema", "events.schema.js
 const EVENT_STORMING_MD = join(ROOT, "docs", "domain", "event-storming.md");
 export const STORIES_DIR = join(ROOT, "docs", "stories");
 const STORY_SCHEMA = join(SKILLS, "user-stories", "schema", "story.schema.json");
+export const FEATURES_DIR = join(ROOT, "docs", "features");
 const BACKLOG_MD = join(STORIES_DIR, "BACKLOG.md");
 const DONE_MD = join(STORIES_DIR, "DONE.md");
 const NON_STORY_FILES = new Set(["OPEN_QUESTIONS.md", "README.md", "BACKLOG.md", "DONE.md"]);
@@ -650,6 +661,130 @@ export function completenessWarnings(story: Story): string[] {
   return out;
 }
 
+// --------------------------------------------------------------------------
+// Feature specs (docs/features/<slug>.md, rules in lib/feature-spec.ts)
+// --------------------------------------------------------------------------
+/** The spec files: `*.md` in `docs/features/`, not `README.md` and not `_…`. */
+export function featureFiles(): string[] {
+  if (!existsSync(FEATURES_DIR)) return [];
+  return readdirSync(FEATURES_DIR)
+    .filter((n) => n.endsWith(".md") && n !== "README.md" && !n.startsWith("_"))
+    .sort()
+    .map((n) => join(FEATURES_DIR, n));
+}
+
+/** The spec file of a feature, or null for a slug that cannot be a file name. */
+export const featurePath = (slug: string): string | null => (isSlug(slug) ? join(FEATURES_DIR, `${slug}.md`) : null);
+
+/** The rule IDs of the model; a hotspot is open unless its status says `resolved`. */
+export function featureRules(model: Obj | null): Rules | null {
+  if (model === null) return null;
+  const rules: Rules = new Map();
+  for (const key of LIST_KEYS) {
+    for (const item of items(model, key)) {
+      if (isType(item, "object") && typeof item.id === "string") rules.set(item.id, { open: key === "hotspots" && item.status !== "resolved" });
+    }
+  }
+  return rules;
+}
+
+export interface FeatureResult {
+  /** null when the file cannot be read as a spec. */
+  spec: FeatureSpec | null;
+  /** The grammar, E3 to E9. A closed feature has E9 only. */
+  errors: Finding[];
+  /** P1 to P4: warnings while every story of the feature is draft or review, errors after. */
+  pending: Finding[];
+  closed: boolean;
+}
+
+/**
+ * Reads, parses and checks the spec of one feature; null when there is no file. `stories` is every story, and the
+ * model is read by the caller (null: E7 and P4 are skipped). The text of a story is read only for the ones the spec names.
+ */
+export function featureCheck(slug: string, stories: Map<string, Story>, model: Obj | null): FeatureResult | null {
+  const path = featurePath(slug);
+  if (path === null || !existsSync(path)) return null;
+  const { spec, errors } = parseFeature(slug, readFileSync(path, "utf8"));
+  const named = new Set(spec?.interactions.flatMap((i) => i.stories) ?? []);
+  const view = new Map<string, FeatureStory>();
+  for (const [id, s] of stories) {
+    view.set(id, {
+      id,
+      feature: featureOf(s.meta),
+      type: String(s.meta.type),
+      status: String(s.meta.status),
+      deps: dependenciesOf(s, stories),
+      text: named.has(id) ? readFileSync(s.path, "utf8") : "",
+    });
+  }
+  if (spec === null) {
+    const closed = lateStories(slug, view);
+    const isClosed = [...view.values()].some((s) => s.feature === slug && s.type === FEATURE_CHECK && s.status === "done");
+    return { spec, errors: isClosed ? closed : errors.map((message) => ({ message })), pending: [], closed: isClosed };
+  }
+  const check = checkFeature(spec, view, featureRules(model));
+  return { spec, errors: check.closed ? check.errors : [...errors.map((message) => ({ message })), ...check.errors], pending: check.pending, closed: check.closed };
+}
+
+/**
+ * The feature rules for `validateStories`. `only` null: every spec file and the two rules of 3.5; a spec file: that file
+ * alone; a story: E9 for this story and the first rule of 3.5.
+ */
+function validateFeatures(report: Report, stories: Map<string, Story>, model: Obj | null, onlyRes: string | null): void {
+  const featuresRes = realPath(FEATURES_DIR);
+  const onlyFile = onlyRes !== null && onlyRes.endsWith(".md") && dirname(onlyRes) === featuresRes;
+  const onlyStory = onlyRes === null || onlyFile ? null : [...stories.values()].find((s) => realPath(s.path) === onlyRes) ?? null;
+  if (onlyRes !== null && !onlyFile && onlyStory === null) return;
+
+  const results = new Map<string, FeatureResult | null>();
+  const resultOf = (slug: string): FeatureResult | null => {
+    if (!results.has(slug)) results.set(slug, featureCheck(slug, stories, model));
+    return results.get(slug) ?? null;
+  };
+  const ownStories = (slug: string): Story[] => [...stories.values()].filter((s) => featureOf(s.meta) === slug);
+  const mine = (path: string): boolean => onlyRes === null || realPath(path) === onlyRes;
+  const put = (kind: "error" | "warn", slug: string, finding: Finding): void => {
+    const story = finding.story ? stories.get(finding.story) : undefined;
+    const path = story?.path ?? featurePath(slug) ?? join(FEATURES_DIR, `${slug}.md`);
+    if (mine(path)) report[kind](rel(path), finding.message);
+  };
+
+  const slugs = onlyFile
+    ? [basename(onlyRes!, ".md")]
+    : onlyStory ? [featureOf(onlyStory.meta)].filter((s): s is string => s !== null)
+    : featureFiles().map((f) => basename(f, ".md"));
+  for (const slug of slugs) {
+    const result = resultOf(slug);
+    if (!result) continue;
+    for (const f of result.errors) put("error", slug, f);
+    const committed = ownStories(slug).some((s) => COMMITTED.has(s.meta.status));
+    for (const f of result.pending) put(committed ? "error" : "warn", slug, f);
+  }
+
+  // 3.5 – without a readable spec
+  if (onlyFile) return;
+  for (const s of onlyStory ? [onlyStory] : stories.values()) {
+    const slug = featureOf(s.meta);
+    if (s.meta.type !== FEATURE_CHECK || s.meta.status === "superseded" || slug === null || !mine(s.path)) continue;
+    if (resultOf(slug)?.spec == null) {
+      report.error(rel(s.path), `its feature spec ${rel(featurePath(slug) ?? join(FEATURES_DIR, `${slug}.md`))} is missing or cannot be read – a closing story belongs to a spec`);
+    }
+  }
+  if (onlyRes !== null) return;
+  const open = new Map<string, number>();
+  for (const s of stories.values()) {
+    const slug = featureOf(s.meta);
+    if (slug !== null && ["draft", "review", "ready-for-human-review"].includes(s.meta.status)) open.set(slug, (open.get(slug) ?? 0) + 1);
+  }
+  for (const [slug, n] of [...open].sort()) {
+    const path = featurePath(slug);
+    if (n >= 2 && (path === null || !existsSync(path))) {
+      report.warn(rel(path ?? join(FEATURES_DIR, `${slug}.md`)), `the feature '${slug}' has ${n} stories in draft or review and no spec – /feature writes docs/features/${slug}.md`);
+    }
+  }
+}
+
 export function validateStories(report: Report, only: string | null = null, lenientDeps = false): Map<string, Story> {
   const model = loadEventsModel();
   const idx = model ? indexModel(model) : null;
@@ -866,6 +1001,8 @@ export function validateStories(report: Report, only: string | null = null, leni
       for (const w of completenessWarnings(s)) r.warn(where, w);
     }
   }
+
+  validateFeatures(report, stories, model, onlyRes);
 
   // Cycles in depends_on
   const state = new Map<string, 1 | 2>();

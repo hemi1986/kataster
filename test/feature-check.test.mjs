@@ -87,8 +87,28 @@ ${body ?? `${scenario(1)}\n${scenario(2)}`}
 
 const path = (id) => `docs/stories/${id}-story.md`;
 
-function setup(files) {
+/** The smallest valid spec: a closing story needs one (rule 3.5). */
+const SPEC = `---
+feature: order-refunds
+title: Refund an order
+---
+
+## Goal
+
+A clerk can refund a paid order.
+
+## Out of scope
+
+- none
+
+## Interactions
+
+- none
+`;
+
+function setup(files, { spec = true } = {}) {
   const dir = repo();
+  if (spec) write(dir, "docs/features/order-refunds.md", SPEC);
   for (const [id, text] of Object.entries(files)) write(dir, path(id), text);
   return dir;
 }
@@ -366,7 +386,7 @@ test("gate criteria: a closing story with an untested scenario is red", () => {
 // Existing projects
 // ---------------------------------------------------------------------------------------------------------------------
 test("a project without a closing story reads its stories as before", () => {
-  const dir = setup({ "ST-001": chore("ST-001", { status: "done" }), "ST-002": chore("ST-002", { deps: ["ST-001"] }) });
+  const dir = setup({ "ST-001": chore("ST-001", { status: "done" }), "ST-002": chore("ST-002", { deps: ["ST-001"] }) }, { spec: false });
   assert.equal(node(dir, "user-stories/scripts/validate-stories.ts").code, 0);
   assert.equal(status(dir, "ST-002", "in-progress").code, 0);
 });

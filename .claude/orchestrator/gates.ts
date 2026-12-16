@@ -41,8 +41,8 @@ export interface GateContext {
 /** What goes into the next prompt of a gate: the end of the output, at most this many characters. */
 export const EXCERPT_MAX = 12_000;
 
-/** What the builder must not change: the harness files, the architecture records, the questions file, the agent docs. */
-const PROTECTED_PREFIXES = [".claude/", ".opencode/", "docs/adr/"];
+/** What the builder must not change: the harness files, the architecture records, the feature specs, the questions file, the agent docs. */
+const PROTECTED_PREFIXES = [".claude/", ".opencode/", "docs/adr/", "docs/features/"];
 const PROTECTED_FILES = ["AGENTS.md", "CLAUDE.md", "docs/stories/OPEN_QUESTIONS.md"];
 /** Rendered from the stories; a hook renders them again when a box is ticked, the orchestrator puts them back. */
 const GENERATED = ["docs/stories/BACKLOG.md", "docs/stories/DONE.md"];

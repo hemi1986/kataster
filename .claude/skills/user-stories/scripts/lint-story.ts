@@ -8,11 +8,13 @@
  *   node .claude/skills/user-stories/scripts/lint-story.ts            # every story
  *   node .claude/skills/user-stories/scripts/lint-story.ts ST-012     # one story by id
  *   node .claude/skills/user-stories/scripts/lint-story.ts docs/stories/ST-012-*.md
+ *   node .claude/skills/user-stories/scripts/lint-story.ts docs/features/<slug>.md   # one feature spec
  *   node .claude/skills/user-stories/scripts/lint-story.ts --json     # machine-readable
  *
  * Checks: frontmatter syntax and required fields (`id`, `title`, `type`, `status`; `aggregate` and `command`
  * for `type: domain`), referential integrity against `docs/domain/events.yaml` (aggregate, command, events =
- * what the command produces), Gherkin Given/When/Then, at most 4 scenarios, unique scenario titles.
+ * what the command produces), Gherkin Given/When/Then, at most 4 scenarios, unique scenario titles. Without a
+ * target the feature specs in `docs/features/` are checked too; with one, only that story or that spec.
  */
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
@@ -34,7 +36,7 @@ if (target) {
   } else {
     only = resolve(target);
     if (!existsSync(only)) {
-      console.error(`Story file not found: ${target}`);
+      console.error(`File not found: ${target}`);
       process.exit(1);
     }
   }
