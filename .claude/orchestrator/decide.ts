@@ -5,7 +5,7 @@
  * Pure: no file, no process, no clock. The code judges the reviewers' judgement (E12): the `verdict` a reviewer
  * gives can only make the outcome stricter than the findings do, never milder.
  */
-import type { BlockKind, Finding, Limits, ReviewerName, ReviewRecord, RunState, StopReason, StoryRun } from "./types.ts";
+import type { BlockKind, Finding, Limits, ReviewerName, ReviewRecord, RunState, SiblingFinding, StopReason, StoryRun } from "./types.ts";
 import { REVIEWERS } from "./types.ts";
 
 export type ReviewDecision =
@@ -134,4 +134,18 @@ export function stopReason(run: RunState, facts: StopFacts): { reason: StopReaso
     }
   }
   return null;
+}
+
+/**
+ * What the builders of the other stories of the same feature found, whatever phase they are in: first the findings that
+ * name this story, then the rest, each in the order of the run's stories and then of the report. A story without a
+ * feature has no siblings. The prompt cuts the list (`MAX_SIBLINGS`); the state keeps everything.
+ */
+export function siblingFindings(run: Pick<RunState, "stories">, story: Pick<StoryRun, "id" | "feature">): SiblingFinding[] {
+  const feature = story.feature ?? null;
+  if (feature === null) return [];
+  const all = Object.values(run.stories)
+    .filter((other) => other.id !== story.id && (other.feature ?? null) === feature)
+    .flatMap((other) => (other.interactions ?? []).map((i) => ({ from: other.id, story: i.story, effect: i.effect })));
+  return [...all.filter((i) => i.story === story.id), ...all.filter((i) => i.story !== story.id)];
 }

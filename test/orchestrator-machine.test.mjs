@@ -18,7 +18,7 @@ const limits = (o = {}) => ({
   maxStories: 6, maxFixRounds: 3, maxFailures: 3, gateFoundation: true, budgetUsd: null, budgetTokens: null,
   stepTimeoutMinutes: 60, gateTimeoutMinutes: 20, rateLimitWaitMinutes: 60, ...o,
 });
-const candidate = (o = {}) => ({ id: "ST-001", title: "Place an order", type: "domain", status: "ready", lane: "full", aggregate: "AGG-ORDER", touches: ["src/orders/**"], openDeps: [], ...o });
+const candidate = (o = {}) => ({ id: "ST-001", title: "Place an order", type: "domain", status: "ready", lane: "full", aggregate: "AGG-ORDER", feature: null, touches: ["src/orders/**"], openDeps: [], ...o });
 
 /** A story in `phase`, as the driver would have left it. */
 function at(phase, o = {}) {
@@ -29,7 +29,7 @@ function at(phase, o = {}) {
 }
 
 const output = (o = {}) => ({
-  result: "ready", summary: "built", criteria: [], resolved: [], decisions: [], questions: [], newTerms: [], adrProposals: [], riskFound: "", ...o,
+  result: "ready", summary: "built", criteria: [], resolved: [], decisions: [], questions: [], newTerms: [], adrProposals: [], interactions: [], riskFound: "", ...o,
 });
 const question = (kind = "domain") => ({
   question: "Which rule applies?", kind, evidence: "story text",
@@ -373,7 +373,7 @@ test("newStory starts a story from its candidate with the reviewers of its lane"
   s.touches.push("x");
   assert.deepEqual(c.touches, ["src/orders/**"], "the candidate is not shared");
   assert.equal(JSON.stringify(Object.keys(story).sort()), JSON.stringify([
-    "adrProposals", "blocked", "branch", "conflictKeys", "decisions", "fixRounds", "id", "lane", "laneRaised", "mergeCommit", "mergedIn", "minorRound",
+    "adrProposals", "blocked", "branch", "conflictKeys", "decisions", "feature", "fixRounds", "id", "interactions", "lane", "laneRaised", "mergeCommit", "mergedIn", "minorRound",
     "newTerms", "notes", "order", "pendingReviewers", "phase", "reviews", "slot", "steps", "title", "touches", "type", "worktree", "builderSession",
   ].sort()), "every field of StoryRun is set");
 });
@@ -612,6 +612,7 @@ const validImplement = () => output({
   questions: [question("technical")],
   newTerms: [{ term: "Order", meaning: "a placed basket" }],
   adrProposals: [{ title: "t", why: "w" }],
+  interactions: [{ story: "ST-002", effect: "ST-002 must read the new status" }],
 });
 const validReview = () => ({
   verdict: "fix", summary: "one major", previous: [{ id: "CR-1", state: "still-open" }],

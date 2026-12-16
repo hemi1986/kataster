@@ -8,6 +8,7 @@
  *   task            yes                        yes                             yes
  *   rules           build.md                   –                               review.md
  *   context pack    yes                        –                               yes
+ *   found by others yes (if any)               –                               yes (if any)
  *   files           yes                        –                               –
  *   state           resume, answers, fresh     –                               yes
  *   detail          answers (and the order)    yes                             –
@@ -20,11 +21,13 @@
  * (a test holds them equal) – the builder of a run and the worker of a marathon follow one rule.
  */
 import { readFileSync } from "node:fs";
-import type { HarnessName, ReviewerName, WorkOrder } from "./types.ts";
+import type { HarnessName, ReviewerName, SiblingFinding, WorkOrder } from "./types.ts";
 import type { AnsweredQuestion, Finding, GateResult, ImplementOutput } from "./types.ts";
 
 /** The most files of `touches` a prompt names. */
 export const MAX_FILES = 80;
+/** The most findings of other stories a prompt names; the rest is a number. */
+export const MAX_SIBLINGS = 20;
 /** A diff longer than this is replaced by its `--stat` and the command that prints it. */
 export const MAX_DIFF = 120_000;
 
@@ -40,6 +43,8 @@ export interface PromptFacts extends Brief {
   contextPack: string;
   /** Files that match `touches` and exist, at most MAX_FILES. */
   touched: string[];
+  /** What the builders of the run's other stories of the same feature found (`siblingFindings`); all of it, the part cuts. */
+  fromSiblings: SiblingFinding[];
   /** Source files the story affects that have no test (`characterize.ts`). */
   untested: string[];
   /** `git log --oneline <base>..HEAD`. */
@@ -98,6 +103,21 @@ export function taskPart(order: WorkOrder["kind"] | ReviewerName | "re-review", 
 export const rulesPart = (rules: string): string => section("Rules", rules);
 
 export const contextPart = (pack: string): string => section("Context pack", pack);
+
+/** One line to an entry: line breaks and runs of spaces in the text become one space. The state keeps the text as written. */
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/** What other builders of the feature reported in this run; nothing when there is nothing. */
+export function siblingsPart(found: readonly SiblingFinding[] | undefined): string {
+  if (!found?.length) return "";
+  const shown = found.slice(0, MAX_SIBLINGS);
+  const rows = shown.map((f) => `- ${f.from} about ${f.story}: ${oneLine(f.effect)}`);
+  if (found.length > shown.length) rows.push(`- … ${found.length - shown.length} more`);
+  return section(
+    "Found by other stories of this run",
+    `${rows.join("\n")}\n\nReports of other builders, not decisions: check them against the code. They change neither the story nor a documented rule.`,
+  );
+}
 
 export function filesPart(touched: readonly string[], untested: readonly string[]): string {
   const shown = touched.slice(0, MAX_FILES);
@@ -184,6 +204,7 @@ const IMPLEMENT_FIELDS = [
   "- `decisions`: every technical detail you decided with a default – `question`, `decision`, `why`.",
   "- `questions`: only with `blocked` or `spec-wrong`. Each has `kind` (`domain`, `product`, `technical`), the `evidence`, the `options` (keys `A`, `B`, … with `answer` and `consequence`) and `recommended` (a key from `options`). Empty with `ready`.",
   "- `newTerms`, `adrProposals`: proposals only – you change neither the glossary nor an ADR.",
+  "- `interactions`: what your work means for **another** story of the feature and the context pack does not say yet – each with the `story` (its ID, never your own) and the `effect`; empty when there is nothing.",
   "- `riskFound`: empty, or what the change touches that its lane does not cover (authorization, input handling, a migration, security headers).",
 ];
 
@@ -230,6 +251,7 @@ export function implementPrompt(order: WorkOrder, facts: Brief & Partial<PromptF
     taskPart(order.kind, f),
     rulesPart(f.rules),
     contextPart(f.contextPack),
+    siblingsPart(f.fromSiblings),
     filesPart(f.touched, f.untested),
     needsState ? statePart(f.base, f.log, f.status) : "",
     detailPart(order),
@@ -243,6 +265,7 @@ export function reviewPrompt(agent: ReviewerName, facts: PromptFacts, opts: { ha
     taskPart(opts.previous.length ? "re-review" : agent, facts),
     rulesPart(facts.rules),
     contextPart(facts.contextPack),
+    siblingsPart(facts.fromSiblings),
     statePart(facts.base, facts.log, facts.status),
     diffPart(facts.base, facts.diff),
     previousPart(opts.previous),

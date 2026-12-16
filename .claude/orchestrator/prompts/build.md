@@ -25,6 +25,8 @@ and the context. These rules hold for every pass.
   books; you write code, tests, ticks and commits.
 - Nobody answers a question while you work. A decision you cannot take with a default ends the pass with `blocked`
   (or `spec-wrong` when the story itself is wrong) and the question with its options in `questions`.
+- `docs/features/` is never changed. What your work means for **another** story of the feature goes into
+  `interactions`; when it needs a domain decision, the pass is `blocked`.
 
 **A technical detail is decided with a default – not blocked.** Record it in `decisions` (`question`, `decision`,
 `why`) when **all** hold: (1) it is *how*, not *what the domain does* – the status and body of an error the story does

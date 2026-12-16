@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+Over 0.15.0.
+
+**Findings for other stories of the feature (T09b of `docs/plans/deterministic-orchestrator.md`, D10 of
+`docs/plans/feature-spec.md`).** `kataster run`: when a builder finds that its work means something for another story of
+the feature, the next story of the same run knows it – nobody edits a file.
+
+- The builder's JSON has a new required field `interactions` (`{ story, effect }`, the ID of **another** story; empty when
+  there is nothing). A finding about the builder's own story is refused like any other rule of the output.
+- The run state keeps them per story, without a double, for every result – a blocked or `spec-wrong` story keeps them too –
+  and the feature of each story (`feature`, read by `probe.ts backlog` with `featureOf`). A run state written before this
+  change has neither field and stays valid: `kataster run status` shows it as before.
+- The full implement prompt and the review prompt get `## Found by other stories of this run` right after the context pack,
+  only when there is something to say: the reports of the other stories of the same feature, those that name this story
+  first, at most 20 and "… N more". One line per entry. A prompt without entries is unchanged. `prompts/build.md` says
+  that `docs/features/` is never changed; the review rules are unchanged.
+- Not yet: the run's summary does not list the findings for the user – that part comes with the summary of T11.
+
 ## 0.15.0 – 2026-12-16
 
 A minor release: the feature spec, and the first version of `kataster run`.

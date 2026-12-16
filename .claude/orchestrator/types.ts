@@ -41,6 +41,12 @@ export type WorkOrder =
 
 export interface AnsweredQuestion { id: string; question: string; answer: string }
 
+/** What a builder found: its work means something for **another** story of the feature. */
+export interface Interaction { story: string; effect: string }
+
+/** An `Interaction` as another story of the run sees it: `from` is the story whose builder reported it. */
+export interface SiblingFinding extends Interaction { from: string }
+
 export interface StoryRun {
   id: string;
   title: string;
@@ -67,6 +73,10 @@ export interface StoryRun {
   decisions: Decision[];
   newTerms: { term: string; meaning: string }[];
   adrProposals: { title: string; why: string }[];
+  /** The feature of the story (`featureOf`), null for a story without one; absent in a state written before T09b. */
+  feature: string | null;
+  /** What this story's builder found about other stories of its feature; absent in a state written before T09b. */
+  interactions: Interaction[];
   /** Minors without `fixNow`, unproven criteria, warnings – for the PR. */
   notes: string[];
   blocked: BlockReason | null;
@@ -121,6 +131,8 @@ export interface Candidate {
   status: string;
   lane: Lane;
   aggregate: string | null;
+  /** The feature the story belongs to (`featureOf`); null without one. */
+  feature: string | null;
   touches: string[];
   /** Dependencies that are not `done`. */
   openDeps: string[];
@@ -202,6 +214,8 @@ export interface ImplementOutput {
   questions: StepQuestion[];
   newTerms: { term: string; meaning: string }[];
   adrProposals: { title: string; why: string }[];
+  /** What the work means for another story of the feature and the context pack does not say yet; empty when nothing. */
+  interactions: Interaction[];
   /** Empty, or: what the change touches that the lane does not cover. */
   riskFound: string;
 }

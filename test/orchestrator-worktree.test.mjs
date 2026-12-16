@@ -414,7 +414,7 @@ test("probeBacklog: the ready stories in backlog order, with lane, open dependen
   assert.ok(got.ok, got.detail);
   assert.deepEqual(got.entries.map((e) => e.id), ["ST-001", "ST-002", "ST-003"], "backlog order: priority, then ID, a story after its dependency");
   assert.deepEqual(got.entries.find((e) => e.id === "ST-001"), {
-    id: "ST-001", title: "extract helper", type: "chore", status: "ready", lane: "fast", aggregate: null, touches: [], openDeps: [], branch: "st-001-extract-helper",
+    id: "ST-001", title: "extract helper", type: "chore", status: "ready", lane: "fast", aggregate: null, feature: null, touches: [], openDeps: [], branch: "st-001-extract-helper",
   });
   assert.equal(got.entries.find((e) => e.id === "ST-003").lane, "light", "risk high on a chore is not the fast lane");
   assert.deepEqual(got.entries.find((e) => e.id === "ST-002").openDeps, ["ST-001"]);
