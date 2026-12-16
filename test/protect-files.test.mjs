@@ -188,3 +188,16 @@ test("the state of an orchestrator run is written by `kataster run`, never by ha
   }
   assert.equal(edit(".claude/state/other.json").status, 0);
 });
+
+test("the result of the last verify run is written by verify.ts, never by hand", () => {
+  const edit = (path, tool = "Write") => spawnSync(process.execPath, [join(dir, ".claude", "hooks", "protect-files.ts")], {
+    input: JSON.stringify({ tool_name: tool, tool_input: { file_path: join(dir, path), content: "{}", old_string: "a", new_string: "b", edits: [] }, cwd: dir }),
+    encoding: "utf8",
+  });
+  for (const tool of ["Write", "Edit", "MultiEdit"]) {
+    const r = edit(".claude/state/last-verify.json", tool);
+    assert.equal(r.status, 2, tool);
+    assert.match(r.stderr, /only `node \.claude\/skills\/implement\/scripts\/verify\.ts` writes it; a hand edit would fake a green gate/);
+  }
+  assert.equal(edit(".claude/state/other.json").status, 0);
+});

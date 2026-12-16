@@ -337,6 +337,8 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
           logFile: store.gateLog(id, n),
           signal,
           e2e: config.gates.e2e,
+          reuse: false,
+          ownVerify: store.path(`verify-${id}.json`),
         });
         if (signal.aborted) {
           stopped.halt = { reason: "interrupted", detail: "the run was interrupted during the gates" };
@@ -394,6 +396,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
           gateTimeoutMs: run.limits.gateTimeoutMinutes * 60_000,
           gateLog: store.gateLog(id, n),
           e2e: config.gates.e2e,
+          ownVerify: store.path(`verify-${id}.json`),
           noTracker,
           commitReviews,
           signal,

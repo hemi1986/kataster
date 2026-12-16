@@ -151,7 +151,7 @@ test("the merge renders the review files again from the run's state and commits 
   writeFileSync(join(wt, "docs/reviews/ST-001-code-review.md"), "the builder wrote this\n");
   sh(wt, "commit", "-q", "-am", "somebody edits the review");
   const out = await mergeStory({
-    run: r.state, story, worktree: wt, criteria: [], env: {}, gateTimeoutMs: 60_000, gateLog: join(p.scratch, "g.log"), e2e: false, noTracker: false,
+    run: r.state, story, worktree: wt, criteria: [], env: {}, gateTimeoutMs: 60_000, gateLog: join(p.scratch, "g.log"), e2e: false, ownVerify: join(p.scratch, "own-verify.json"), noTracker: false,
     commitReviews: true, baseFlaky: [], root: p.dir, signal: new AbortController().signal,
   });
   assert.notEqual(out.outcome.kind, "failed", JSON.stringify(out.outcome));

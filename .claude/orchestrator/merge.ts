@@ -3,7 +3,8 @@
  * driver runs one story at a time, so there is no mutex yet.
  *
  *   1. update    the story branch takes in the integration branch (rebase; a merge when `mergedIn`, E18)
- *   2. gates     the five gates once more, on the updated branch
+ *   2. gates     the five gates once more, on the updated branch; gate 5 reuses the orchestrator's own green
+ *                run when the code is unchanged
  *   3. merge     `git merge --no-ff` in the integration worktree; the tree must equal the story branch's tree
  *   4. books     status `done`, the backlog, the repo map, the checks – one commit `ST-NNN: done`
  *
@@ -60,6 +61,8 @@ export interface MergeContext {
   /** The log file of this gate run. */
   gateLog: string;
   e2e: boolean;
+  /** Where the orchestrator keeps its own last verify state of this story (a file in the run's directory); a builder cannot write there. */
+  ownVerify: string;
   /** `--no-tracker` for `story-status.ts`: the tracker is Jira, which the orchestrator does not write to. */
   noTracker: boolean;
   /** `artifacts.commitReviews`: the review files are committed (default); `false`: only written, git ignores them. */
@@ -239,6 +242,8 @@ export async function mergeStory(ctx: MergeContext): Promise<MergeResult> {
     logFile: ctx.gateLog,
     signal: ctx.signal,
     e2e: ctx.e2e,
+    reuse: true,
+    ownVerify: ctx.ownVerify,
   });
   if (ctx.signal.aborted) return done({ kind: "aborted" }, gates);
   if (!gates.ok) return done({ kind: "gates", report: gates }, gates);

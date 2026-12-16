@@ -7,7 +7,8 @@
  *   2. committed        the tree is clean and the builder committed work
  *   3. spec-unchanged   the story file differs from the base only in ticks and `status:`
  *   4. criteria         every scenario has its test, every checklist item is ticked and proven (E10)
- *   5. verify           `verify.ts --reuse --json` in the worktree
+ *   5. verify           `verify.ts --json` in the worktree; `--reuse` only at the merge, and only with the orchestrator's
+ *                       own last run of the story (`ownVerify`) – never a run the builder left
  *
  * "Base" in every gate is `git merge-base <integration branch> HEAD`: after a rebase or a merge only what the story
  * itself changes counts. Nothing here throws – a git or a process failure is a red gate with its reason.
@@ -16,7 +17,7 @@
  * steps. This module imports neither `discovery.ts` nor `engineering.ts`.
  */
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { glossaryPaths } from "../lib/config.ts";
@@ -36,6 +37,10 @@ export interface GateContext {
   signal: AbortSignal;
   /** `gates.e2e` of the configuration: `verify.ts` runs with `--e2e`. */
   e2e?: boolean;
+  /** Whether gate 5 may count the orchestrator's own last green run of the same code (the merge gate); false after a builder pass. */
+  reuse: boolean;
+  /** Where the orchestrator keeps its own last verify state of this story (a file in the run's directory); a builder cannot write there. */
+  ownVerify: string;
 }
 
 /** What goes into the next prompt of a gate: the end of the output, at most this many characters. */
@@ -596,8 +601,29 @@ export async function runGates(ctx: GateContext): Promise<GateReport> {
     [
       "verify",
       async () => {
-        const r = await runVerify({ worktree: ctx.worktree, env: ctx.env, e2e: ctx.e2e ?? false, timeoutMs: ctx.timeoutMs, logFile: ctx.logFile, signal: ctx.signal });
+        const state = join(ctx.worktree, ".claude", "state", "last-verify.json");
+        const reuse = ctx.reuse && existsSync(ctx.ownVerify);
+        // What the worktree holds is the builder's to write; only the orchestrator's own copy counts.
+        if (reuse) {
+          try {
+            mkdirSync(dirname(state), { recursive: true });
+            copyFileSync(ctx.ownVerify, state);
+          } catch (error) {
+            return fail("verify", "the verify state could not be kept", error instanceof Error ? error.message : String(error));
+          }
+        }
+        const r = await runVerify({ worktree: ctx.worktree, env: ctx.env, e2e: ctx.e2e ?? false, timeoutMs: ctx.timeoutMs, logFile: ctx.logFile, signal: ctx.signal, reuse });
         flaky = r.flaky;
+        try {
+          if (existsSync(state)) {
+            mkdirSync(dirname(ctx.ownVerify), { recursive: true });
+            copyFileSync(state, ctx.ownVerify);
+          } else {
+            rmSync(ctx.ownVerify, { force: true });
+          }
+        } catch (error) {
+          return fail("verify", "the verify state could not be kept", error instanceof Error ? error.message : String(error));
+        }
         return r.result;
       },
     ],

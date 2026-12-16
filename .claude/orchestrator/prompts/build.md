@@ -13,6 +13,10 @@ and the context. These rules hold for every pass.
   the story tests. When it contradicts the story, stop that part and return `spec-wrong`.
 - One commit per scenario (or per checklist item), message starting with `ST-NNN: `. Stage files by name – never
   `git add -A` or `git add .`.
+- Run only the tests you are working on (red → green) and the type check. Do not run `verify.ts`, the whole test
+  suite or the browser tests: the orchestrator runs them as a gate after every pass and sends you the failing part. A
+  checklist item that only says the suite, the type check or the gate is green: tick it and name it in `criteria` with
+  a `note` – the gate proves it.
 - `docs/stories/BACKLOG.md` and `DONE.md` are generated: a hook writes them again whenever you tick a box. Do not
   commit them, do not reset them, do not edit them – the orchestrator puts them back before it checks your work.
 - Tick every acceptance item in the story file (`- [x]`), the last one too, and change nothing else in the story

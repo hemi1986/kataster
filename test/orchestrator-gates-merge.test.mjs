@@ -24,6 +24,8 @@ const gates = (w, over = {}) =>
     timeoutMs: 60_000,
     logFile: join(p.scratch, "logs", `g-${(n += 1)}.log`),
     signal: new AbortController().signal,
+    reuse: false,
+    ownVerify: join(p.scratch, "own", `${w.id}.json`),
     ...over,
   });
 const names = (r) => r.results.map((g) => `${g.name}:${g.ok ? "ok" : "red"}`);

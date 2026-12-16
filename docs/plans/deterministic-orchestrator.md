@@ -1520,6 +1520,37 @@ Push auf den Default-Branch, nie `--force`.
 **Tests:** Konflikt gelöst; Konflikt bis `fix-rounds`; Push gegen ein lokales Bare-Repo; `gh` als Fake im `PATH`.
 **Abhängigkeiten:** T08b, T09.
 
+### T11b – the builder runs no gate; the gate reuses only its own run
+
+**Why.** In a real `kataster run` (OpenCode, story ST-211) the full suite ran far more often than needed. The builder ran
+`npm test`, `npm run typecheck` and `verify.ts` itself, on uncommitted code, so gate 5 (`verify.ts --reuse`) could not
+reuse that run ("the last run was on uncommitted code") and ran everything again: the builder's own runs plus two full
+gates of about 130 s each (the gate after the pass, the merge gate – which already reused when it could). Worse, gate 5
+trusted `.claude/state/last-verify.json` in the story's worktree, and the builder can write that file or run `verify.ts`
+itself: a green result could be faked or left over, and only the final check (no reuse) would catch it, after the stories
+are merged.
+
+**Goal.** The builder never runs the full suite; the gate after a builder pass always runs for real; the merge gate reuses
+only a run the orchestrator made itself.
+
+**Changes.**
+
+1. `prompts/build.md` – the builder runs only the tests it works on and the type check, never `verify.ts`, the whole suite
+   or the browser tests. A checklist item that only says the suite, the type check or the gate is green is ticked and named
+   in `criteria` with a `note`: the gate proves it.
+2. `gates.ts` – `GateContext` gets `reuse` (false after a builder pass, true at the merge) and `ownVerify` (a file in the
+   run's directory, `verify-<ID>.json`, which a builder cannot write). Gate 5 passes `--reuse` only when `reuse` is set
+   *and* `ownVerify` exists, and then copies it over the worktree's state file first, so a forged file is overwritten. After
+   every run the worktree's state file is copied to `ownVerify`, or `ownVerify` is removed when `verify.ts` left none. A
+   copy that fails is a red verify gate ("the verify state could not be kept"), never a throw. `runVerify` keeps its default
+   (`reuse` true): the check of the base and the final check do not go through `runGates`.
+3. `driver.ts` / `merge.ts` – the verifying step passes `reuse: false`, the merge passes `reuse: true`; both name
+   `store.path("verify-<ID>.json")`. `MergeContext` gets `ownVerify`.
+4. `hooks/protect-files.ts` – a Write/Edit/MultiEdit of `.claude/state/last-verify.json` is blocked: only `verify.ts` writes
+   it. The OpenCode plugin calls the same hook, so it needs no change.
+5. Tests: `orchestrator-gates-reuse.test.mjs` (the rule), `orchestrator-run-reuse.test.mjs` (a whole run with a forged state),
+   `protect-files.test.mjs`, `orchestrator-step.test.mjs` (the `build.md` rule).
+
 ### T12 – Fragen-Dokument und Antworten
 
 **Ziel:** Blockierte Stories sammeln ihre Fragen in einem Dokument, und `kataster run answers` macht damit weiter.
