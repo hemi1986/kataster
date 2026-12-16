@@ -621,6 +621,7 @@ const validReview = () => ({
     { severity: "blocker", fixNow: false, mergeBlocker: "security", area: "orders", file: "src/a.ts", line: null, finding: "f", source: "ADR-1", suggestion: "s" },
   ],
   questions: [question("product")],
+  interactions: [{ story: "ST-002", effect: "ST-002 must read the new status" }],
 });
 
 test("each schema accepts a complete example", () => {

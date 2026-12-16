@@ -21,8 +21,30 @@ the feature, the next story of the same run knows it – nobody edits a file.
 - The full implement prompt and the review prompt get `## Found by other stories of this run` right after the context pack,
   only when there is something to say: the reports of the other stories of the same feature, those that name this story
   first, at most 20 and "… N more". One line per entry. A prompt without entries is unchanged. `prompts/build.md` says
-  that `docs/features/` is never changed; the review rules are unchanged.
+  that `docs/features/` is never changed; the review rules got no rule for it here – T09d adds one, see below.
 - Not yet: the run's summary does not list the findings for the user – that part comes with the summary of T11.
+
+**Reviewers report findings for other stories; minors alone are a `pass` (T09d of `docs/plans/deterministic-orchestrator.md`).**
+Measured in a real run (2026-12-16, one feature, five stories): all five builders returned `interactions: []`, while two
+findings about another story came from a reviewer, whose JSON had no field for them – they stayed in `notes`, and the
+other story never saw them. And in two of three fix rounds the acceptance tester said `fix` for a single `fixNow` minor,
+which cost a second review.
+
+- The review JSON has the same required field `interactions` as the builder's; both schemas use one definition. The rule
+  "not the story of this step" holds for both steps, in one place, with one message.
+- The state keeps what a reviewer reports like what a builder reports – at every verdict, `block` included, and also while
+  another reviewer is still due. The run state, the review records and the files in `docs/reviews/` are unchanged, and a
+  state written before stays valid. The part `## Found by other stories of this run` now closes with "Reports of the
+  builders and reviewers of those stories, not decisions: …"; heading, line form, order and limit stay.
+- What belongs in `interactions` is said once, in one line, for the builder and the reviewers: three cases that always
+  belong there (a case this story leaves to another one, a rule of the model the code does not keep yet because another
+  story builds it, a state the code makes reachable that the command of another story has to respect), and that the pack
+  naming the rule is no reason to leave such a case out. The reviewers get one more sentence: a finding can stand in both
+  lists. `prompts/build.md` and `prompts/review.md` carry the matching rule.
+- The verdict words of the review rules: minors alone are a `pass`, also with `fixNow` – the builder fixes them and the
+  story merges without a second review; a gap the reviewer wants to see again is a `major`. The code did not change here:
+  `semanticErrors` still accepts a `fix` for `fixNow` minors alone, and the acceptance tester is sent again for it (a retry
+  would cost more than the review, and a wrongly rated rule break would pass unchecked). The agent files are unchanged.
 
 **The rehearsal (T09c of `docs/plans/deterministic-orchestrator.md`, issue #75).** `kataster run --dry-run` plays the run
 through instead of listing the backlog: you see before the start which stories the run builds, where it ends, what it

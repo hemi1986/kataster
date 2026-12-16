@@ -41,10 +41,10 @@ export type WorkOrder =
 
 export interface AnsweredQuestion { id: string; question: string; answer: string }
 
-/** What a builder found: its work means something for **another** story of the feature. */
+/** What a builder or a reviewer found: the work of this story means something for **another** story of the feature. */
 export interface Interaction { story: string; effect: string }
 
-/** An `Interaction` as another story of the run sees it: `from` is the story whose builder reported it. */
+/** An `Interaction` as another story of the run sees it: `from` is the story whose builder or reviewer reported it. */
 export interface SiblingFinding extends Interaction { from: string }
 
 export interface StoryRun {
@@ -75,7 +75,7 @@ export interface StoryRun {
   adrProposals: { title: string; why: string }[];
   /** The feature of the story (`featureOf`), null for a story without one; absent in a state written before T09b. */
   feature: string | null;
-  /** What this story's builder found about other stories of its feature; absent in a state written before T09b. */
+  /** What this story's builder and reviewers found about other stories of its feature; absent in a state written before T09b. */
   interactions: Interaction[];
   /** Minors without `fixNow`, unproven criteria, warnings – for the PR. */
   notes: string[];
@@ -251,6 +251,8 @@ export interface ReviewOutput {
     suggestion: string;
   }[];
   questions: StepQuestion[];
+  /** What the work of this story means for another story of the feature; empty when nothing. */
+  interactions: Interaction[];
 }
 
 /** A finding with the ID the orchestrator gives it: `CR-1`, `AT-1`, consecutive per story. */
