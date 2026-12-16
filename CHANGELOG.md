@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 – 2026-12-16
+
+A minor release: the feature spec, and the first version of `kataster run`.
+
+- **Feature spec.** `/feature` writes one short file per feature with the interactions between its stories, and one closing
+  story with the criteria of the whole feature. Each builder sees the part that concerns its story.
+- **`kataster run`, an early version.** Code instead of a model steers the run: OpenCode only, one story at a time, reviews in
+  every lane, the result on a local integration branch. Not there yet: Claude Code as the harness, push and pull request,
+  `resume`, answers to open questions, parallel stories. `/marathon` is unchanged and stays the way to run several stories.
+
+**Upgrade.** Nothing turns red: a feature without a spec is a warning at most, and the `orchestrator` block and
+`adr.editorialHeading` are optional.
 
 **Candidates, skills and docs for the feature spec (F4 of `docs/plans/feature-spec.md`), with four follow-ups to F3.**
 
@@ -16,6 +27,9 @@
   names `feature-check` beside `domain`. README, `guide/concepts.md`, `AGENTS.md`, `templates/docs/workflow.md` and
   `templates/docs/stories/README.md` describe the spec; `kataster lint-story --help` says it takes a spec file. The skills say
   that a warning on the spec blocks the next status change, and that a closing story has `## Task` in place of `## Story`.
+- A first real `/feature` run (five stories) wrote a spec that passed the linter, but dropped three candidate pairs without a
+  word. `/feature` now notes why a pair inside the feature is no interaction, and `/review-stories` shows it before the
+  approval.
 - Follow-ups to F3: the comment on `featureStories` and the F3 entry no longer say that `q` uses it (`featureView` in
   `query.ts` builds the same shape from the story rows); the pack leaves out an empty goal or an empty limit with its label
   and blank lines; `q feature` is tested with a superseded and an open closing story; `q feature <slug>` is in the README

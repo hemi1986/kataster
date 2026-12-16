@@ -60,7 +60,9 @@ agent does not approve on their behalf.
    the ones it refused.
 7. **The user approves** – for a feature with a spec, show first what the user is approving besides the stories:
    `node .claude/skills/domain-model/scripts/q.ts feature <slug>` (goal, limit, interactions with the story that builds each)
-   and the scenarios of the closing story, which are the criteria of the whole feature. Then present one short table (ID,
+   and the scenarios of the closing story, which are the criteria of the whole feature. Name the pairs inside the feature that
+   `node .claude/skills/user-stories/scripts/interactions.ts <slug>` lists without `(noted)`, each with the reason it is no
+   interaction: a pair is never dropped in silence. Then present one short table (ID,
    title, type, risk and the lane it gives, command/aggregate, scenario count, warnings) and ask for approval **once**;
    the approval is also the approval of the lanes. For a feature, `story-status.ts --feature <slug> ready --check` prints
    the stories that wait with their lanes and changes nothing. On approval:
