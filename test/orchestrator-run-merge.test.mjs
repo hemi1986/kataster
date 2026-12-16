@@ -8,27 +8,8 @@ import { commit, failure, implemented, ok } from "./fixtures/orchestrator/fake-h
 import { BRANCH, RUN, builds, launch, project, sh, subjects } from "./fixtures/orchestrator/project.mjs";
 
 // --------------------------------------------------------------------------
-// The merge: conflict, a dirty integration worktree, order of dependent stories
+// The merge: a branch that is behind, a dirty integration worktree, order of dependent stories (a conflict: orchestrator-run-conflict*.test.mjs)
 // --------------------------------------------------------------------------
-test("a conflict with the integration branch blocks the story with step-failed and leaves its branch as it was", async () => {
-  const p = project();
-  let integration = "";
-  const r = await launch(p, [(request) => {
-    integration = openStore(p.dir, RUN).read().integrationWorktree;
-    commit(integration, "src/shared.ts", "export const shared = 'integration';\n", "integration moves on");
-    return builds({}, { extra: [["src/shared.ts", "export const shared = 'story';\n"]] })(request);
-  }]);
-  const story = r.state.stories["ST-001"];
-  assert.equal(story.phase, "blocked");
-  assert.equal(story.blocked.kind, "step-failed");
-  assert.match(story.blocked.detail, /merge conflict with marathon\/2026-12-15 in: src\/shared\.ts/);
-  const where = join(p.worktrees, "st-001");
-  assert.equal(sh(where, "status", "--porcelain"), "", "the aborted rebase left a clean tree");
-  assert.equal(sh(where, "branch", "--show-current"), "st-001-extract-helper");
-  assert.ok(!existsSync(join(where, ".git", "rebase-merge")));
-  assert.equal(subjects(p.dir, BRANCH)[0], "integration moves on");
-});
-
 test("a story branch that is behind the integration branch is rebased, gated again and merged", async () => {
   const p = project();
   const r = await launch(p, [(request) => {

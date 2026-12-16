@@ -98,7 +98,7 @@ test("probe.ts backlog names the feature of each story (null without one)", () =
 // --------------------------------------------------------------------------
 const storyOf = (id, feature, interactions, phase = "implementing") => ({ ...implementing({ id, feature }), phase, interactions });
 
-test("siblingFindings: the other stories of the same feature, in any phase – those naming this story first, then the rest", () => {
+test("siblingFindings: the other stories of the same feature, whatever their own phase – those naming this story first, then the rest", () => {
   const stories = {
     "ST-040": storyOf("ST-040", "checkout", [x("ST-043", "to a third story"), x("ST-044", "first about 44")], "done"),
     "ST-041": storyOf("ST-041", "checkout", [x("ST-044", "its own finding")]),
@@ -116,6 +116,23 @@ test("siblingFindings: the other stories of the same feature, in any phase – t
   ]);
   assert.deepEqual(siblingFindings({ stories }, stories["ST-042"]), [], "a story of another feature sees nothing of checkout");
   assert.deepEqual(siblingFindings({ stories }, stories["ST-043"]), [], "a story without a feature sees nothing");
+});
+
+test("siblingFindings: a finding about another story that is done in this run is left out; one about the story itself stays", () => {
+  const stories = {
+    "ST-040": storyOf("ST-040", "checkout", [x("ST-041", "about 41, done"), x("ST-043", "about 43, done"), x("ST-044", "about 44"), x("ST-046", "about 46, not in the run")]),
+    "ST-041": storyOf("ST-041", "checkout", [], "done"),
+    "ST-043": storyOf("ST-043", "checkout", [], "done"),
+    "ST-044": storyOf("ST-044", "checkout", [], "planned"),
+    "ST-045": storyOf("ST-045", "checkout", [x("ST-043", "about 43 again")], "blocked"),
+  };
+  assert.deepEqual(siblingFindings({ stories }, stories["ST-044"]).map((f) => [f.from, f.story]), [["ST-040", "ST-044"], ["ST-040", "ST-046"]]);
+  // A story that is done itself would still read what names it – and the state keeps what the prompt leaves out.
+  assert.deepEqual(siblingFindings({ stories }, stories["ST-041"]).map((f) => [f.from, f.story]), [["ST-040", "ST-041"], ["ST-040", "ST-044"], ["ST-040", "ST-046"]]);
+  assert.equal(stories["ST-040"].interactions.length, 4);
+  // Nothing is left: no section in the prompt.
+  const lone = { "ST-040": storyOf("ST-040", "checkout", [x("ST-041", "about 41, done")]), "ST-041": storyOf("ST-041", "checkout", [], "done"), "ST-042": storyOf("ST-042", "checkout", [], "planned") };
+  assert.equal(siblingsPart(siblingFindings({ stories: lone }, lone["ST-042"])), "");
 });
 
 // --------------------------------------------------------------------------

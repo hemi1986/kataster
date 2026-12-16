@@ -580,7 +580,7 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
 `kataster run` is the marathon without a model steering it: a program in your terminal picks the stories, makes a
 worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
 Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
-it is built in tasks, and this is what runs today (T01–T10, apart from what is named below):
+it is built in tasks, and this is what runs today (T01–T11, apart from what is named below):
 
 ```bash
 kataster run --check                # the checks before a run, no model call
@@ -604,7 +604,7 @@ kataster run status [--json]        # the latest run: story, phase, rounds, time
   `.claude/settings.local.json` is not in a worktree, so it does not count, and `.claude/settings.json` must be committed:
   the worktrees see the committed state. Worth adding as well, but not required – `--check` does not test it: `Bash(mkdir *)`.
   `dontAsk` refuses `mkdir -p` without it (measured), and in one trial the builder gave up on that. Writing a file through the
-  shell (`cat > file <<EOF`) is refused too; the builder then uses the Write tool, which needs no rule of its own. A step loads
+  shell (`cat > file <<EOF`) is refused too; the builder then uses the Write tool, which `Edit(/**)` covers – the rule for edits applies to Write as well, so it needs no rule beyond that one. A step loads
   no MCP server of yours except the `.mcp.json` of the repository. The adapter never writes a permission or a setting. `orchestrator.claude.permissionMode` is `dontAsk` (default) or `acceptEdits`;
   `orchestrator.limits.budgetUsd` is enforced per call by `--max-budget-usd`, with what is left of it.
 - **Every lane.** A story goes from `ready` to `done` on the integration branch `marathon/<date>`: worktree, builder
@@ -639,8 +639,26 @@ kataster run status [--json]        # the latest run: story, phase, rounds, time
   finishes such a story with `/implement`. Nothing guesses from the words of an item: an unmarked one is not found.
 - **The flaky log** (`docs/stories/metrics/flaky.jsonl`) is written by the orchestrator on the integration branch, with
   `ST-NNN: done`; it is never on a story branch, so it cannot hold a worktree or make a rebase conflict.
-- **Nothing is pushed yet.** The run ends on the local integration branch; pushing it and the pull request come with T11.
-  A merge conflict blocks the story (`step-failed`); the conflict round is T11 as well.
+- **A conflict is a round of its own.** Before a story is merged its branch is brought up to date with the integration
+  branch. If the rebase stops on a conflict, it is aborted and the same update is tried as a merge
+  (`git merge --no-commit --no-ff`): that merge names the files that really conflict, and where it runs clean – a change the
+  branch reverts itself breaks only a rebase – the orchestrator commits it and goes on to the gates, no builder involved.
+  Otherwise the builder resumes in the worktree with the conflict standing, resolves it, stages the files by name and
+  finishes with `git commit --no-edit`; the gates then refuse a merge that is not finished (`committed` is red, the
+  open files are named) and committed conflict markers. A story whose branch holds a merge commit is updated by merge from then on, never rebased again. A conflict counts as a fix round; when the rounds are used up the story is blocked, the merge
+  is aborted and the worktree stays.
+- **The finish.** When the run ends with at least one merged story and a green base, `kataster run` checks the
+  integration branch once more (`verify.ts` without `--reuse`, log `final-verify.log`), writes `summary.md` next to
+  `run.json` (merged and blocked stories, open questions, decisions made with a default, interactions found, minors,
+  flaky tests, time, tokens and cost per story and step; paths and secrets are redacted, `@name` and `#12` are defused),
+  pushes `marathon/<date>` with `git push -u origin` (never `--force`, never the default branch) and opens a pull request
+  with `gh` – or edits the open one of the branch – whose text is the summary (cut at 60 000 characters; the file stays
+  whole). The pull request is never merged. A red final check does not stop the run: the status is still *finished*,
+  the pull request is a **draft**, and the first line of the summary says so. Without a remote `origin`
+  nothing is pushed and no pull request is opened – one line in the summary and in the terminal, no error. `--no-push`
+  (or `orchestrator.finish.push: false`) keeps the run local; `orchestrator.finish.pullRequest: false` or a `review.pullRequest`
+  other than `gh` pushes without a pull request. What the run decided at its start is kept in `run.json`. A failing push or
+  `gh` stops the run (`finish-failed`, exit 3); the stories stay done. The integration worktree stays.
 - **Your checkout is never switched.** The worktrees live next to the repository (`../.<repo>-worktrees/<run>/`), the
   main checkout keeps its branch, index and files. A blocked story keeps its worktree and branch for you to look at.
 - **It refuses to run inside a Claude Code or OpenCode session**, and is in no `ALLOW` list: it commits and merges, so

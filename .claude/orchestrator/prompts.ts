@@ -159,7 +159,7 @@ export function detailPart(order: WorkOrder): string {
     case "conflict":
       return section(
         "Merge conflict",
-        `\`git merge\` of the integration branch stopped with conflicts; the markers are in the working tree:\n\n${order.files.map((f) => `- ${f}`).join("\n")}\n\nResolve every marker so that the intent of both sides survives, run the tests, stage the files by name and finish the merge with a commit.`,
+        `\`git merge\` of the integration branch stopped with conflicts; the merge is under way in this working tree and the markers are in these files:\n\n${order.files.map((f) => `- ${f}`).join("\n")}\n\nResolve every marker so that the intent of both sides survives, run the tests, stage the files by name and finish the merge with \`git commit --no-edit\`. Do not abort the merge. The rule that a commit message starts with the story ID does not apply to this one commit: \`--no-edit\` keeps the message git made.`,
       );
     case "answers": {
       const blocks = order.answers.map((a: AnsweredQuestion) => `### ${a.id} – ${a.question}\n\nAnswer: ${a.answer}`);

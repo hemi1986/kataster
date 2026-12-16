@@ -483,7 +483,9 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
       afterReview();
       if (crashes >= 2) return failed("step-failed", `${failure}: ${reply.detail}`);
       session = null;
-      if (isImplement) order = { kind: "resume" };
+      // A conflict stays one, in a new session with the full prompt: the files and what to do with them are in its detail,
+      // and a resume would leave the builder without both. The other orders become a resume (T13 changes them).
+      if (isImplement && order.kind !== "conflict") order = { kind: "resume" };
       const again = build(true);
       if (!again.ok) return failed("step-failed", again.detail);
       prompt = again.prompt;
