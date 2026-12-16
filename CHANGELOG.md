@@ -4,6 +4,19 @@
 
 Over 0.15.0.
 
+**Simulation and property tests, and three questions for the architecture (I2 of `docs/plans/issue-feedback.md`, #75).** A
+simulation found the hang that no single test found; the skills now say when to write one.
+
+- New `tdd/simulation.md`, read when a story is a process over many steps or a rule of the form "whatever happens, X holds":
+  property tests against an invariant of `events.yaml`, a seeded simulation that also checks the process ends, replayable
+  seeds in the suite, a found failure as an ordinary example test. It names no library; a new one is the user's decision.
+  `tdd/SKILL.md` points to it.
+- The `architect` skill has a section *Ask what keeps it testable and affordable* (replayable core, checked module
+  boundaries, time and cost of the checks); `/bootstrap` asks the three questions in *Shape*. An answer that passes the ADR
+  criteria becomes an ADR, every other one a line in `docs/engineering/conventions.md`.
+- The seam catalog of `templates/conventions.md` has a row *Process over many steps* (simulation). A scenario of a closing
+  story may be proven by a simulation (`user-stories`). No new gate: existing projects get the file with `upgrade`.
+
 **Fixed: `kataster run` refused to start after a cold start of OpenCode.** The first `opencode serve` after hours can take
 over 30 seconds to answer (measured with 2.5.1), and the checks before a run ended with "does not list its agents: …
 timeout". They now ask again for up to two minutes while the server runs, and the server has 90 instead of 30 seconds to

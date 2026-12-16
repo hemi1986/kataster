@@ -118,7 +118,7 @@ stories, bugs and chores have none.
   same aggregate). It finds candidates, not every interaction.
 - The **closing story** (`type: feature-check`, `feature` set) holds the criteria of the whole feature: a `## Task`
   section in place of `## Story`, 1 to 4 scenarios, no checklist, no `aggregate`, `command` or `events`. Its tests
-  are titled `ST-NNN: <scenario>`; a skipped test does not count. Where a scenario is red it fixes the code as far as the
+  are titled `ST-NNN: <scenario>`; a skipped test does not count. A simulation may prove a scenario (`tdd/simulation.md`); its test carries the scenario's title like any other. Where a scenario is red it fixes the code as far as the
   documented rules say what is right; else it is `blocked`.
 - The user approves the spec with the stories. It is final when the closing story is `done`; a later change is a new feature.
 

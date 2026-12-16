@@ -68,4 +68,5 @@ Which seam each kind of code is tested at. `/implement` only stops for the user 
 | Pure domain rule | the rule's public function | unit | – |
 | Command | the command through its public interface | integration | – |
 | Read model | the query | integration | – |
+| Process over many steps | the commands through their public interface, seeded | simulation | – |
 | Page, form, flow | the browser | e2e | – |
