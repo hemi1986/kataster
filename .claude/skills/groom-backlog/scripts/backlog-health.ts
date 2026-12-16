@@ -62,6 +62,12 @@ const find = (id: string, msg: string): void => void findings.push(`${id}: ${msg
 const PRIORITY_RANK: Record<string, number> = { must: 0, should: 1, could: 2, wont: 3 };
 const rank = (s: d.Story): number => PRIORITY_RANK[str(s, "priority")] ?? 9;
 
+/** The dependencies of a story by ID – a closing story also depends on its whole feature. */
+const depsOf = (id: string): string[] => {
+  const s = byId.get(id);
+  return s ? d.dependenciesOf(s, byId) : [];
+};
+
 /** The cycle through `id`, as a list of IDs, or null. Depth-first over depends_on. */
 function cycleThrough(id: string): string[] | null {
   const seen = new Map<string, number>();
@@ -71,7 +77,7 @@ function cycleThrough(id: string): string[] | null {
     if (at !== undefined) return at >= 0 ? [...stack.slice(at), current] : null;
     seen.set(current, stack.length);
     stack.push(current);
-    for (const next of arr(byId.get(current) ?? ({ meta: {} } as d.Story), "depends_on")) {
+    for (const next of depsOf(current)) {
       const found = walk(next);
       if (found) return found;
     }
@@ -94,7 +100,7 @@ for (const s of scope) {
 
 for (const s of scope) {
   const id = d.storyId(s);
-  for (const dep of arr(s, "depends_on")) {
+  for (const dep of d.dependenciesOf(s, byId)) {
     const target = byId.get(dep);
     if (!target) {
       find(id, `depends on ${dep}, which does not exist`);
@@ -124,7 +130,7 @@ function chainDepth(id: string, seen = new Set<string>()): number {
   seen.add(id);
   const s = byId.get(id);
   if (!s || str(s, "status") === "done") return 0;
-  const deps = arr(s, "depends_on").filter((dep) => str(byId.get(dep) ?? ({ meta: {} } as d.Story), "status") !== "done");
+  const deps = depsOf(id).filter((dep) => str(byId.get(dep) ?? ({ meta: {} } as d.Story), "status") !== "done");
   return deps.length ? 1 + Math.max(...deps.map((dep) => chainDepth(dep, seen))) : 0;
 }
 

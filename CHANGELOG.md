@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+**The type `feature-check` (F1 of `docs/plans/feature-spec.md`).**
+
+- A closing story, `type: feature-check`, holds the criteria of a whole feature as 1 to 4 Gherkin scenarios. It needs `feature`
+  and a `## Task`; a checklist item, `aggregate`, `command` and `events` are errors; more than four scenarios is a warning in
+  `draft` and an error in `review` and `ready-for-human-review`. The lane is always `full`, so `planBatch` never batches it.
+- Its dependencies are derived: `dependenciesOf` (`lib/discovery.ts`) adds every other story of the feature that is not
+  `superseded`. The closing story cannot go to `in-progress` or `done` while one is open (the message names them), a story
+  added later holds it back without an edit, and a story that depends on it is a cycle. The same function serves the cycle
+  check, the backlog order, `backlog-health.ts` and the context pack. `BACKLOG.md` shows `all of <slug>` in *Depends on*. The
+  tracker gets only the written `depends_on`.
+- `hasScenarios` ("its scenarios need tests") joins `isDomain` ("a story on the domain model"): `buildErrors`,
+  `check-scenarios.ts`, the metrics weight, the *Test titles* block of the context pack and gate `criteria` use it.
+- `testTitles()` marks a skipped test (`it.skip`, `test.todo`, `test.fixme`, `xit`, `xtest`, `xdescribe`). A closing story's
+  scenario with only a skipped test has no test; `check-scenarios.ts` and the `done` refusal say "(only a skipped test)". A
+  domain story counts a skipped test as before. A skipped surrounding `describe` is not seen.
+
 **The heading of the ADR log in the artifact language (I1 of `docs/plans/issue-feedback.md`, #76).**
 
 - An optional key `adr.editorialHeading` in `.claude/project.json` names the heading of the log of editorial changes in an accepted

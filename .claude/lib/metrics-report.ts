@@ -82,7 +82,7 @@ function storyInfos(): Map<string, StoryInfo> {
   for (const s of d.loadStories().parsed) {
     const id = d.storyId(s);
     if (!id) continue;
-    const weight = d.isDomain(s.meta) ? d.scenarioTitlesIn(s.body).length : e.checklist(s).length;
+    const weight = d.hasScenarios(s.meta) ? d.scenarioTitlesIn(s.body).length : e.checklist(s).length;
     out.set(id, {
       id,
       title: String(s.meta.title ?? ""),

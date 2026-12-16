@@ -7,7 +7,7 @@
   "properties": {
     "id": { "type": "string", "pattern": "^ST-[0-9]{3,}$" },
     "title": { "type": "string", "minLength": 5, "maxLength": 120 },
-    "type": { "enum": ["domain", "chore", "task", "tech-task", "spike", "story"] },
+    "type": { "enum": ["domain", "chore", "task", "tech-task", "spike", "story", "feature-check"] },
     "context": { "type": "string", "pattern": "^BC-[A-Za-z0-9]+$" },
     "aggregate": { "type": "string", "pattern": "^AGG-[A-Za-z0-9]+$" },
     "command": { "type": "string", "pattern": "^CMD-[A-Za-z0-9]+$" },

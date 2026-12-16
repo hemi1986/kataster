@@ -51,14 +51,14 @@ out.push("## Lane", "", `\`${describeLane(storyLane(story.meta))}\``, "");
 
 // Story
 out.push("## Story file", "", `\`${d.rel(story.path)}\``, "", "````markdown", storyText.trimEnd(), "````", "");
-if (d.isDomain(story.meta)) {
+if (d.hasScenarios(story.meta)) {
   out.push("## Test titles (exact)", "", "Every scenario gets one test with exactly this title:", "");
   for (const sc of e.scenarioTitles(story)) out.push(`- \`${e.testTitle(id, sc)}\``);
   out.push("");
 } else {
   out.push("## Acceptance checklist", "", "Tick each item (`- [x]`) in the story file when it is done.", "");
 }
-const deps = list(story.meta.depends_on);
+const deps = d.dependenciesOf(story, stories);
 if (deps.length) {
   out.push("## Dependencies", "");
   for (const dep of deps) {
