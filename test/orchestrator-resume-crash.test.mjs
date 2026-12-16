@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { copyOfProject, driverProcess, endState, stateOf, subjectsOf, uncut } from "./fixtures/orchestrator/killed.mjs";
+import { git } from "../.claude/orchestrator/git.ts";
 import { hook } from "./fixtures/orchestrator/remote.mjs";
 import { BRANCH, sh } from "./fixtures/orchestrator/project.mjs";
 
@@ -69,6 +71,19 @@ describe("a cut inside the merge", { concurrency: true }, () => {
     const state = stateOf(p);
     assert.equal(state.stories["ST-001"].phase, "done", JSON.stringify(state.stories["ST-001"]));
     assert.equal(subjectsOf(p).filter((s) => s === "ST-001: done").length, 1);
+    assert.equal(sh(p.dir, "show", `${BRANCH}:src/shared.ts`), "export const shared = 'both';");
+  });
+
+  test("a rebase that stands in a story in `merging` is aborted before the story is merged", async () => {
+    const p = copyOfProject();
+    const cut = await driverProcess(p, { mode: "run", conflict: true, kill: { log: { type: "event", event: "reviewed", phase: "merging" } } });
+    assert.ok(cut.killed, JSON.stringify(cut));
+    const worktree = join(p.worktrees, "st-001");
+    assert.equal(git(worktree, ["rebase", BRANCH]).ok, false, "the rebase stops on the conflict");
+    assert.ok(existsSync(resolve(worktree, sh(worktree, "rev-parse", "--git-path", "rebase-merge"))));
+    const resumed = await driverProcess(p, { mode: "resume", conflict: true });
+    assert.ok(resumed.out?.ok, JSON.stringify(resumed));
+    assert.equal(stateOf(p).stories["ST-001"].phase, "done", JSON.stringify(stateOf(p).stories["ST-001"]));
     assert.equal(sh(p.dir, "show", `${BRANCH}:src/shared.ts`), "export const shared = 'both';");
   });
 });
