@@ -164,6 +164,13 @@ function retryAfter(value: unknown): number | null {
   return Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : null;
 }
 
+/**
+ * Error types of a provider that is down for now. Measured with 2.5.1: an outage of the console is `provider.internal`
+ * without a `status` (the 503 stands only in the response body), a broken stream is `provider.internal` with status 200.
+ * The text is no sign: a refused request (400) can carry `server_error` in its body too.
+ */
+const UNAVAILABLE_TYPES: readonly string[] = ["provider.internal", "provider.transport", "provider.timeout"];
+
 /** What the error of a failed message makes of the step. */
 export function classifyError(error: Json): { failure: FailureKind; detail: string; retryAfterMs: number | null } {
   const type = str(error.type);
@@ -171,12 +178,13 @@ export function classifyError(error: Json): { failure: FailureKind; detail: stri
   const message = str(error.message) || type || "the model call failed";
   const detail = clipText(type ? `${type}: ${message}` : message);
   if (type === "provider.auth" || status === 401 || status === 403) return { failure: "auth", detail, retryAfterMs: null };
-  if (status === 429) {
-    const headers = asObject(asObject(error.response).headers);
-    const header = Object.entries(headers).find(([k]) => k.toLowerCase() === "retry-after")?.[1];
-    return { failure: "rate-limit", detail, retryAfterMs: retryAfter(header) };
-  }
+  const headers = asObject(asObject(error.response).headers);
+  const header = Object.entries(headers).find(([k]) => k.toLowerCase() === "retry-after")?.[1];
+  if (status === 429) return { failure: "rate-limit", detail, retryAfterMs: retryAfter(header) };
   if (type === "aborted") return { failure: "aborted", detail, retryAfterMs: null };
+  if (status >= 500 || (UNAVAILABLE_TYPES.includes(type) && status < 400)) {
+    return { failure: "unavailable", detail, retryAfterMs: retryAfter(header) };
+  }
   return { failure: "crash", detail, retryAfterMs: null };
 }
 
@@ -371,20 +379,31 @@ export function createOpenCodeAdapter(options: OpenCodeOptions = {}): HarnessAda
     session: string | null, failure: FailureKind, detail: string, usage: StepUsage = ZERO, retryAfterMs: number | null = null,
   ): StepReply => ({ ok: false, session, failure, detail, retryAfterMs, usage });
 
-  /** A call that did not succeed, as the failure it means for a step. */
-  const callFailure = (session: string | null, what: string, a: Answer, usage: StepUsage = ZERO): StepReply => {
+  /**
+   * A call that did not succeed, as the failure it means for a step. `prompted`: the session has the prompt of this step
+   * – only then does an `unavailable` name it.
+   */
+  const callFailure = async (session: string | null, what: string, a: Answer, prompted = false): Promise<StepReply> => {
     const tag = str(asObject(a.body)._tag);
     if (a.status === 404 && session !== null && tag !== "PermissionNotFoundError") {
-      return failed(session, "session-not-found", `${what}: ${errorText(a)}`, usage);
+      return failed(session, "session-not-found", `${what}: ${errorText(a)}`);
     }
     if (a.status === 429) {
-      return failed(session, "rate-limit", `${what}: ${errorText(a)}`, usage, retryAfter(a.headers?.get("retry-after")));
+      return failed(session, "rate-limit", `${what}: ${errorText(a)}`, ZERO, retryAfter(a.headers?.get("retry-after")));
     }
     if (a.status === 0) {
-      const gone = server && (server.proc.exitCode !== null || server.proc.signalCode !== null);
-      return failed(session, "crash", `${what}: ${gone ? `the opencode server ended (${server?.tail() || "no output"})` : errorText(a)}`, usage);
+      // A lost connection is often the first sign of a server that just ended: its exit arrives a moment later.
+      if (server) await Promise.race([server.exited, sleep(500)]);
+      // Waiting brings no server back that ended, so that stays a crash.
+      if (!server || server.proc.exitCode !== null || server.proc.signalCode !== null) {
+        return failed(session, "crash", `${what}: the opencode server ended (${server?.tail() || "no output"})`);
+      }
+      return failed(prompted ? session : null, "unavailable", `${what}: ${errorText(a)}`);
     }
-    return failed(session, "crash", `${what}: ${errorText(a)} (HTTP ${a.status})`, usage);
+    if (a.status >= 500) {
+      return failed(prompted ? session : null, "unavailable", `${what}: ${errorText(a)} (HTTP ${a.status})`, ZERO, retryAfter(a.headers?.get("retry-after")));
+    }
+    return failed(session, "crash", `${what}: ${errorText(a)} (HTTP ${a.status})`);
   };
 
   /** All assistant messages since `sentAt`, newest first, across pages. */
@@ -460,7 +479,12 @@ export function createOpenCodeAdapter(options: OpenCodeOptions = {}): HarnessAda
       Math.max(1000, deadline - sentAt), request.signal,
     );
     if (request.signal.aborted) { await interrupt(srv, session); return failed(session, "aborted", "the run was stopped"); }
-    if (!ok(prompt)) return callFailure(session, "send prompt", prompt);
+    if (!ok(prompt)) {
+      // The answer may be lost and the prompt not: nothing of it may run on beside the next attempt.
+      if (prompt.status === 0) await interrupt(srv, session);
+      if (Date.now() >= deadline) return failed(session, "timeout", `send prompt: ${errorText(prompt)}`);
+      return callFailure(session, "send prompt", prompt);
+    }
 
     const denials: string[] = [];
     const answered = new Set<string>();
@@ -492,14 +516,18 @@ export function createOpenCodeAdapter(options: OpenCodeOptions = {}): HarnessAda
         }
       }
       const looked = await call(srv, "GET", `/api/session/${session}`, undefined, settings.requestTimeoutMs);
-      if (!ok(looked)) return callFailure(session, "read session", looked);
+      if (!ok(looked)) {
+        await interrupt(srv, session);
+        await settle(srv, session, sentAt);
+        return callFailure(session, "read session", looked, true);
+      }
       state = asObject(data(looked));
       if (finished(state, sentAt)) break;
       await sleep(settings.pollMs, request.signal);
     }
 
     const read = await messagesSince(srv, session, sentAt);
-    if (!Array.isArray(read)) return callFailure(session, "read messages", read);
+    if (!Array.isArray(read)) return callFailure(session, "read messages", read, true);
     const usage = sumUsage(read, sentAt);
     const outcome = str(state.outcome);
 

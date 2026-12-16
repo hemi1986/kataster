@@ -98,7 +98,7 @@ export const checkout = (dir) => ({
 });
 
 /** Starts a run like `main.ts` does and drives it with the fake harness – or with `adapter`, a real one on a fake program. */
-export async function launch(p, script, { only = null, signal = new AbortController().signal, overrides, adapter: given, onSay } = {}) {
+export async function launch(p, script, { only = null, signal = new AbortController().signal, overrides, adapter: given, onSay, sleep } = {}) {
   const started = startRun({ root: p.dir, config: p.config, profile: p.profile, now: NOW, only, overrides });
   assert.ok(started.ok, started.detail);
   const store = openStore(p.dir, started.state.run);
@@ -106,7 +106,7 @@ export async function launch(p, script, { only = null, signal = new AbortControl
   const adapter = given ?? createFakeHarness(script);
   const lines = [];
   let t = NOW.getTime();
-  const result = await drive(started.state, { adapter, store, config: p.config, root: p.dir, now: () => new Date((t += 1000)), signal, say: (l) => {
+  const result = await drive(started.state, { adapter, store, config: p.config, root: p.dir, now: () => new Date((t += 1000)), signal, sleep, say: (l) => {
     lines.push(l);
     onSay?.(l);
   } });

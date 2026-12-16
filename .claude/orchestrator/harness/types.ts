@@ -32,7 +32,11 @@ export interface StepRequest {
 
 export interface StepUsage { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null }
 
-export type FailureKind = "auth" | "rate-limit" | "timeout" | "aborted" | "session-not-found" | "budget" | "crash";
+/**
+ * `unavailable`: the provider or the way to it is down for now (5xx, a lost connection) – nothing the story did. The
+ * step waits and goes on. Its reply names a `session` only when the prompt reached it; null means: send it again.
+ */
+export type FailureKind = "auth" | "rate-limit" | "unavailable" | "timeout" | "aborted" | "session-not-found" | "budget" | "crash";
 
 export type StepReply =
   | { ok: true; session: string; output: unknown; text: string; usage: StepUsage; denials: string[] }

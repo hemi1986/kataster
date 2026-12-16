@@ -192,6 +192,7 @@ export function classifyError(result: Json, limit: Json | null, nowMs: number): 
   if (limit?.status === "rejected") return { failure: "rate-limit", detail, retryAfterMs: limitWaitMs(limit, nowMs) };
   if (status === 401 || status === 403) return { failure: "auth", detail, retryAfterMs: null };
   if (status === 429 || status === 529) return { failure: "rate-limit", detail, retryAfterMs: null };
+  if (status !== null && status >= 500) return { failure: "unavailable", detail, retryAfterMs: null };
   return { failure: "crash", detail, retryAfterMs: null };
 }
 

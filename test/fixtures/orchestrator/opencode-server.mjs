@@ -8,6 +8,7 @@
 //   agentsAfterMs: the project's agents show in GET /api/agent only this long after the first request (2.4.1 answers `[]`
 //   to the first one and lists them ~3 s later); the built-in `build` agent is there at once.
 //   agentsSilentMs: GET /api/agent gets no answer at all this long after the first request (a cold start, 2.5.1).
+//   createStatus: POST /api/session answers the first request with this status.
 //   step: { delayMs?, hang?, permissions?: [{ action, resource }], messages?: [message], outcome?, error?, promptStatus?,
 //           promptHeaders? }
 //   message: { text?, tokens?: {input,output,reasoning,cacheRead,cacheWrite}, cost?, error? }
@@ -121,6 +122,11 @@ const server = createServer((req, res) => {
       return json(res, 200, { location: { directory: process.cwd() }, data: loaded ? agents.map((id) => ({ id, mode: "subagent" })) : [] });
     }
     if (req.method === "POST" && url.pathname === "/api/session") {
+      if (scenario.createStatus) {
+        const status = scenario.createStatus;
+        scenario.createStatus = null;
+        return json(res, status, { message: "not now" });
+      }
       const id = `ses_fake${++counter}`;
       sessions.set(id, {
         id, agent: body?.agent, model: body?.model, location: body?.location, permissions: [], messages: [],

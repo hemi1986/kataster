@@ -150,12 +150,40 @@ test("a 429 is `rate-limit` and carries the wait the provider named", async () =
   });
 });
 
-test("a 429 on the prompt itself is `rate-limit` too; any other error is `crash`", async () => {
-  await withServer({ steps: [{ promptStatus: 429 }, { promptStatus: 500 }, { messages: [{ error: { type: "provider.unknown", message: "boom", status: 500 } }], outcome: "failed" }] }, async (a, { dir }) => {
+// What OpenCode 2.5.1 kept of an outage on 2026-12-16: no `status` beside the type, the 503 only in the body.
+const OUTAGE = {
+  type: "provider.internal", message: "server_error: Account authentication is unavailable",
+  response: { body: '{"type":"error","sequence_number":0,"status":503,"code":"server_error","message":"Account authentication is unavailable"}' },
+};
+
+test("a provider that is down is `unavailable` and names the session that can go on", async () => {
+  await withServer({ steps: [{ messages: [{ error: OUTAGE, tokens: { input: 7 } }], outcome: "failed" }] }, async (a, { dir }) => {
+    const r = await a.run(request(dir));
+    assert.equal(r.failure, "unavailable");
+    assert.match(r.detail, /provider\.internal: server_error: Account authentication is unavailable/);
+    assert.match(r.session, /^ses_fake/);
+    assert.equal(r.retryAfterMs, null);
+    assert.equal(r.usage.input, 7);
+  });
+});
+
+test("a call that fails before the prompt is there is `unavailable` without a session: the prompt has to be sent again", async () => {
+  await withServer({ createStatus: 503, steps: [{ promptStatus: 500 }] }, async (a, { dir }) => {
+    const create = await a.run(request(dir));
+    assert.deepEqual([create.failure, create.session], ["unavailable", null]);
+    assert.match(create.detail, /create session: not now \(HTTP 503\)/);
+    const prompt = await a.run(request(dir));
+    assert.deepEqual([prompt.failure, prompt.session], ["unavailable", null]);
+    assert.match(prompt.detail, /HTTP 500/);
+  });
+});
+
+test("a 429 on the prompt itself is `rate-limit` too; a refused one is `crash`", async () => {
+  await withServer({ steps: [{ promptStatus: 429 }, { promptStatus: 400 }, { messages: [{ error: { type: "provider.unknown", message: "boom" } }], outcome: "failed" }] }, async (a, { dir }) => {
     assert.equal((await a.run(request(dir))).failure, "rate-limit");
     const second = await a.run(request(dir));
     assert.equal(second.failure, "crash");
-    assert.match(second.detail, /HTTP 500/);
+    assert.match(second.detail, /HTTP 400/);
     const third = await a.run(request(dir));
     assert.equal(third.failure, "crash");
     assert.match(third.detail, /provider\.unknown: boom/);
@@ -453,7 +481,13 @@ test("classifyError", () => {
   assert.deepEqual(classifyError({ type: "provider.rate", status: 429, message: "m", response: { headers: { "retry-after": "3" } } }), { failure: "rate-limit", detail: "provider.rate: m", retryAfterMs: 3000 });
   assert.equal(classifyError({ status: 429, response: { headers: { "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" } } }).retryAfterMs, null);
   assert.equal(classifyError({ type: "aborted", message: "Step interrupted" }).failure, "aborted");
-  assert.equal(classifyError({ type: "provider.overloaded", status: 529 }).failure, "crash");
+  assert.equal(classifyError({ type: "provider.overloaded", status: 529 }).failure, "unavailable");
+  assert.deepEqual(classifyError({ type: "x", status: 503, message: "m", response: { headers: { "Retry-After": "5" } } }), { failure: "unavailable", detail: "x: m", retryAfterMs: 5000 });
+  for (const type of ["provider.internal", "provider.transport", "provider.timeout"]) assert.equal(classifyError({ type }).failure, "unavailable", type);
+  assert.equal(classifyError({ type: "provider.internal", status: 200, message: "Streaming response failed" }).failure, "unavailable");
+  // Seen in real sessions: a refused request whose body says `server_error`. Waiting does not help it.
+  assert.equal(classifyError({ type: "provider.invalid-request", status: 400, response: { body: '{"error":{"type":"server_error"}}' } }).failure, "crash");
+  assert.equal(classifyError({ type: "provider.quota", status: 402 }).failure, "crash");
   assert.equal(classifyError({}).failure, "crash");
   assert.ok(classifyError({ message: "x".repeat(5000) }).detail.length < 600);
 });
