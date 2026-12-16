@@ -5,6 +5,8 @@
  * - docs/stories/*.md       → the same deterministic rules as `skills/user-stories/scripts/lint-story.ts`
  *                             (frontmatter, aggregate/command/events, Gherkin, scenario limit) and the status change
  *                             since the last commit (engineering workflow); on success BACKLOG.md is re-rendered
+ * - docs/features/*.md      → the feature spec: grammar and rules against the stories and the model; a closed
+ *                             feature (its closing story was `done` at HEAD) cannot be edited any more
  * - docs/research/*.md      → format and expiry metadata (README and `_`-prefixed files are skipped)
  * Exit 2 + stderr = Claude gets the errors back and has to fix them.
  */
@@ -49,6 +51,16 @@ if (rel === "docs/domain/events.yaml") {
     for (const msg of e.transitionErrors(story, from, String(story.meta.status), stories)) report.error(rel, msg);
   }
   if (report.ok) d.writeBacklogMd();
+} else if (rel.startsWith("docs/features/") && rel.endsWith(".md") && !rel.slice("docs/features/".length).includes("/")) {
+  const name = rel.split("/").pop() ?? "";
+  if (name === "README.md" || name.startsWith("_")) process.exit(0);
+  const stories = d.validateStories(report, path, true);
+  const slug = name.slice(0, -".md".length);
+  const closing = [...stories.values()].filter((s) => d.featureOf(s.meta) === slug && s.meta.type === d.FEATURE_CHECK);
+  const before = e.headContent(rel);
+  if (before !== null && closing.some((s) => e.headStatus(s) === "done") && before !== readFileSync(path, "utf8").trim()) {
+    report.error(rel, "the feature is closed – its spec is final; capture the change as a new feature");
+  }
 } else if (rel.startsWith("docs/research/") && rel.endsWith(".md")) {
   const name = rel.split("/").pop() ?? "";
   if (name === "README.md" || name.startsWith("_")) process.exit(0);
