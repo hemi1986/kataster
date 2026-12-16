@@ -9,9 +9,11 @@
  * - In memory (`/dev/shm`) when there is room: git writes many small files. Otherwise the normal temp directory.
  * - A compile cache for the scripts the tests start. Without it every start strips the types of its modules again.
  *   Node 22 does not keep stripped types in it and gains next to nothing; CI shares the suite among runners instead.
+ * - Without the personal git configuration, like on a CI machine: a test repository that needs an identity sets its own.
+ *   Otherwise a commit that borrows the developer's name is green here and red in CI.
  */
 import { mkdtempSync, readFileSync, rmSync, statfsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 
 const SHM = "/dev/shm";
@@ -34,6 +36,7 @@ function base() {
 if (!process.execArgv.includes("--test")) {
   const scratch = mkdtempSync(join(base(), "kataster-test-"));
   process.env.TMPDIR = scratch;
+  process.env.GIT_CONFIG_GLOBAL = devNull;
   process.env.NODE_COMPILE_CACHE ??= join(scratch, "compile-cache");
   process.on("exit", () => {
     if (process.env.KATASTER_KEEP_TMP) {

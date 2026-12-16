@@ -9,6 +9,8 @@ jobs:
   suite:
     runs-on: ubuntu-latest
     strategy:
+      # One red part must not hide what the others would have said.
+      fail-fast: false
       matrix:
         node: [22, 24]
         # The suite is processes and CPU time, and Node 22 has no compile cache for TypeScript (test/setup.mjs), so it is

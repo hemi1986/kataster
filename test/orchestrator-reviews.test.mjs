@@ -149,6 +149,9 @@ const sh = (dir, ...args) => {
 function repo() {
   const dir = mkdtempSync(join(tmpdir(), "kataster-reviews-"));
   sh(dir, "init", "-q", "-b", "main");
+  // `writeReviews` commits with the repository's own identity; a CI machine has none.
+  sh(dir, "config", "user.email", "t@example.test");
+  sh(dir, "config", "user.name", "T");
   writeFileSync(join(dir, "a.txt"), "a\n");
   sh(dir, "add", "-A");
   sh(dir, "commit", "-q", "-m", "base");
