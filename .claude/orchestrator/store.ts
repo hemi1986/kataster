@@ -6,13 +6,14 @@
  *   <run>/log.jsonl                     every event with its time, append only
  *   <run>/steps/<st-nnn>-<nn>-<step>.json   prompt, raw output, checked result of one step
  *   <run>/gates/<st-nnn>-<nn>.log       the full output of one gate run (the path; `gates.ts` writes into it)
+ *   <run>/summary.md, final-verify.log, pr-body.md   what the finish leaves (`path`, `writeText`)
  *
  * `update` reads, applies, validates and writes under the lock, so two processes never lose each other's change. A
  * file that cannot be read or does not pass `runStateErrors` is an error and is never overwritten.
  *
  * The root is a parameter: the store works on any checkout (E9), not on the one this file sits in.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { isLane } from "../lib/lane.ts";
@@ -31,7 +32,7 @@ export const STATE_DIR = ".claude/state/orchestrator";
 // Records, so that a new member of the union is a type error here until the list knows it.
 const STOP_REASONS: Record<StopReason, true> = {
   "nothing-left": true, "max-stories": true, "max-failures": true, budget: true, "foundation-gate": true,
-  "integration-red": true, "harness-unavailable": true, interrupted: true,
+  "integration-red": true, "harness-unavailable": true, interrupted: true, "finish-failed": true,
 };
 const BLOCK_KINDS: Record<BlockKind, true> = {
   question: true, spec: true, "review-block": true, "still-open": true, "fix-rounds": true,
@@ -165,6 +166,10 @@ export function runStateErrors(raw: unknown): string[] {
   const stop = raw.stop;
   if (stop !== null && !(obj(stop) && str(stop.at) && member(STOP_REASONS, stop.reason) && text(stop.detail))) errs.push("stop must be null or { at, reason, detail }");
   if (!strOrNull(raw.pr)) errs.push("pr must be a string or null");
+  // Written from T11 on; a state from before has none, which is no error. Present and misshapen is.
+  if (raw.finish !== undefined && !(obj(raw.finish) && typeof raw.finish.push === "boolean" && typeof raw.finish.pullRequest === "boolean")) {
+    errs.push("finish must be { push, pullRequest } (both true or false)");
+  }
   if (!obj(raw.stories)) errs.push("stories must be an object (story ID → story)");
   else for (const [key, story] of Object.entries(raw.stories)) errs.push(...storyErrors(story, key));
   return errs;
@@ -201,6 +206,10 @@ export interface Store {
   writeStep(step: StepFile): string;
   /** The path of the gate log of one run of the gates; its directory exists. */
   gateLog(story: string, n: number): string;
+  /** The path of a file next to `run.json` (`final-verify.log`); the directory exists. The name is a plain file name. */
+  path(name: string): string;
+  /** Writes a text file next to `run.json` – temp and rename, so a reader never sees half of it – and returns its path. */
+  writeText(name: string, text: string): string;
 }
 
 export interface StoreOptions {
@@ -280,6 +289,18 @@ export function openStore(root: string, run: string, options: StoreOptions = {})
       const name = `${safe("story", story).toLowerCase()}-${String(n).padStart(2, "0")}.log`;
       mkdirSync(join(dir, "gates"), { recursive: true });
       return join(dir, "gates", name);
+    },
+    path(name) {
+      mkdirSync(dir, { recursive: true });
+      return join(dir, safe("file", name));
+    },
+    writeText(name, text) {
+      mkdirSync(dir, { recursive: true });
+      const path = join(dir, safe("file", name));
+      const temp = `${path}.${process.pid}.tmp`;
+      writeFileSync(temp, text, "utf8");
+      renameSync(temp, path);
+      return path;
     },
   };
 }

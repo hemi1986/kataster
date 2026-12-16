@@ -4,6 +4,24 @@
 
 Over 0.15.0.
 
+**Conflicts, finish, push and pull request (T11 of `docs/plans/deterministic-orchestrator.md`).** `kataster run` now brings a
+run to a pull request.
+
+- A conflict is a round: a conflicting rebase is aborted and tried as `git merge --no-commit --no-ff`, which names the
+  files that really conflict; where it runs clean it is committed without a builder. Otherwise the builder resumes with
+  the merge standing, resolves it and finishes with `git commit --no-edit`. A branch that holds a merge commit is
+  updated by merge from then on. The `committed` gate is red while a merge is not finished and where a committed file
+  holds both conflict markers; the reviewer whose findings the resolution answers is the last one that is due now.
+  A crash during a conflict order keeps the order. A conflict round that ends blocked – the builder answers `blocked` or
+  `spec-wrong`, the step fails, no fix round is left – aborts the merge standing in the story's worktree.
+- The finish (`finish.ts`): a last `verify.ts` of the integration branch without `--reuse`, `summary.md` (also the text of
+  the pull request, redacted, cut at 60 000 characters), `git push -u origin`, `gh pr create` or `gh pr edit`. A red final
+  check makes the pull request a draft (an open one that is ready is made one with `gh pr ready --undo`; a green check never
+  changes the state of an existing pull request); no `origin` means no push and no error; a failing push or `gh` stops the run with
+  the new reason `finish-failed`. `--no-push`, `orchestrator.finish.*` and what `run.json` recorded at the start decide.
+- `siblingFindings` no longer hands a builder the interactions found about a story that is already done; the summary lists
+  the interactions it could not have used.
+
 **Stories that need a person, and the run plan as Markdown (I3 of `docs/plans/issue-feedback.md`, #75).** A run no longer
 starts a story whose work only a person can do, and the rehearsal can be read as a document.
 

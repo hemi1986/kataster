@@ -293,7 +293,9 @@ test("prompt: gates, findings and conflict in the same session are short – tas
   assert.match(f, /A finding with a merge-blocker tag is never `skipped`/);
   const c = implementPrompt(conflict, { id: "ST-001", title: "x" }, { ...OUT, full: false });
   assert.match(c, /- src\/a\.ts\n- src\/b\.ts/);
-  assert.match(c, /finish the merge with a commit/);
+  assert.match(c, /finish the merge with `git commit --no-edit`/);
+  assert.match(c, /Do not abort the merge\./);
+  assert.match(c, /does not apply to this one commit/);
 });
 
 test("prompt: without a session every order gets the full prompt, state and detail included", () => {
@@ -731,6 +733,20 @@ test("runStep: a timeout or crash gets one more try – implement as `resume` in
   assert.equal(twice.calls.length, 2);
   assert.equal(failed.record.result, "step-failed");
   assert.equal(readStep(failed.file).raw.length, 2);
+});
+
+test("runStep: a crash during a conflict order leaves it a conflict – a new session, the full prompt with the files and what to do", async () => {
+  const base = setup();
+  const s = withStory(base, { builderSession: "ses_1", order: { kind: "conflict", files: ["src/a.ts", "src/b.ts"] }, fixRounds: 1 });
+  const adapter = createFakeHarness([() => failure("timeout", "no answer", { session: "ses_1" }), () => ok(implemented())]);
+  const result = await runStep(deps(s, adapter).deps, job(s));
+  assert.equal(result.kind, "implemented");
+  assert.equal(adapter.calls[1].session, null, "a new session");
+  assert.match(adapter.calls[1].prompt, /Resolve the merge conflict of story ST-001/);
+  assert.doesNotMatch(adapter.calls[1].prompt, /an earlier pass was cut off/);
+  assert.match(adapter.calls[1].prompt, /- src\/a\.ts\n- src\/b\.ts/);
+  assert.match(adapter.calls[1].prompt, /git commit --no-edit/);
+  assert.deepEqual(sections(adapter.calls[1].prompt), ["Task", "Rules", "Context pack", "Files", "State of the branch", "Merge conflict", "Output"]);
 });
 
 test("runStep: an adapter that throws is a crash, not an exception", async () => {

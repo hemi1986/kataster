@@ -10,8 +10,12 @@
  * session; `recordReview` turns the answer into a record, `transition` applies `decideReview`, and once the round is
  * decided `writeReviews` renders the review files into the story's worktree.
  *
- * Not yet (later tasks): the conflict round and the pull request (T11), questions and answers (T12), `resume` and the limits' details (T13),
- * metrics (T14), parallelism and the scheduler (T16).
+ * Conflicts and the finish (T11): a merge that conflicts is `merge-conflict` – the builder resolves it in the story's
+ * worktree, where the merge stands. When no story is left to start and the run is not stopped, `finishRun` checks the
+ * integration branch once more, writes the summary, pushes and opens the pull request (`finish.ts`).
+ *
+ * Not yet (later tasks): questions and answers (T12), `resume` and the limits' details (T13), metrics (T14),
+ * parallelism and the scheduler (T16).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +23,8 @@ import type { OrchestratorConfig } from "./config.ts";
 import { nextEntry, runLimits, stopReason } from "./decide.ts";
 import type { StopFacts } from "./decide.ts";
 import { newStory, type StoryEvent, transition } from "./machine.ts";
-import { mergeStory } from "./merge.ts";
+import { finishRun, type FinishReport } from "./finish.ts";
+import { abortMerge, mergeStory } from "./merge.ts";
 import { nextRound, recordReview, writeReviews } from "./reviews.ts";
 import { resetFlakyLog, runGates, runVerify } from "./gates.ts";
 import type { FlakyEntry } from "../lib/flaky.ts";
@@ -40,7 +45,13 @@ export interface DriverDeps {
   say?: (line: string) => void;
 }
 
-export interface RunResult { status: RunState["status"]; stop: RunState["stop"]; pr: string | null }
+export interface RunResult {
+  status: RunState["status"];
+  stop: RunState["stop"];
+  pr: string | null;
+  /** What the finish did; null when it did not run (the run stopped, the base was red). */
+  finish: FinishReport | null;
+}
 
 /** Phases in which a story has work the driver does. `planned` counts: it has to be set up. */
 const WORK_PHASES: readonly StoryRun["phase"][] = ["planned", "implementing", "verifying", "reviewing", "merging"];
@@ -106,6 +117,8 @@ export function startRun(opts: StartOptions): Started {
     consecutiveBlocked: 0,
     stop: null,
     pr: null,
+    // Fixed now (configuration and `--no-push`): a `resume` later must not push when the start said not to.
+    finish: { push: config.finish.push, pullRequest: config.finish.pullRequest },
   };
   return { ok: true, state, warnings: made.warnings };
 }
@@ -172,6 +185,16 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     return state.stories[id];
   };
 
+  /**
+   * A story that is blocked while a merge of the integration branch stands in its worktree (the conflict round ended, or no
+   * round is left) is left as it was, not in the middle of a merge. Anything else stands.
+   */
+  const abortStandingMerge = (id: string, worktree: string, branch: string): void => {
+    if (read().stories[id]?.phase !== "blocked") return;
+    const undone = abortMerge(worktree);
+    apply(id, null, { notes: [undone.ok ? `the merge with ${branch} was aborted: the story is blocked` : `the merge with ${branch} could not be aborted and stands in ${worktree}: ${undone.detail}`] });
+  };
+
   const leftovers = (step: StepDone): string[] => [...step.notes, ...step.denials.map((d) => `the harness refused: ${d}`)];
 
   /** What the builder said in a finished pass (`ready`), from its step file; null when the file cannot be read. */
@@ -191,9 +214,13 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     return (last && builderOutput(story, last.n)?.criteria) || [];
   };
 
-  /** What the builder said about the findings since the last review – a later pass overrides an earlier one. */
-  const resolvedOf = (story: StoryRun): ImplementOutput["resolved"] => {
-    const lastReview = Math.max(0, ...story.steps.filter((s) => s.step === "code-reviewer" || s.step === "acceptance-tester").map((s) => s.n));
+  /**
+   * What the builder said about the findings of `agent` since this reviewer's last review – a later pass overrides an
+   * earlier one. The last review of this reviewer, not of whoever ran last: after a conflict round the code reviewer is
+   * due again although the acceptance tester ran after it, and what the builder said to its findings must not be lost.
+   */
+  const resolvedOf = (story: StoryRun, agent: StepRecord["step"]): ImplementOutput["resolved"] => {
+    const lastReview = Math.max(0, ...story.steps.filter((s) => s.step === agent).map((s) => s.n));
     const byId = new Map<string, ImplementOutput["resolved"][number]>();
     for (const pass of readyPasses(story).filter((s) => s.n > lastReview)) {
       for (const r of builderOutput(story, pass.n)?.resolved ?? []) byId.set(r.id, r);
@@ -275,14 +302,19 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
         say(`${id}: building (round ${story.fixRounds})`);
         const result = await runStep(deps2, { step: "implement", run, story });
         const extra = { record: result.record, notes: leftovers(result) };
+        // A conflict round that ends blocked (a question, a wrong spec, a step that failed) leaves its merge standing.
+        const inConflict = story.order.kind === "conflict";
+        const worktree = story.worktree ?? "";
         switch (result.kind) {
           case "implemented": {
             const open = result.output.questions.map((q) => `open question (${q.kind}): ${q.question}`);
             apply(id, { type: "implemented", output: result.output, session: result.session }, { ...extra, notes: [...extra.notes, ...(result.output.result === "ready" ? [] : open)] });
+            if (inConflict) abortStandingMerge(id, worktree, run.integrationBranch);
             return;
           }
           case "failed":
             apply(id, { type: "step-failed", step: "implement", kind: result.failure, detail: result.detail }, extra);
+            if (inConflict) abortStandingMerge(id, worktree, run.integrationBranch);
             return;
           case "stop":
             apply(id, null, extra);
@@ -323,7 +355,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
         }
         const round = nextRound(story);
         say(`${id}: ${agent} (review round ${round})`);
-        const result = await runStep(deps2, { step: agent, run, story, round, resolved: resolvedOf(story) });
+        const result = await runStep(deps2, { step: agent, run, story, round, resolved: resolvedOf(story, agent) });
         const extra = { record: result.record, notes: leftovers(result) };
         switch (result.kind) {
           case "reviewed": {
@@ -391,9 +423,13 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
           case "gates":
             apply(id, { type: "gates", report: outcome.report }, { record });
             return;
-          case "conflict":
-            apply(id, { type: "step-failed", step: "implement", kind: "step-failed", detail: `merge conflict with ${run.integrationBranch} in: ${outcome.files.join(", ")} (the conflict round comes with T11)` }, { record });
+          case "conflict": {
+            // The merge stands in the story's worktree with its markers: the builder resolves it (the order `conflict`).
+            apply(id, { type: "merge-conflict", files: outcome.files }, { record });
+            // No more fix rounds: the story is blocked.
+            abortStandingMerge(id, worktree, run.integrationBranch);
             return;
+          }
           case "failed":
             apply(id, { type: "step-failed", step: "implement", kind: "step-failed", detail: outcome.detail }, { record });
             return;
@@ -533,11 +569,24 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   const stop = stopped.halt ?? reason;
   const open = Object.values(final.stories).some((s) => WORK_PHASES.includes(s.phase));
   const isStopped = !baseRed && (open || (stop !== null && ["harness-unavailable", "interrupted", "integration-red"].includes(stop.reason)));
+  let status: RunState["status"] = isStopped ? "stopped" : "finished";
+  let ended = stop ? { at: iso(), reason: stop.reason, detail: stop.detail } : null;
+  let finished: FinishReport | null = null;
+
+  // The finish runs only for a run that would end as `finished` and whose base was not red (T11).
+  if (status === "finished" && !baseRed) {
+    const outcome = await finishRun({ root, store, config, profile, signal, now, say, stop });
+    finished = outcome.report;
+    if (!outcome.ok) {
+      status = "stopped";
+      ended = { at: iso(), reason: outcome.reason === "interrupted" ? "interrupted" : "finish-failed", detail: outcome.detail };
+    }
+  }
   const result = store.update((st) => {
-    st.status = isStopped ? "stopped" : "finished";
-    st.stop = stop ? { at: iso(), reason: stop.reason, detail: stop.detail } : null;
+    st.status = status;
+    st.stop = ended;
     return st;
   });
   store.log({ type: "run-end", status: result.status, reason: result.stop?.reason ?? null });
-  return { status: result.status, stop: result.stop, pr: result.pr };
+  return { status: result.status, stop: result.stop, pr: result.pr, finish: finished };
 }

@@ -164,7 +164,8 @@ export function transition(story: StoryRun, event: StoryEvent, limits: Limits, n
     }
 
     case "step-failed":
-      // `merging` is not in plan 5.2: until the conflict round exists (T11) a conflict in the merge queue ends here.
+      // `merging` is not in plan 5.2: a merge that fails for another reason than a conflict (an update that cannot be made,
+      // the story has no branch) ends here. A conflict is `merge-conflict`, the conflict round.
       only("implementing", "reviewing", "merging");
       // A round that stopped half way is judged as a whole after a retry or an answer: the reviewers who gave their review
       // look at the story again, or the next round would not hold their findings.

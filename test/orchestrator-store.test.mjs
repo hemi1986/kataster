@@ -166,6 +166,15 @@ test("a whole state, with stories in every phase, passes", () => {
   assert.deepEqual(runStateErrors(JSON.parse(JSON.stringify(state))), []);
 });
 
+test("a run state with `finish-failed` as the stop reason and with or without `finish` is valid (a run.json from before T11 has none)", () => {
+  const stop = { at: NOW, reason: "finish-failed", detail: "git push failed" };
+  assert.deepEqual(runStateErrors({ ...runState(), status: "stopped", stop }), []);
+  assert.deepEqual(runStateErrors({ ...runState(), finish: { push: false, pullRequest: true } }), []);
+  const old = runState();
+  delete old.finish;
+  assert.deepEqual(runStateErrors(old), []);
+});
+
 test("runStateErrors names what is wrong", () => {
   const story = newStory(candidate());
   const cases = [
@@ -180,6 +189,8 @@ test("runStateErrors names what is wrong", () => {
     [{ ...runState(), consecutiveBlocked: -1 }, /consecutiveBlocked/],
     [{ ...runState(), stop: { at: NOW, reason: "tired", detail: "" } }, /stop must be null or/],
     [{ ...runState(), pr: 12 }, /pr must be a string or null/],
+    [{ ...runState(), finish: { push: "yes", pullRequest: true } }, /finish must be \{ push, pullRequest \}/],
+    [{ ...runState(), finish: { push: true } }, /finish must be \{ push, pullRequest \}/],
     [{ ...runState(), stories: [] }, /stories must be an object/],
     [{ ...runState(), stories: { "ST-009": story } }, /stories\.ST-009\.id: must equal its key/],
     [{ ...runState(), stories: { "ST-001": { ...story, phase: "sleeping" } } }, /stories\.ST-001\.phase/],
@@ -243,6 +254,21 @@ test("a change that makes the state invalid is refused and the file stays as it 
   assert.throws(() => openStore(root, "r2").create(runState({ run: "r1", parallel: 0 })), /for run r1, this store is for r2/);
   assert.throws(() => openStore(root, "r3").create(runState({ run: "r3", parallel: 0 })), /refusing to write an invalid run state/);
   assert.ok(!existsSync(openStore(root, "r3").file));
+});
+
+test("path and writeText: a plain file name next to run.json, written whole; a name with a separator is refused", () => {
+  const root = scratch("text");
+  const store = openStore(root, "r1");
+  const file = store.writeText("summary.md", "# one\n");
+  assert.equal(file, store.path("summary.md"));
+  assert.equal(file, join(store.dir, "summary.md"));
+  store.writeText("summary.md", "# two\n");
+  assert.equal(readFileSync(file, "utf8"), "# two\n");
+  assert.deepEqual(readdirSync(store.dir).filter((n) => n.endsWith(".tmp")), [], "no temp file is left");
+  for (const bad of ["../summary.md", "a/b.md", ".hidden", ""]) {
+    assert.throws(() => store.writeText(bad, "x"), /cannot be a file name/);
+    assert.throws(() => store.path(bad), /cannot be a file name/);
+  }
 });
 
 test("a broken file is an error and is never overwritten", () => {

@@ -104,11 +104,18 @@ export interface RunState {
   consecutiveBlocked: number;
   stop: { at: string; reason: StopReason; detail: string } | null;
   pr: string | null;
+  /**
+   * What the finish does, fixed when the run starts (configuration and `--no-push`): a `resume` later pushes only if
+   * the start said so. Absent in a state written before T11 – the configuration applies then.
+   */
+  finish?: { push: boolean; pullRequest: boolean };
 }
 
 export type StopReason =
   | "nothing-left" | "max-stories" | "max-failures" | "budget" | "foundation-gate"
-  | "integration-red" | "harness-unavailable" | "interrupted";
+  | "integration-red" | "harness-unavailable" | "interrupted"
+  /** The push or the pull request failed; `resume` tries only that part again. */
+  | "finish-failed";
 
 export interface Limits {
   maxStories: number;

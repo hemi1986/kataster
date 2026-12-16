@@ -198,20 +198,24 @@ interface Ran { code: number | null; timedOut: boolean; aborted: boolean; output
 /** The end of the output that is kept in memory; the log file has all of it. */
 const KEEP = 4 * 1024 * 1024;
 
+export interface RunOptions { cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal; onData?: (chunk: string) => void }
+export type { Ran };
+
 /**
- * Runs `node <args>` in its own process group. A timeout or an abort ends the group – the child and everything it
- * started – with SIGTERM, and with SIGKILL when it is still there after a few seconds.
+ * Runs a program (never through a shell) in its own process group. A timeout or an abort ends the group – the child and
+ * everything it started – with SIGTERM, and with SIGKILL when it is still there after a few seconds. `finish.ts` pushes
+ * and calls `gh` through it: a pre-push hook may run tests, and it must stop with the run.
  */
-function runNode(args: string[], opts: { cwd: string; env: Record<string, string>; timeoutMs: number; signal: AbortSignal; onData: (chunk: string) => void }): Promise<Ran> {
+export function runCommand(command: string, args: string[], opts: RunOptions): Promise<Ran> {
   return new Promise((done) => {
     let output = "";
     let timedOut = false;
     let aborted = false;
     let finished = false;
-    const child = spawn(process.execPath, args, { cwd: opts.cwd, env: { ...process.env, ...opts.env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, { cwd: opts.cwd, env: { ...process.env, ...opts.env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const take = (data: Buffer): void => {
       const chunk = data.toString("utf8");
-      opts.onData(chunk);
+      opts.onData?.(chunk);
       output = (output + chunk).slice(-KEEP);
     };
     child.stdout.on("data", take);
@@ -261,6 +265,9 @@ function runNode(args: string[], opts: { cwd: string; env: Record<string, string
     child.on("close", (code) => finish(code));
   });
 }
+
+/** `node <args>` through `runCommand`. */
+const runNode = (args: string[], opts: RunOptions): Promise<Ran> => runCommand(process.execPath, args, opts);
 
 // --------------------------------------------------------------------------
 // The gates
@@ -323,12 +330,60 @@ function committedWork(env: Env): GateResult {
     return fail("committed", `${open.length} uncommitted path${open.length === 1 ? "" : "s"}`, `Commit or remove these – the work tree must be clean:\n${open.slice(0, 40).map((p) => `- ${p}`).join("\n")}`);
   }
   if (!mergeBase) return fail("committed", `no merge base with ${ctx.base}`, env.mergeBaseError);
+  if (ctx.story.mergedIn) {
+    const marked = filesWithMarkers(ctx.worktree, env.committed ?? []);
+    if (marked.length) {
+      return fail("committed", `${marked.length} file${marked.length === 1 ? "" : "s"} still hold${marked.length === 1 ? "s" : ""} conflict markers`, `These files have both a line starting with "<<<<<<< " and one starting with ">>>>>>> " – resolve them, stage them by name and commit:\n${marked.slice(0, 40).map((p) => `- ${p}`).join("\n")}`);
+    }
+  }
   const log = git(ctx.worktree, ["log", "--format=%s", `${mergeBase}..HEAD`]);
   if (!log.ok) return fail("committed", "git log failed", why(log));
   const own = OWN_SUBJECT(ctx.story.id);
   // The orchestrator's own commits (`ST-NNN: start`, …) would make this gate pass on an empty branch.
   if (!lines(log.stdout).some((s) => !own.test(s))) return fail("committed", "no commit of the builder after the base", "Nothing has been committed. Commit the work: `ST-NNN: <what changed>`.");
   return pass("committed", "work tree clean, work committed");
+}
+
+/**
+ * The changed text files that hold a line starting with `<<<<<<< ` and one starting with `>>>>>>> `: a conflict that was
+ * committed with its markers. `git diff --check` is no help – it also reports the underline of a Markdown heading
+ * (`=======`). A file that cannot be read, a deleted one and a binary one (a NUL byte) are not looked at.
+ */
+export function filesWithMarkers(worktree: string, changed: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const path of changed) {
+    let text: Buffer;
+    try {
+      text = readFileSync(join(worktree, path));
+    } catch {
+      continue;
+    }
+    if (text.includes(0)) continue;
+    const content = text.toString("utf8");
+    if (/^<<<<<<< /m.test(content) && /^>>>>>>> /m.test(content)) out.push(path);
+  }
+  return out.sort();
+}
+
+/**
+ * The gate report of a worktree that is in the middle of a merge: red with one result, no other gate runs. The tree can
+ * look clean there – a builder who resolved everything to its own side has nothing left in `git status` – and
+ * `git commit -- <files>` fails during a merge, so the gate says what to do.
+ */
+function unfinishedMerge(ctx: GateContext, commit: string, at: string, started: number): GateReport {
+  const open = git(ctx.worktree, ["diff", "--name-only", "--diff-filter=U"]);
+  const files = open.ok ? lines(open.stdout) : [];
+  const excerpt = [
+    files.length ? `These files are still open:\n${files.slice(0, 40).map((f) => `- ${f}`).join("\n")}` : "No file is left open, but the merge is not committed.",
+    "Resolve them, stage them by name and finish with `git commit --no-edit`. Do not abort the merge.",
+  ].join("\n\n");
+  const result = fail("committed", "the merge is not finished", excerpt);
+  try {
+    appendFileSync(ctx.logFile, `\n## committed\n\nRED: ${result.summary}\n${result.excerpt}\n`);
+  } catch {
+    // The log is a convenience; a gate does not fail for it.
+  }
+  return { ok: false, at, commit, durationMs: Date.now() - started, results: [result], logFile: ctx.logFile, unproven: [], flaky: [] };
 }
 
 function storyFileAt(worktree: string, mergeBase: string, id: string): string | null {
@@ -406,11 +461,13 @@ export interface VerifyOptions {
   /** The output of the run is appended here. */
   logFile: string;
   signal: AbortSignal;
+  /** `--reuse`: a green run of the same code counts again (default). The final check of a run asks for a real one. */
+  reuse?: boolean;
 }
 
 /**
- * `verify.ts --reuse --json` in a worktree, read as a gate result: gate 5, and the check of the base before the first
- * story. `flaky` is what the verify JSON names; a red or an aborted run has none.
+ * `verify.ts [--reuse] --json` in a worktree, read as a gate result: gate 5, the check of the base before the first
+ * story and the final check of the run. `flaky` is what the verify JSON names; a red or an aborted run has none.
  */
 export async function runVerify(opts: VerifyOptions): Promise<{ result: GateResult; flaky: string[] }> {
   const script = join(opts.worktree, ".claude", "skills", "implement", "scripts", "verify.ts");
@@ -426,7 +483,7 @@ export async function runVerify(opts: VerifyOptions): Promise<{ result: GateResu
   const dir = mkdtempSync(join(tmpdir(), "kataster-verify-"));
   const jsonFile = join(dir, "verify.json");
   try {
-    const ran = await runNode([script, "--reuse", ...(opts.e2e ? ["--e2e"] : []), "--json", jsonFile], {
+    const ran = await runNode([script, ...(opts.reuse === false ? [] : ["--reuse"]), ...(opts.e2e ? ["--e2e"] : []), "--json", jsonFile], {
       cwd: opts.worktree,
       env: opts.env,
       timeoutMs: opts.timeoutMs,
@@ -503,6 +560,9 @@ export async function runGates(ctx: GateContext): Promise<GateReport> {
   const commit = head.ok ? head.stdout.trim() : "";
   const at = new Date().toISOString();
   log(`# gates for ${ctx.story.id} at ${commit || "?"} (${at})\n`);
+
+  // Before anything else, restoreGenerated included: it would commit into a merge that is not finished.
+  if (git(ctx.worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok) return unfinishedMerge(ctx, commit, at, started);
 
   const base = git(ctx.worktree, ["merge-base", ctx.base, "HEAD"]);
   const env: Env = {

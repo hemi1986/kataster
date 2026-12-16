@@ -161,15 +161,19 @@ export function nextEntry(entries: readonly BacklogEntry[], taken: ReadonlySet<s
 }
 
 /**
- * What the builders and reviewers of the other stories of the same feature found, whatever phase they are in: first the
- * findings that name this story, then the rest, each in the order of the run's stories and then of the report. A story without a
- * feature has no siblings. The prompt cuts the list (`MAX_SIBLINGS`); the state keeps everything.
+ * What the builders and reviewers of the other stories of the same feature found, for the prompt of `story`: first the
+ * findings that name this story, then the rest, each in the order of the run's stories and then of the report. A story
+ * without a feature has no siblings. A finding about **another** story is left out once that story is `done` in this run –
+ * nobody builds it any more, so the line would only use up the room (`MAX_SIBLINGS`) of those who still can act on it;
+ * a finding about this story itself always stays. The prompt cuts the list; the state keeps everything, and the summary
+ * of the run lists what is left (`summary.ts`).
  */
 export function siblingFindings(run: Pick<RunState, "stories">, story: Pick<StoryRun, "id" | "feature">): SiblingFinding[] {
   const feature = story.feature ?? null;
   if (feature === null) return [];
   const all = Object.values(run.stories)
     .filter((other) => other.id !== story.id && (other.feature ?? null) === feature)
-    .flatMap((other) => (other.interactions ?? []).map((i) => ({ from: other.id, story: i.story, effect: i.effect })));
+    .flatMap((other) => (other.interactions ?? []).map((i) => ({ from: other.id, story: i.story, effect: i.effect })))
+    .filter((i) => i.story === story.id || run.stories[i.story]?.phase !== "done");
   return [...all.filter((i) => i.story === story.id), ...all.filter((i) => i.story !== story.id)];
 }

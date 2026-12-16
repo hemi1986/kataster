@@ -1470,6 +1470,50 @@ die schon `done` war; 6 weitere fielen der Grenze zum Opfer. Der Code vergleicht
   ist die Reihenfolge in `run.stories` kein Beleg mehr; dort zählt, ob die betroffene Story beim Melden schon `done` war.
 - **Tests:** je Fall einer; dazu eine Story ohne übrige Meldungen: Der Teil fehlt dann ganz.
 
+**[Nachtrag, Auftrag zu T11, 2026-12-16] Konfliktrunde (A).** Gemessen in einem Wegwerf-Repo (siehe Anhang):
+1. Scheitert der Rebase an Konflikten, bricht der Orchestrator ihn ab (`git rebase --abort`) und versucht dasselbe als
+   `git merge --no-commit --no-ff <integration>`. Die Dateien für `merge-conflict` kommen aus **diesem** Merge, nicht aus dem
+   Rebase (der nennt nur den ersten Commit).
+2. Läuft dieser Merge sauber (ein Branch, der eine Änderung selbst zurücknimmt, bricht nur den Rebase), folgt
+   `git commit --no-edit` und es geht mit den Gates weiter – ohne Builder, ohne Fix-Runde.
+3. Es wird gemerged statt rebased, wenn `story.mergedIn` gesetzt ist **oder** `git rev-list --merges <integration>..HEAD`
+   nicht leer ist (nach einem Merge-Commit legt ein Rebase die gelöste Auflösung erneut vor).
+4. Mit `mergedIn` und Konflikt bleibt der Merge stehen, kein `--abort`; jeder andere Fehler bricht ab und ist `failed`.
+   Endet eine Konfliktrunde blockiert (Builder meldet `blocked`/`spec-wrong`, der Schritt scheitert, `fix-rounds` ist erreicht),
+   bricht der Driver den stehenden Merge im Worktree ab (`abortStandingMerge`) und vermerkt es in den Notizen.
+   Der Driver wendet für „conflict" `merge-conflict`, für „failed" `step-failed` an.
+5. `runGates`: Existiert `MERGE_HEAD`, läuft kein anderes Gate; das Ergebnis ist ein einziges `committed` rot („the merge is not
+   finished", offene Dateien, „stage them by name and finish with git commit --no-edit"). Ein leerer `git status` bei gesetztem
+   `MERGE_HEAD` (alles auf die eigene Seite gelöst) zählt wie offene Marker. Mit `mergedIn` ist `committed` auch rot, wenn eine
+   geänderte Textdatei eine Zeile `<<<<<<< ` **und** eine Zeile `>>>>>>> ` hat (nicht `git diff --check`).
+6. Prompt: „finish the merge with `git commit --no-edit`", „do not abort the merge"; die Regel „Nachricht beginnt mit ST-NNN" gilt für diesen
+   einen Commit nicht. Ein Absturz in einer „conflict"-Order bleibt „conflict" (neue Session, voller Prompt), jede andere
+   Order wird „resume" (T13 ändert das).
+7. `resolvedOf`: Es zählt der letzte Schritt des Reviewers, der jetzt fällig ist.
+
+**[Nachtrag, Auftrag zu T11] Abschluss und Zusammenfassung (B, C).**
+- `finish.ts` läuft im Driver nur, wenn der Status sonst `finished` wäre und die Basis nicht rot ist; ohne gemergte Story entsteht nur
+  `summary.md`. Die Verify-Option `reuse` (Standard `true`, hier `false`) lässt `--reuse` weg; Log `<run>/final-verify.log`, danach
+  `resetFlakyLog`; wackelnde Dateien über `appendFlaky` (ignoriert → Hauptcheckout, sonst Integrationsworktree und Commit vor dem Push).
+  Rotes Verify: Status bleibt `finished`, PR als Entwurf, erste Zeile der Zusammenfassung sagt es, Exit 0. Ctrl+C im Abschluss:
+  `stopped`/`interrupted`.
+- Push: `git push -u origin refs/heads/<b>:refs/heads/<b>` aus dem Integrationsworktree, nie `--force`; verweigert für den
+  Default-Branch und für alles außer `marathon/…`; Frist `gateTimeoutMinutes`. Kein `origin`: kein Push, kein PR, eine Zeile in
+  Zusammenfassung und Terminal, Status `finished`. PR nur nach erfolgreichem Push und nur bei `finish.pullRequest` und
+  `review.pullRequest: "gh"`; offener PR über `gh pr list --head <b> --state open --json url,number,isDraft` (nicht `gh pr view`, das findet auch
+  geschlossene); bei rotem Verify wird ein offener PR, der noch kein Entwurf ist, nach `gh pr edit` mit `gh pr ready <n> --undo` zum
+  Entwurf (Grün ändert den Entwurfsstatus nie – ihn zu verlassen ist Sache des Nutzers; ein Fehler ist `finish-failed`); sonst `gh pr create --base <Default-Branch> --head <b> --title … --body-file …` (`--draft` bei rotem Verify);
+  Titel „Marathon <run>: <n> stories". `gh` ohne Shell, `GH_PROMPT_DISABLED=1`, mit Frist. Die URL steht in `run.pr`.
+- Scheitern Push oder PR: `stopped` mit dem neuen `StopReason` `finish-failed`; `finishRun` ist eine eigene, wiederholbare Funktion
+  (T13 ruft sie beim Fortsetzen auf; das Fortsetzen selbst ist nicht gebaut). `RunState.finish?: { push, pullRequest }` wird beim
+  Start aus der Konfiguration (mit `--no-push`) gesetzt; ein altes `run.json` ohne das Feld bleibt gültig und folgt der Konfiguration.
+- Zusammenfassung: reine Funktion (Zustand und Fakten rein, Text raus, leere Abschnitte fehlen, Englisch), Notizen nach Präfix sortiert
+  (sonst „Other notes"), Fragen = offene der blockierten Stories plus `domain`/`product`-Fragen aller `ReviewRecord`s, Tabelle mit
+  Uncached/Cached-Tokens, `costUsd` null oder 0 bei Tokens = „no price" (nie „$0"), „first pass: n of m" nach Stories ohne
+  Implement-Schritt mit `round > 0`, wackelnde Tests der Basis aus `base-verify` im Log, der ganze Text durch `redactor`, Modelltext
+  in einer Zeile mit entschärftem `@name` und `#12`, PR-Text über 60000 Zeichen an einer Zeilengrenze gekürzt (`summary.md` bleibt
+  vollständig), Jira-Hinweis nur bei `backlog.provider: "jira"`.
+
 **Akzeptanzkriterien:** Zwei Stories, die dieselbe Zeile ändern, landen nach einer Konfliktrunde beide auf dem
 Integrationsbranch · nach einer Konfliktrunde läuft in den Spuren `light` und `full` der `code-reviewer` noch einmal · nie ein
 Push auf den Default-Branch, nie `--force`.
@@ -1791,6 +1835,15 @@ Session, Kosten je Aufruf). Der erste ganze Lauf mit Claude Code lief am 2026-12
 1,18 $ Listenpreis. Nicht vorgekommen und weiter ungemessen: eine Fix-Runde, ein Re-Review und das Nutzungslimit mit dem echten
 Claude Code. Nachgestellt (kein Messwert des Programms): `chunk.toString("utf8")`
 je Chunk macht aus „Grüße" „Gr��ße", wenn ein Zeichen zwischen zwei Chunks liegt.
+
+**[Nachtrag] Gemessen am 2026-12-16 für T11 (Wegwerf-Repo außerhalb des Projekts, Git 2.x, bei der Umsetzung erneut nachgestellt):**
+(A1) Ein Rebase hält am ersten Commit an, der kollidiert, und nennt dort weniger Dateien (`f.txt`) als der Merge des ganzen Branches
+(`f.txt`, `g.txt`) – die Dateien für `merge-conflict` kommen darum aus dem Merge. (A2) Nimmt der Branch eine Änderung selbst zurück,
+scheitert nur der Rebase; `git merge --no-commit --no-ff` läuft sauber und `git commit --no-edit` schließt ihn ab. (A3) Nach einem
+Merge-Commit auf dem Branch legt `git rebase` die gelöste Auflösung erneut vor (`git rev-list --merges` zählt 1); `git merge --no-edit`
+geht. (A6) Löst man alle Dateien auf die eigene Seite, ist `git status --porcelain` leer, `MERGE_HEAD` bleibt; `git commit -- <Datei>` scheitert
+mit „cannot do a partial commit during a merge". Nicht gemessen: ein echter Builder in einer Konfliktrunde, ein echtes Remote mit
+Pre-Push-Hook des Projekts, das echte `gh` (der Fake im Test kennt nur `pr list|create|edit`).
 
 **Nur dokumentiert oder angenommen, nicht ausprobiert:** die Claude-Fehlerart `error_max_structured_output_retries` · die Codes
 403, 429 und 529 · **[Nachtrag]** `rate_limit_info` mit `status: "rejected"` bei

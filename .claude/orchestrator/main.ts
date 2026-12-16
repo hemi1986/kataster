@@ -17,8 +17,8 @@
  * asked for. `--harness` (or `orchestrator.harness`) picks the adapter: OpenCode (`harness/opencode.ts`) or Claude Code
  * (`harness/claude.ts`); one harness serves the whole run.
  *
- * The orchestrator commits, merges and (later) pushes. A harness session that started it could get around a `deny` of
- * the project (plan E5), so it refuses to start inside one, and it is in no `ALLOW` list.
+ * The orchestrator commits, merges and pushes (T11: the finish, `finish.ts`). A harness session that started it could get
+ * around a `deny` of the project (plan E5), so it refuses to start inside one, and it is in no `ALLOW` list.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -51,7 +51,7 @@ const USAGE = `Usage:
   --parallel <n>       stories at the same time (this version: 1)
   --harness <name>     opencode (default) or claude (orchestrator.harness) – one harness for the whole run
   --budget-usd <n>     stop starting stories when the steps have cost this much
-  --no-push            do not push the integration branch or open a pull request
+  --no-push            do not push the integration branch or open a pull request (the run is local, \`finish.push\` off)
   --check              only the checks before a run; calls no model
   --dry-run            the checks, then a rehearsal with the same limits: the order the stories would be built in
                        if each of them ends done, where the run would end, which stories it leaves and why, and the
@@ -59,7 +59,12 @@ const USAGE = `Usage:
   --markdown           with --dry-run: print the rehearsal as a Markdown document with the criteria of every story,
                        and nothing else, to stdout (\`kataster run --dry-run --markdown > plan.md\`)
 
-Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped (\`resume\` goes on – not in this version)`;
+At the end of a run that merged a story: a last check of the integration branch (no reuse of an earlier run), the summary in
+<run>/summary.md, a push of the integration branch (never the default branch, never --force) and a pull request through
+gh – a draft when the last check is red. No remote 'origin': nothing is pushed, and that is no error.
+
+Exit codes: 0 finished (also with a red last check) · 1 error · 2 wrong use · 3 stopped (\`resume\` goes on – not in this version;
+also when the push or the pull request failed)`;
 
 const later: Record<string, string> = {
   resume: "`kataster run resume` comes with T13 of docs/plans/deterministic-orchestrator.md",
@@ -312,8 +317,15 @@ export async function main(argv: string[]): Promise<number> {
     say();
     say(`Run ${started.state.run}: ${result.status}${result.stop ? ` – ${result.stop.reason}: ${result.stop.detail}` : ""}`);
     for (const s of Object.values(final?.stories ?? {})) say(`  ${s.id}  ${s.phase}${s.blocked ? ` (${s.blocked.kind}: ${s.blocked.detail})` : ""}`);
-    if (Object.keys(final?.stories ?? {}).length) {
-      say(`The integration branch ${started.state.integrationBranch} is local${config.finish.push ? "; pushing it and the pull request come with T11" : ""}.`);
+    const finish = result.finish;
+    if (finish) {
+      if (finish.pr) say(`Pull request: ${finish.pr}${finish.verify === "red" ? " (a draft: the final check is red)" : ""}`);
+      else if (finish.note) say(finish.note);
+      else if (finish.pushed) say(`Pushed ${started.state.integrationBranch}. No pull request was opened.`);
+      say(`Summary: ${finish.summaryPath}`);
+      if (finish.verify === "red") say(`The final check of ${started.state.integrationBranch} is RED – read ${join(store.dir, "final-verify.log")} before you merge.`);
+    } else if (Object.keys(final?.stories ?? {}).length) {
+      say(`The integration branch ${started.state.integrationBranch} is local.`);
     }
     // A red base is a finished run with nothing to resume – and an error: the user has something to fix.
     if (result.status === "finished" && result.stop?.reason === "integration-red") return 1;

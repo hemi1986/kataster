@@ -8,9 +8,10 @@
  *   4. books     status `done`, the backlog, the repo map, the checks – one commit `ST-NNN: done`
  *
  * Before the first step the review files are rendered again from the run's state (`reviews.ts`) and committed when they
- * differ. What is not here yet: the conflict round (T11) – a conflict is reported with its files,
- * the branch is left as it was, and the driver blocks the story. Nothing here repairs a red integration branch: a
- * merge whose tree differs or a bookkeeping call that fails is `integration-red`, and the run stops.
+ * differ. A conflict is the conflict round (T11): the merge is left standing in the story's worktree with its markers,
+ * the driver sends the files to the builder (`merge-conflict`), and the builder finishes the merge with a commit. Nothing
+ * here repairs a red integration branch: a merge whose tree differs or a bookkeeping call that fails is
+ * `integration-red`, and the run stops.
  *
  * Nothing throws for a git or a process failure; every outcome is a value.
  */
@@ -24,11 +25,15 @@ import type { CriterionEvidence, GateReport, RunState, StoryRun } from "./types.
 
 export type MergeOutcome =
   | { kind: "merged"; commit: string }
-  /** The story branch conflicts with the integration branch. It is left as it was (the rebase or merge is aborted). */
+  /**
+   * The story branch conflicts with the integration branch. A `git merge` with the markers in the working tree is left
+   * standing in the story's worktree; `files` are the paths that conflict in that merge. The driver applies the event
+   * `merge-conflict`.
+   */
   | { kind: "conflict"; files: string[] }
   /** The gates are red on the updated branch: the event `gates`. */
   | { kind: "gates"; report: GateReport }
-  /** Updating the branch failed for another reason than a conflict. */
+  /** Updating the branch failed for another reason than a conflict (the rebase or merge is aborted): the event `step-failed`. */
   | { kind: "failed"; detail: string }
   /** The integration branch is not what the run expects; nothing is repaired and the run stops. */
   | { kind: "integration-red"; detail: string }
@@ -64,6 +69,9 @@ export interface MergeContext {
   signal: AbortSignal;
 }
 
+/** What the update step needs of the context (it is a function of its own for the tests). */
+export type UpdateContext = Pick<MergeContext, "run" | "story" | "worktree">;
+
 const tail = (text: string, max = 1500): string => (text.length > max ? `…${text.slice(-max)}` : text).trim();
 
 /** A script of the checkout, run as a process in `cwd` (E9): the integration worktree has its own copy. */
@@ -74,20 +82,68 @@ function script(cwd: string, path: string, args: string[], env: Record<string, s
   return { ok: true };
 }
 
-/** Step 1. Null when the branch is up to date or has taken the integration branch in. */
-function update(ctx: MergeContext): MergeOutcome | null {
+const conflictedFiles = (worktree: string): string[] => {
+  const r = git(worktree, ["diff", "--name-only", "--diff-filter=U"]);
+  return r.ok ? lines(r.stdout) : [];
+};
+
+/** Whether the branch has a merge commit of its own since the integration branch: a rebase would present its conflicts again. */
+function hasMergeCommit(worktree: string, integration: string): boolean {
+  const r = git(worktree, ["rev-list", "--merges", `${integration}..HEAD`]);
+  return r.ok && lines(r.stdout).length > 0;
+}
+
+/**
+ * `git merge` of the integration branch, to the end or to a standing conflict. `commit: false` stops a clean merge
+ * before the commit (`--no-commit`), so the caller decides what to do with it.
+ */
+function mergeIn(ctx: UpdateContext, commit: boolean): MergeOutcome | null {
+  const { worktree, run } = ctx;
+  const merged = git(worktree, ["merge", ...(commit ? ["--no-edit"] : ["--no-commit", "--no-ff"]), run.integrationBranch]);
+  if (merged.ok) return null;
+  const files = conflictedFiles(worktree);
+  // A conflict stays: the markers are what the builder works on. Anything else is aborted – the branch is as it was.
+  if (files.length) return { kind: "conflict", files };
+  const detail = `git merge ${run.integrationBranch}: ${tail(why(merged), 600)}`;
+  const aborted = abortMerge(worktree);
+  return { kind: "failed", detail: aborted.ok ? detail : `${detail} – and it could not be aborted: ${aborted.detail}` };
+}
+
+/** `git merge --abort` when a merge is under way; a merge that never started has nothing to abort. */
+export function abortMerge(worktree: string): { ok: true } | { ok: false; detail: string } {
+  if (!git(worktree, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok) return { ok: true };
+  const r = git(worktree, ["merge", "--abort"]);
+  return r.ok ? { ok: true } : { ok: false, detail: why(r) };
+}
+
+/**
+ * Step 1. Null when the branch is up to date or has taken the integration branch in.
+ *
+ * A rebase, unless the branch holds a merge (`story.mergedIn`, or a merge commit since the integration branch): after a
+ * merge a rebase would present the resolved conflict again (E18). A rebase that stops on a conflict is aborted and the
+ * same update is made as a merge: that one names every conflicting file (the rebase stops at the first commit and names
+ * fewer), and it can run through without a conflict – a change the branch takes back itself breaks only the rebase.
+ * Then the merge is committed here, and no builder is needed.
+ */
+export function updateBranch(ctx: UpdateContext): MergeOutcome | null {
   const { worktree, run, story } = ctx;
   if (git(worktree, ["merge-base", "--is-ancestor", run.integrationBranch, "HEAD"]).ok) return null;
-  const merge = story.mergedIn;
-  const r = merge ? git(worktree, ["merge", "--no-edit", run.integrationBranch]) : git(worktree, ["rebase", run.integrationBranch]);
-  if (r.ok) return null;
-  const conflicted = git(worktree, ["diff", "--name-only", "--diff-filter=U"]);
-  const files = conflicted.ok ? lines(conflicted.stdout) : [];
-  const detail = why(r);
-  const aborted = merge ? git(worktree, ["merge", "--abort"]) : git(worktree, ["rebase", "--abort"]);
-  if (!aborted.ok) return { kind: "failed", detail: `git ${merge ? "merge" : "rebase"} ${run.integrationBranch} failed (${tail(detail, 400)}) and could not be aborted: ${why(aborted)}` };
-  if (files.length) return { kind: "conflict", files };
-  return { kind: "failed", detail: `git ${merge ? "merge" : "rebase"} ${run.integrationBranch}: ${tail(detail, 600)}` };
+  if (story.mergedIn || hasMergeCommit(worktree, run.integrationBranch)) return mergeIn(ctx, true);
+
+  const rebased = git(worktree, ["rebase", run.integrationBranch]);
+  if (rebased.ok) return null;
+  const stopped = conflictedFiles(worktree);
+  const detail = why(rebased);
+  const aborted = git(worktree, ["rebase", "--abort"]);
+  if (!aborted.ok) return { kind: "failed", detail: `git rebase ${run.integrationBranch} failed (${tail(detail, 400)}) and could not be aborted: ${why(aborted)}` };
+  if (!stopped.length) return { kind: "failed", detail: `git rebase ${run.integrationBranch}: ${tail(detail, 600)}` };
+
+  const merged = mergeIn(ctx, false);
+  if (merged) return merged;
+  const committed = git(worktree, ["commit", "--no-edit"]);
+  if (committed.ok) return null;
+  const undone = abortMerge(worktree);
+  return { kind: "failed", detail: `git commit of the merge of ${run.integrationBranch}: ${tail(why(committed), 600)}${undone.ok ? "" : ` – and the merge could not be aborted: ${undone.detail}`}` };
 }
 
 /**
@@ -170,7 +226,7 @@ export async function mergeStory(ctx: MergeContext): Promise<MergeResult> {
     if (!written.ok) return done({ kind: "failed", detail: written.detail }, null);
   }
 
-  const updated = update(ctx);
+  const updated = updateBranch(ctx);
   if (updated) return done(updated, null);
 
   const gates = await runGates({

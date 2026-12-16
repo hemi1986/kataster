@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { git } from "../.claude/orchestrator/git.ts";
 import { commit } from "./fixtures/orchestrator/fake-harness.mjs";
-import { BRANCH, baseLog, builds, checkout, launch, project, run, sh, write } from "./fixtures/orchestrator/project.mjs";
+import { BRANCH, baseLog, builds, checkout, launch, project, run, sh, subjects, write } from "./fixtures/orchestrator/project.mjs";
 
 // --------------------------------------------------------------------------
 // T08b: the base is verified before the first story
@@ -115,10 +115,10 @@ test("a flaky test of a story: the story is done, the worktree gone, one line on
   assert.ok(story.notes.includes("flaky: test/a.test.mjs"));
   assert.ok(!existsSync(join(p.worktrees, "st-001")), "the worktree is removed – the shared log did not hold it");
   const logged = readFileSync(join(r.integration, "docs/stories/metrics/flaky.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.equal(logged.length, 1);
-  assert.equal(logged[0].file, "test/a.test.mjs");
-  assert.equal(logged[0].branch, "st-001-extract-helper");
-  assert.match(sh(p.dir, "show", "--name-only", "--format=", r.branch), /flaky\.jsonl/, "the done commit holds it");
+  // One line from the story's gates, one from the final check of the integration branch (it has no `seen` either).
+  assert.deepEqual(logged.map((l) => [l.file, l.branch]), [["test/a.test.mjs", "st-001-extract-helper"], ["test/a.test.mjs", r.branch]]);
+  assert.match(sh(p.dir, "show", "--name-only", "--format=", `${r.branch}~1`), /flaky\.jsonl/, "the done commit holds the story's line");
+  assert.deepEqual(subjects(p.dir, r.branch).slice(0, 2), [`${r.state.run}: log the flaky tests of the final check`, "ST-001: done"]);
   assert.doesNotMatch(sh(p.dir, "log", "--name-only", "--format=", "main..st-001-extract-helper"), /flaky\.jsonl/, "no commit of the story branch does");
   assert.deepEqual(checkout(p.dir), before, "the main checkout is untouched");
 });
@@ -147,6 +147,7 @@ test("a flaky log that git ignores goes to the main checkout and nothing is comm
   const r = await launch(p, [builds()]);
   assert.equal(r.state.stories["ST-001"].phase, "done");
   assert.doesNotMatch(sh(p.dir, "show", "--name-only", "--format=", r.branch), /flaky\.jsonl/);
-  assert.equal(readFileSync(join(p.dir, "docs/stories/metrics/flaky.jsonl"), "utf8").trim().split("\n").length, 1);
+  // The story's gates and the final check each found it once; both lines are in the main checkout, none is committed.
+  assert.equal(readFileSync(join(p.dir, "docs/stories/metrics/flaky.jsonl"), "utf8").trim().split("\n").length, 2);
   assert.equal(sh(p.dir, "status", "--porcelain"), "", "the main checkout shows nothing: git ignores the log");
 });

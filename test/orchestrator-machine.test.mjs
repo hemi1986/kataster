@@ -61,7 +61,7 @@ const EVENTS = {
   retry: { type: "retry" },
 };
 
-/** Table 5.2 – the only (phase, event) pairs that do not throw. `merging` + `step-failed` is T08's addition (no conflict round yet). */
+/** Table 5.2 – the only (phase, event) pairs that do not throw. `merging` + `step-failed` is T08's addition: a merge that fails for another reason than a conflict. */
 const ALLOWED = {
   planned: ["started", "setup-failed"],
   implementing: ["implemented", "step-failed"],
