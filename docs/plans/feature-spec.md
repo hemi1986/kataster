@@ -28,7 +28,7 @@ differs from a line number or a name here, the code holds; say so in the pull re
 | **D7** | No status and no approval of its own. The user sees the spec when approving the stories. It is final when the closing story is `done`; a later change is a new feature |
 | **D8** | Where the file exists, its rules are errors. Where it is missing, there is a warning at most: an upgrade turns no backlog red |
 | **D9** | `/feature` writes the spec when it derives two or more stories. Single stories, bugs and chores have none |
-| **D10** | A builder never edits the spec. What it finds is reported, handed to later stories of the same run and listed for the user (T09b of the orchestrator plan) |
+| **D10** | A builder never edits the spec. What it finds is reported, handed to later stories of the same run and listed for the user (T09b of the orchestrator plan; T09d: what a reviewer finds too) |
 | **D11** | The spec is local. The backlog sync does not touch it |
 
 Not part of this plan: the old `/marathon` (it works with the new type without a change, because that type always takes the
