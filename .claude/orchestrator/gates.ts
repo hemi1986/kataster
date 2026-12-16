@@ -46,6 +46,12 @@ const PROTECTED_PREFIXES = [".claude/", ".opencode/", "docs/adr/"];
 const PROTECTED_FILES = ["AGENTS.md", "CLAUDE.md", "docs/stories/OPEN_QUESTIONS.md"];
 /** Rendered from the stories; a hook renders them again when a box is ticked, the orchestrator puts them back. */
 const GENERATED = ["docs/stories/BACKLOG.md", "docs/stories/DONE.md"];
+/**
+ * The flaky log: `verify.ts` appends to it, and it is the same file for every story. On a story branch it would break
+ * `git worktree remove`, the merge into a worktree that has changed it, and – with two stories – the rebase. So it is
+ * never on a story branch: restored like the files above, and reset after the verify gate.
+ */
+export const FLAKY_LOG = "docs/stories/metrics/flaky.jsonl";
 /** Collected metrics never make a tree dirty (the convention of `lib/git.ts`); the orchestrator commits them itself. */
 const METRICS_DIR = "docs/stories/metrics/";
 /** Words of the commits the orchestrator makes on a story branch itself – they are no work of the builder. */
@@ -376,14 +382,15 @@ function criteria(env: Env): { result: GateResult; unproven: string[] } {
 
 interface VerifyStep { name: string; ok: boolean; skipped?: boolean; advisory?: boolean; output?: string }
 
-function readVerify(file: string): { ok: boolean; steps: VerifyStep[] } | null {
+function readVerify(file: string): { ok: boolean; steps: VerifyStep[]; flaky: string[] } | null {
   try {
     const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const doc = raw as { ok?: unknown; steps?: unknown };
+    const doc = raw as { ok?: unknown; steps?: unknown; flaky?: unknown };
     if (typeof doc.ok !== "boolean" || !Array.isArray(doc.steps)) return null;
     const steps = doc.steps.filter((s): s is VerifyStep => s !== null && typeof s === "object" && typeof (s as VerifyStep).name === "string" && typeof (s as VerifyStep).ok === "boolean");
-    return { ok: doc.ok, steps };
+    const flaky = Array.isArray(doc.flaky) ? doc.flaky.filter((f): f is string => typeof f === "string" && f !== "") : [];
+    return { ok: doc.ok, steps, flaky };
   } catch {
     return null;
   }
@@ -391,30 +398,64 @@ function readVerify(file: string): { ok: boolean; steps: VerifyStep[] } | null {
 
 const minutes = (ms: number): string => `${+(ms / 60_000).toFixed(2)} min`;
 
-async function verify(env: Env): Promise<GateResult> {
-  const { ctx } = env;
-  const script = join(ctx.worktree, ".claude", "skills", "implement", "scripts", "verify.ts");
-  if (!existsSync(script)) return fail("verify", "verify.ts is missing in the worktree", script);
+export interface VerifyOptions {
+  worktree: string;
+  env: Record<string, string>;
+  e2e: boolean;
+  timeoutMs: number;
+  /** The output of the run is appended here. */
+  logFile: string;
+  signal: AbortSignal;
+}
+
+/**
+ * `verify.ts --reuse --json` in a worktree, read as a gate result: gate 5, and the check of the base before the first
+ * story. `flaky` is what the verify JSON names; a red or an aborted run has none.
+ */
+export async function runVerify(opts: VerifyOptions): Promise<{ result: GateResult; flaky: string[] }> {
+  const script = join(opts.worktree, ".claude", "skills", "implement", "scripts", "verify.ts");
+  if (!existsSync(script)) return { result: fail("verify", "verify.ts is missing in the worktree", script), flaky: [] };
+  const log = (text: string): void => {
+    try {
+      mkdirSync(dirname(opts.logFile), { recursive: true });
+      appendFileSync(opts.logFile, text);
+    } catch {
+      // The log is a convenience; a gate does not fail for it.
+    }
+  };
   const dir = mkdtempSync(join(tmpdir(), "kataster-verify-"));
   const jsonFile = join(dir, "verify.json");
   try {
-    const ran = await runNode([script, "--reuse", ...(ctx.e2e ? ["--e2e"] : []), "--json", jsonFile], {
-      cwd: ctx.worktree,
-      env: ctx.env,
-      timeoutMs: ctx.timeoutMs,
-      signal: ctx.signal,
-      onData: env.log,
+    const ran = await runNode([script, "--reuse", ...(opts.e2e ? ["--e2e"] : []), "--json", jsonFile], {
+      cwd: opts.worktree,
+      env: opts.env,
+      timeoutMs: opts.timeoutMs,
+      signal: opts.signal,
+      onData: log,
     });
-    if (ran.timedOut) return fail("verify", `timeout after ${minutes(ctx.timeoutMs)}`, ran.output);
-    if (ran.aborted) return fail("verify", "aborted", ran.output);
+    const red = (summary: string, excerpt: string): { result: GateResult; flaky: string[] } => ({ result: fail("verify", summary, excerpt), flaky: [] });
+    if (ran.timedOut) return red(`timeout after ${minutes(opts.timeoutMs)}`, ran.output);
+    if (ran.aborted) return red("aborted", ran.output);
     const result = readVerify(jsonFile);
-    if (!result) return fail("verify", `verify.ts wrote no result (exit ${ran.code})`, ran.output);
-    if (result.ok && ran.code === 0) return pass("verify", "lint, typecheck, tests and artifacts are green");
-    const red = result.steps.filter((s) => !s.ok && !s.advisory && !s.skipped);
-    if (!red.length) return fail("verify", `verify.ts exited ${ran.code}${result.ok ? " although its result is green" : ""}`, ran.output);
-    return fail("verify", `${red.map((s) => s.name).join(", ")} red`, verifyExcerpt(red.map((s) => ({ name: s.name, output: s.output ?? "" }))));
+    if (!result) return red(`verify.ts wrote no result (exit ${ran.code})`, ran.output);
+    if (result.ok && ran.code === 0) return { result: pass("verify", "lint, typecheck, tests and artifacts are green"), flaky: result.flaky };
+    const bad = result.steps.filter((s) => !s.ok && !s.advisory && !s.skipped);
+    if (!bad.length) return red(`verify.ts exited ${ran.code}${result.ok ? " although its result is green" : ""}`, ran.output);
+    return red(`${bad.map((s) => s.name).join(", ")} red`, verifyExcerpt(bad.map((s) => ({ name: s.name, output: s.output ?? "" }))));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The flaky log back to what `HEAD` has – or gone, when `HEAD` has none. Whatever `verify.ts` appended there belongs to
+ * the run, not to the branch: the orchestrator writes the lines itself, on the integration branch (5.8).
+ */
+export function resetFlakyLog(worktree: string): void {
+  if (git(worktree, ["cat-file", "-e", `HEAD:${FLAKY_LOG}`]).ok) git(worktree, ["checkout", "HEAD", "--", FLAKY_LOG]);
+  else {
+    git(worktree, ["rm", "-q", "-f", "--cached", "--ignore-unmatch", "--", FLAKY_LOG]);
+    rmSync(join(worktree, FLAKY_LOG), { force: true });
   }
 }
 
@@ -427,7 +468,7 @@ function restoreGenerated(env: Env): void {
   if (!mergeBase) return;
   const atBase = (f: string): boolean => git(ctx.worktree, ["cat-file", "-e", `${mergeBase}:${f}`]).ok;
   // `git diff` does not see an untracked file: one the base does not have counts when it is there at all.
-  const differing = GENERATED.filter((f) =>
+  const differing = [...GENERATED, FLAKY_LOG].filter((f) =>
     atBase(f) ? !git(ctx.worktree, ["diff", "--quiet", mergeBase, "--", f]).ok : existsSync(join(ctx.worktree, f)) || git(ctx.worktree, ["cat-file", "-e", `HEAD:${f}`]).ok,
   );
   if (!differing.length) return;
@@ -479,6 +520,7 @@ export async function runGates(ctx: GateContext): Promise<GateReport> {
 
   const results: GateResult[] = [];
   let unproven: string[] = [];
+  let flaky: string[] = [];
   const steps: [GateName, () => GateResult | Promise<GateResult>][] = [
     ["protected-paths", () => protectedPaths(env)],
     ["committed", () => committedWork(env)],
@@ -491,7 +533,14 @@ export async function runGates(ctx: GateContext): Promise<GateReport> {
         return r.result;
       },
     ],
-    ["verify", () => verify(env)],
+    [
+      "verify",
+      async () => {
+        const r = await runVerify({ worktree: ctx.worktree, env: ctx.env, e2e: ctx.e2e ?? false, timeoutMs: ctx.timeoutMs, logFile: ctx.logFile, signal: ctx.signal });
+        flaky = r.flaky;
+        return r.result;
+      },
+    ],
   ];
   for (const [name, gate] of steps) {
     log(`\n## ${name}\n`);
@@ -505,5 +554,6 @@ export async function runGates(ctx: GateContext): Promise<GateReport> {
     results.push(result);
     if (!result.ok) break;
   }
-  return { ok: results.every((r) => r.ok), at, commit, durationMs: Date.now() - started, results, logFile: ctx.logFile, unproven };
+  resetFlakyLog(ctx.worktree);
+  return { ok: results.every((r) => r.ok), at, commit, durationMs: Date.now() - started, results, logFile: ctx.logFile, unproven, flaky };
 }

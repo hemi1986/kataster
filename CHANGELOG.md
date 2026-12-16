@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+**Orchestrator, step 8b of 18 (T08b of `docs/plans/deterministic-orchestrator.md`): the base is checked, the flaky log stays off the branches.**
+
+- **The base is verified before the first story.** Once per new run, and only when a story can start: the integration
+  worktree gets the project's own setup (`commands.install`, `worktree.copy`) and `verify.ts` runs there. Every story is
+  cut from this base, so a red one would turn the verify gate red for each of them and the builder would spend its fix
+  rounds on an error that is not its own. Red – or a setup that fails – ends the run with no story started and no model
+  call: status `finished` (nothing to resume; the next run is cut from the repaired base), reason `integration-red`,
+  exit 1, the end of the output on the terminal, the log in `<run>/base-verify.log`, the integration worktree removed
+  (the branch stays). Green: a line `base-verify` in `log.jsonl`. There is no switch to skip it; `--check` and
+  `--dry-run` leave it out and say so.
+- `gates.ts`: `runVerify` – gate 5 and the base check use the one function; `GateReport.flaky` carries the files the
+  verify JSON names. `docs/stories/metrics/flaky.jsonl` is treated like the generated backlog files: a story branch never
+  has it (restored before the gates, reset after them – in the story worktree and in the integration worktree), and a
+  flaky file is a note `flaky: <file>` on the story.
+- The books (`merge.ts`) write the log on the integration branch: one line per flaky file of the story and, with the first
+  merge, those of the base check, in the commit `ST-NNN: done`. A log that git ignores (`artifacts.commitMetrics: false`)
+  is written in the main checkout and nothing is committed for it.
+- `verify.ts` does not append to the flaky log when `KATASTER_ORCHESTRATED=1` (a builder could commit the line, and the
+  rebase of the next story would conflict), and `--reuse` keeps `flaky` in its JSON, so a test that wobbled for the
+  builder is not lost on the way. Without the variable nothing changes.
+
 **Orchestrator, step 8 of 18 (T08 of `docs/plans/deterministic-orchestrator.md`): the first run.** `kataster run` exists –
 one story of the fast lane, with OpenCode, one at a time, from `ready` to `done` on the integration branch.
 

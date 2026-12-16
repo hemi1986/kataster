@@ -17,7 +17,8 @@ import { stopReason } from "./decide.ts";
 import type { StopFacts } from "./decide.ts";
 import { newStory, type StoryEvent, transition } from "./machine.ts";
 import { mergeStory } from "./merge.ts";
-import { runGates } from "./gates.ts";
+import { resetFlakyLog, runGates, runVerify } from "./gates.ts";
+import type { FlakyEntry } from "../lib/flaky.ts";
 import type { HarnessAdapter } from "./harness/types.ts";
 import { runStep, type StepDone } from "./step.ts";
 import type { Store } from "./store.ts";
@@ -84,7 +85,7 @@ export function startRun(opts: StartOptions): Started {
   const { root, config, profile } = opts;
   const made = createIntegration({ root, config, profile, now: opts.now });
   if (!made.ok) return { ok: false, detail: made.detail };
-  // The integration worktree runs scripts only (probe, bookkeeping), never the project's install.
+  // Scripts only (the probe, `yaml`): the project's install runs later, and only when a story can start (`checkBase`).
   const prepared = prepareWorktree({ root, worktree: made.worktree, config: { ...config, worktree: { ...config.worktree, setup: [], copy: [] } }, profile });
   if (!prepared.ok) return { ok: false, detail: `integration worktree: ${prepared.detail}` };
   const limits = { ...config.limits };
@@ -144,6 +145,11 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   const backlog = profile.backlog;
   const noTracker = backlog !== null && typeof backlog === "object" && (backlog as Obj).provider === "jira";
   const skipped = new Set<string>();
+  /** Flaky files the check of the base found; the first merge writes them to the log (5.8) and clears this. */
+  let baseFlaky: FlakyEntry[] = [];
+  let baseChecked = false;
+  /** The base was red: no story ran, the run is finished – there is nothing to resume (5.5). */
+  let baseRed = false;
   /** Why the run cannot go on; set by a step, a merge or the integration worktree, read by the loop. */
   const stopped: { halt: Halt | null } = { halt: null };
 
@@ -311,6 +317,8 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
         say(`${id}: merging into ${run.integrationBranch}`);
         const worktree = story.worktree ?? "";
         const merged = await mergeStory({
+          root,
+          baseFlaky,
           run,
           story,
           worktree,
@@ -338,6 +346,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
         const outcome = merged.outcome;
         switch (outcome.kind) {
           case "merged": {
+            baseFlaky = [];
             apply(id, { type: "merged", commit: outcome.commit }, { record });
             const removed = removeWorktree(root, worktree);
             if (!removed.ok) apply(id, null, { notes: [`the worktree ${worktree} stays: ${removed.detail}`] });
@@ -409,8 +418,46 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     return { entry: null, red: null };
   };
 
-  // ---- the loop ---------------------------------------------------------------
   let reason: { reason: StopReason; detail: string } | null = null;
+
+  // ---- the base ------------------------------------------------------------------
+  /**
+   * Once per new run, before the first story: `verify.ts` in the integration worktree. Every story is cut from this
+   * base, so a red one turns the verify gate red for each of them and the builder spends its fix rounds on an error
+   * that is not its own. Green: go on. Red: no story, no model call.
+   */
+  const checkBase = async (run: RunState): Promise<"green" | "red" | "interrupted"> => {
+    const logFile = join(store.dir, "base-verify.log");
+    say(`checking the base ${run.base} before the first story`);
+    const started = Date.now();
+    const env = { KATASTER_ORCHESTRATED: "1", KATASTER_RUN: run.run, KATASTER_SLOT: "0" };
+    // Now, and not in `startRun`: a run without a startable story installs nothing. Without the project's dependencies the
+    // base would always be red; an install that fails is a red base as well.
+    const prepared = prepareWorktree({ root, worktree: run.integrationWorktree, config, profile, env });
+    const r = !prepared.ok
+      ? { result: { name: "verify" as const, ok: false, summary: `the setup of the base failed – ${prepared.detail}`, excerpt: prepared.detail }, flaky: [] as string[] }
+      : await runVerify({ worktree: run.integrationWorktree, env, e2e: config.gates.e2e, timeoutMs: run.limits.gateTimeoutMinutes * 60_000, logFile, signal });
+    // What verify.ts appended to the flaky log is the run's, not the branch's: the books write it with the first story.
+    resetFlakyLog(run.integrationWorktree);
+    const ms = Math.max(0, Date.now() - started);
+    if (signal.aborted) return "interrupted";
+    store.log({ type: "base-verify", ok: r.result.ok, ms, flaky: r.flaky });
+    if (r.result.ok) {
+      const at = iso();
+      baseFlaky = r.flaky.map((file) => ({ at, file, branch: run.integrationBranch, commit: run.baseCommit }));
+      return "green";
+    }
+    const detail = `the base is red before the first story: ${r.result.summary}`;
+    say(`error: ${detail}`);
+    for (const line of r.result.excerpt.split("\n").slice(-40)) say(`  ${line}`);
+    say(`log: ${logFile}`);
+    const removed = removeWorktree(root, run.integrationWorktree);
+    say(`no story was started; fix ${run.base} and start \`kataster run\` again${removed.ok ? "" : ` (the worktree ${run.integrationWorktree} stays: ${removed.detail})`}`);
+    reason = { reason: "integration-red", detail };
+    return "red";
+  };
+
+  // ---- the loop ---------------------------------------------------------------
   try {
     try {
       await adapter.open(root, { KATASTER_ORCHESTRATED: "1", KATASTER_RUN: initial.run });
@@ -439,6 +486,18 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
         reason = stop ?? { reason: "nothing-left", detail: "no story is left that can start" };
         break;
       }
+      if (!baseChecked && Object.keys(run.stories).length === 0) {
+        baseChecked = true;
+        const base = await checkBase(run);
+        if (base === "interrupted") {
+          stopped.halt = { reason: "interrupted", detail: "the run was interrupted while the base was checked" };
+          break;
+        }
+        if (base === "red") {
+          baseRed = true;
+          break;
+        }
+      }
       register(picked.entry);
       await runStory(picked.entry.id);
       if (stopped.halt) break;
@@ -450,7 +509,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   const final = read();
   const stop = stopped.halt ?? reason;
   const open = Object.values(final.stories).some((s) => WORK_PHASES.includes(s.phase));
-  const isStopped = open || (stop !== null && ["harness-unavailable", "interrupted", "integration-red"].includes(stop.reason));
+  const isStopped = !baseRed && (open || (stop !== null && ["harness-unavailable", "interrupted", "integration-red"].includes(stop.reason)));
   const result = store.update((st) => {
     st.status = isStopped ? "stopped" : "finished";
     st.stop = stop ? { at: iso(), reason: stop.reason, detail: stop.detail } : null;

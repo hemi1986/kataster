@@ -156,6 +156,8 @@ export function transition(story: StoryRun, event: StoryEvent, limits: Limits, n
 
     case "gates": {
       only("verifying", "merging");
+      // A flaky test is no reason to stop; the story's notes keep which one (and the books log it once, 5.8).
+      addNotes(s, (event.report.flaky ?? []).map((f) => `flaky: ${f}`));
       if (!event.report.ok) return backToWork(s, { kind: "gates", failed: event.report.results.filter((r) => !r.ok) }, limits, now);
       // A green run is no event in `merging`: the merge queue goes straight on to the merge.
       if (story.phase === "merging") throw refuse("a green run in merging is no event");

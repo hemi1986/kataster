@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_ORCHESTRATOR_CONFIG } from "../.claude/orchestrator/config.ts";
 import {
-  clip, criteriaProblems, EXCERPT_MAX, isProtected, runGates, specText, splitTestRef, verifyExcerpt,
+  clip, criteriaProblems, EXCERPT_MAX, isProtected, resetFlakyLog, runGates, runVerify, specText, splitTestRef, verifyExcerpt,
 } from "../.claude/orchestrator/gates.ts";
 import { git } from "../.claude/orchestrator/git.ts";
 import { newStory } from "../.claude/orchestrator/machine.ts";
@@ -59,7 +59,7 @@ const story = (id, type) =>
 
 const STUB_VERIFY = `
 import { spawn } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 const out = process.argv[process.argv.indexOf("--json") + 1];
 const mode = process.env.STUB_VERIFY ?? "green";
 const write = (doc) => writeFileSync(out, JSON.stringify({ at: "now", commit: "x", ...doc }));
@@ -67,7 +67,12 @@ const big = (c) => c.repeat(20000) + "END-" + c;
 console.log("stub verify " + mode + " " + process.argv.slice(2).join(" "));
 if (process.env.STUB_ARGS) appendFileSync(process.env.STUB_ARGS, process.argv.slice(2).join(" ") + "\\n");
 if (mode === "green") write({ ok: true, steps: [{ name: "lint", ok: true }, { name: "test", ok: true }] });
-else if (mode === "advisory") write({ ok: true, steps: [{ name: "language", ok: false, advisory: true, output: "warn" }] });
+else if (mode === "flaky") {
+  // What the real verify.ts does for a test that was red in the suite and green on its own: a line in the shared log.
+  mkdirSync("docs/stories/metrics", { recursive: true });
+  appendFileSync("docs/stories/metrics/flaky.jsonl", JSON.stringify({ at: "now", file: "test/a.test.mjs", branch: null, commit: null }) + "\\n");
+  write({ ok: true, flaky: ["test/a.test.mjs"], steps: [{ name: "test", ok: true }] });
+} else if (mode === "advisory") write({ ok: true, steps: [{ name: "language", ok: false, advisory: true, output: "warn" }] });
 else if (mode === "red") {
   write({ ok: false, steps: [{ name: "lint", ok: true }, { name: "test", ok: false, output: "FAIL src/a.test.mjs\\n  expected 1 got 2" }, { name: "typecheck", ok: false, output: "error TS2322" }] });
   process.exit(1);
@@ -567,4 +572,45 @@ test("gates never throw: a worktree that is not a repository is a red gate", asy
   assert.equal(r.ok, false);
   assert.equal(r.results.at(-1).ok, false);
   assert.equal(r.results[0].name, "protected-paths");
+});
+
+// --------------------------------------------------------------------------
+// The flaky log (T08b): never on a story branch
+// --------------------------------------------------------------------------
+test("a flaky test: the report names the file, and the shared log is not left in the worktree", async () => {
+  const w = finished();
+  const r = await gates(w, { criteria: evidence, env: { KATASTER_ORCHESTRATED: "1", STUB_VERIFY: "flaky" } });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.flaky, ["test/a.test.mjs"]);
+  assert.ok(!existsSync(join(w.worktree, "docs/stories/metrics/flaky.jsonl")), "verify.ts wrote it, the gates took it away");
+  assert.equal(run(w.worktree, "status", "--porcelain"), "");
+  assert.deepEqual((await gates(w, { criteria: evidence })).flaky, [], "a green run without a flaky file has none");
+});
+
+test("a flaky log the builder committed is taken off the branch again, with the generated files", async () => {
+  const w = finished();
+  commit(w, { "docs/stories/metrics/flaky.jsonl": '{"at":"x","file":"test/z.test.mjs","branch":null,"commit":null}\n' }, `${w.id}: oops`);
+  const base = run(w.worktree, "merge-base", integration.branch, "HEAD");
+  assert.match(run(w.worktree, "diff", "--name-only", base, "HEAD"), /flaky\.jsonl/);
+  const r = await gates(w, { criteria: evidence });
+  assert.equal(r.ok, true, JSON.stringify(r.results));
+  assert.doesNotMatch(run(w.worktree, "diff", "--name-only", base, "HEAD"), /flaky\.jsonl/);
+  assert.match(run(w.worktree, "log", "-1", "--format=%s"), /restore the generated backlog/);
+});
+
+test("runVerify: the one function of gate 5 and of the check of the base – green with flaky files, red with an excerpt", async () => {
+  const w = finished();
+  const logFile = join(scratch, "logs", "run-verify.log");
+  const options = { worktree: w.worktree, e2e: false, timeoutMs: 60_000, logFile, signal: new AbortController().signal };
+  const flaky = await runVerify({ ...options, env: { STUB_VERIFY: "flaky" } });
+  assert.equal(flaky.result.ok, true);
+  assert.deepEqual(flaky.flaky, ["test/a.test.mjs"]);
+  const red = await runVerify({ ...options, env: { STUB_VERIFY: "red" } });
+  assert.equal(red.result.ok, false);
+  assert.equal(red.result.summary, "test, typecheck red");
+  assert.match(red.result.excerpt, /expected 1 got 2/);
+  assert.deepEqual(red.flaky, []);
+  assert.match(readFileSync(logFile, "utf8"), /stub verify red/);
+  resetFlakyLog(w.worktree);
+  assert.equal(run(w.worktree, "status", "--porcelain"), "");
 });

@@ -169,6 +169,8 @@ export interface GateReport {
   logFile: string;
   /** Criteria that only a `note` proves. */
   unproven: string[];
+  /** Test files that failed in the suite and were green on their own (`flaky` of the verify JSON); empty when none. */
+  flaky: string[];
 }
 
 // --------------------------------------------------------------------------
