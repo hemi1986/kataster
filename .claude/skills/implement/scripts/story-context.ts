@@ -5,6 +5,8 @@
  *   - the name of the story branch and the story's lane (lib/lane.ts)
  *   - the story itself and the exact test titles its scenarios need
  *   - dependencies and their status
+ *   - the feature around the story: goal, limit, the other stories and the interactions it takes part in, from
+ *     `docs/features/<slug>.md` (a closing story gets all of them); the rule IDs of those it builds join the model below
  *   - from events.yaml: linked events, the commands producing them (with rules), their aggregates (with invariants),
  *     policies triggered by the events, every other ID the story mentions (read models, policies, hotspots, …)
  *     and the hotspots referring to any of these – an open hotspot in full, a decided one as one line
@@ -19,6 +21,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
+import { parseFeature } from "../../../lib/feature-spec.ts";
 import { describeLane, storyLane } from "../../../lib/lane.ts";
 import * as pack from "../../../lib/pack.ts";
 import { yamlBlock } from "../../../lib/query.ts";
@@ -58,7 +61,26 @@ if (d.hasScenarios(story.meta)) {
 } else {
   out.push("## Acceptance checklist", "", "Tick each item (`- [x]`) in the story file when it is done.", "");
 }
-const deps = d.dependenciesOf(story, stories);
+// The feature around the story. Read with `parseFeature`, not `featureCheck`: the pack shows what the file says, and a
+// closed feature keeps its errors visible.
+const slug = d.featureOf(story.meta);
+const featureInput = ((): pack.FeatureSectionInput | null => {
+  if (slug === null) return null;
+  const path = d.featurePath(slug);
+  const text = path !== null && existsSync(path) ? readFileSync(path, "utf8") : null;
+  const parsed = text === null ? null : parseFeature(slug, text);
+  return {
+    slug,
+    id,
+    stories: d.featureStories(stories),
+    titles: new Map([...stories].map(([sid, s]) => [sid, String(s.meta.title ?? "")])),
+    file: parsed === null ? null : { path: d.rel(path as string), spec: parsed.spec, errors: parsed.errors },
+  };
+})();
+const featureLines = featureInput ? pack.featureSection(featureInput) : [];
+const inFeature = new Set(featureInput && featureLines.length ? pack.featureOthers(featureInput.slug, id, featureInput.stories) : []);
+
+const deps = d.dependenciesOf(story, stories).filter((dep) => !(story.meta.type === d.FEATURE_CHECK && inFeature.has(dep)));
 if (deps.length) {
   out.push("## Dependencies", "");
   for (const dep of deps) {
@@ -67,6 +89,7 @@ if (deps.length) {
   }
   out.push("");
 }
+if (featureLines.length) out.push(...featureLines, "");
 
 // Research sources: evidence the story cites. Expiry is advisory, but a missing or invalid file is a finding.
 const sources = research.sourceRefs(story.meta);
@@ -114,6 +137,7 @@ if (model) {
   for (const c of items("commands")) if (list(c.produces).some((ev) => events.includes(ev))) pick(c.id);
   for (const p of items("policies")) if (list(p.when).some((ev) => events.includes(ev))) pick(p.id);
   for (const m of storyText.matchAll(/\b(?:AGG|EVT|CMD|POL|RM|HS|ACT|EXT)-[A-Za-z0-9]+\b/g)) pick(m[0]);
+  if (featureInput) pack.featureRuleIds(featureInput).forEach(pick);
   for (const item of picked.values()) if (item.aggregate) aggregates.add(item.aggregate);
   aggregates.forEach(pick);
   const ids = new Set(picked.keys());

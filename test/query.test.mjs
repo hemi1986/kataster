@@ -408,7 +408,7 @@ test("q feature-pack: --context and --feature name the scope; no match is said, 
   const out = ok(["feature-pack", "--context", "BC-Order", "--context", "BC-Billing", "--feature", "checkout"]);
   assert.match(out, /## BC-Order – Order/);
   assert.match(out, /## BC-Billing – Billing/);
-  assert.match(out, /## Stories of feature checkout[\s\S]*ST-001[\s\S]*ST-002/);
+  assert.match(out, /## Feature `checkout`[\s\S]*ST-001[\s\S]*ST-002/);
   const none = ok(["feature-pack", "--find", "qwertyuiop"]);
   assert.match(none, /Nothing matches/);
   assert.match(none, /No context matched/);
@@ -459,7 +459,7 @@ const snapshot = (base) => {
 
 test("q is read-only: no query changes a file, and the sources hold no call that writes", () => {
   const before = snapshot(dir);
-  for (const args of [["CMD-PlaceOrder"], ["context", "BC-Order"], ["adr", "list"], ["gaps"], ["stories"], ["find", "order"], ["feature-pack", "--find", "order"]]) ok(args);
+  for (const args of [["CMD-PlaceOrder"], ["context", "BC-Order"], ["adr", "list"], ["gaps"], ["stories"], ["feature", "checkout"], ["find", "order"], ["feature-pack", "--find", "order"]]) ok(args);
   assert.equal(snapshot(dir), before);
   for (const file of [".claude/lib/query.ts", ".claude/skills/domain-model/scripts/q.ts"]) {
     const source = readFileSync(join(root, file), "utf8");

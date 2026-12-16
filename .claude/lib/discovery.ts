@@ -688,6 +688,26 @@ export function featureRules(model: Obj | null): Rules | null {
   return rules;
 }
 
+/**
+ * The stories as the feature rules see them (`FeatureStory`): feature, type, status and the dependencies from
+ * `dependenciesOf`. The text of a story is read only for the IDs in `withText` (P3 needs it for the ones a spec names).
+ * `featureCheck`, the context pack and `q feature` all read the stories through this one view.
+ */
+export function featureStories(stories: Map<string, Story>, withText: Set<string> = new Set()): Map<string, FeatureStory> {
+  const view = new Map<string, FeatureStory>();
+  for (const [id, s] of stories) {
+    view.set(id, {
+      id,
+      feature: featureOf(s.meta),
+      type: String(s.meta.type),
+      status: String(s.meta.status),
+      deps: dependenciesOf(s, stories),
+      text: withText.has(id) ? readFileSync(s.path, "utf8") : "",
+    });
+  }
+  return view;
+}
+
 export interface FeatureResult {
   /** null when the file cannot be read as a spec. */
   spec: FeatureSpec | null;
@@ -706,18 +726,7 @@ export function featureCheck(slug: string, stories: Map<string, Story>, model: O
   const path = featurePath(slug);
   if (path === null || !existsSync(path)) return null;
   const { spec, errors } = parseFeature(slug, readFileSync(path, "utf8"));
-  const named = new Set(spec?.interactions.flatMap((i) => i.stories) ?? []);
-  const view = new Map<string, FeatureStory>();
-  for (const [id, s] of stories) {
-    view.set(id, {
-      id,
-      feature: featureOf(s.meta),
-      type: String(s.meta.type),
-      status: String(s.meta.status),
-      deps: dependenciesOf(s, stories),
-      text: named.has(id) ? readFileSync(s.path, "utf8") : "",
-    });
-  }
+  const view = featureStories(stories, new Set(spec?.interactions.flatMap((i) => i.stories) ?? []));
   if (spec === null) {
     const closed = lateStories(slug, view);
     const isClosed = [...view.values()].some((s) => s.feature === slug && s.type === FEATURE_CHECK && s.status === "done");

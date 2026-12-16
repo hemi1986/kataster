@@ -6,8 +6,10 @@
  * story does not name is one line, a data model or context map is the block of the story's own aggregate or context.
  * Nothing is dropped without a pointer to where the full text is.
  *
- * Same rules as the rest of the payload: Node >= 22.18, erasable TypeScript only, no imports.
+ * Same rules as the rest of the payload: Node >= 22.18, erasable TypeScript only. The one import is `feature-spec.ts`,
+ * which is pure as well.
  */
+import { buildingStory, type FeatureSpec, type FeatureStory, type Interaction } from "./feature-spec.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Obj = Record<string, any>;
@@ -170,3 +172,132 @@ export function usedGlossaryEntries(entries: { term: string; text: string }[], s
     .filter(({ term }) => new RegExp(`\\b${term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(lower))
     .map((e) => e.text);
 }
+
+// --------------------------------------------------------------------------
+// The feature around a story (docs/features/<slug>.md, rules in lib/feature-spec.ts)
+// --------------------------------------------------------------------------
+export interface FeatureSectionInput {
+  slug: string;
+  /** The story the pack is for. */
+  id: string;
+  /** Every story, from `featureStories` (`lib/discovery.ts`). */
+  stories: Map<string, FeatureStory>;
+  titles: Map<string, string>;
+  /** The spec file as `parseFeature` read it; null when there is no file. */
+  file: { path: string; spec: FeatureSpec | null; errors: string[] } | null;
+}
+
+/** The other stories of the feature that are not superseded, in ID order. */
+export function featureOthers(slug: string, id: string, stories: Map<string, FeatureStory>): string[] {
+  return [...stories.values()]
+    .filter((s) => s.feature === slug && s.id !== id && s.status !== "superseded")
+    .map((s) => s.id)
+    .sort();
+}
+
+const OUT_NONE = /^[-*]\s+none\s*$/i;
+const CLOSING_NOTE =
+  "This story checks the finished feature. Write the scenarios as tests against what is there. Where one is red, " +
+  "fix the code as far as the documented rules say what is right; where they do not, the story is blocked.";
+const OTHER_BUILDS_NOTE =
+  "An interaction another story builds is not missing here: do not build it, and do not report it as a finding. " +
+  "A merge blocker is reported in any case.";
+
+interface Shown {
+  interaction: Interaction;
+  /** What the story does with it: builds it, leaves it to the building story, or the order is not settled. */
+  role: "builds" | "elsewhere" | "unordered";
+  building: string | null;
+}
+
+/** The interactions that name the story, each with the building story (3.3). A closing story is named by none. */
+function shown(input: FeatureSectionInput): Shown[] {
+  const spec = input.file?.spec;
+  if (!spec) return [];
+  return spec.interactions
+    .filter((i) => i.stories.includes(input.id))
+    .map((interaction) => {
+      const b = buildingStory(interaction, input.slug, input.stories);
+      if (!b.ok) return { interaction, role: "unordered", building: null };
+      return { interaction, role: b.id === input.id ? "builds" : "elsewhere", building: b.id };
+    });
+}
+
+const isClosing = (input: FeatureSectionInput): boolean => input.stories.get(input.id)?.type === "feature-check";
+
+/**
+ * The rule IDs the feature section adds to the IDs the pack picks from the model: the interactions this story builds,
+ * the ones without a settled order and – for the closing story – all of them. `temporary` has no ID, and an
+ * interaction another story builds adds none: one line is enough there.
+ */
+export function featureRuleIds(input: FeatureSectionInput): string[] {
+  const spec = input.file?.spec;
+  if (!spec || !featureOthers(input.slug, input.id, input.stories).length) return [];
+  const rules = isClosing(input)
+    ? spec.interactions.map((i) => i.rule)
+    : shown(input).filter((r) => r.role !== "elsewhere").map((r) => r.interaction.rule);
+  return [...new Set(rules.filter((r): r is string => r !== null))];
+}
+
+/**
+ * The part of the pack that shows the feature around the story: goal, limit, the other stories and the interactions
+ * this story takes part in – nothing about the others. Empty for a story without a feature or one that is the
+ * only story of it. Lines, no trailing blank line.
+ */
+export function featureSection(input: FeatureSectionInput): string[] {
+  const { slug, id, stories, titles, file } = input;
+  const others = featureOthers(slug, id, stories);
+  if (!others.length) return [];
+  const closing = isClosing(input);
+  const path = file?.path ?? "";
+  const out: string[] = [`## Feature \`${slug}\`${file ? ` (\`${path}\`)` : ""}`, ""];
+
+  if (file && !file.spec) {
+    out.push(`\`${path}\` cannot be read – run the spec linter`, "");
+  } else if (file?.spec) {
+    out.push(file.spec.goal, "");
+    if (!OUT_NONE.test(file.spec.outOfScope)) out.push("**Out of scope of the feature:**", "", file.spec.outOfScope, "");
+  }
+
+  out.push("### Stories of the feature", "");
+  for (const sid of [...others, id].sort()) {
+    const mark = sid === id ? "**this story**" : `**${stories.get(sid)?.status ?? "?"}**`;
+    out.push(`- ${sid} – ${titles.get(sid) ?? "(missing)"} – ${mark}`);
+  }
+  out.push("");
+
+  if (file?.spec && file.errors.length) {
+    out.push(`\`${path}\` has errors – an interaction may be missing here; run the spec linter`, "");
+  }
+  if (!file?.spec) return trimEnd(out);
+
+  if (closing) {
+    if (file.spec.interactions.length) {
+      out.push("### Interactions of the feature", "");
+      for (const i of file.spec.interactions) out.push(`- ${i.stories.join(", ")} · ${i.rule ?? "temporary"} – ${i.text}`);
+      out.push("");
+    }
+    out.push(CLOSING_NOTE);
+    return out;
+  }
+
+  const rows = shown(input);
+  if (!rows.length) return trimEnd(out);
+  out.push("### Interactions of this story", "");
+  for (const { interaction: i, role, building } of rows) {
+    const lead =
+      role === "unordered" ? "**Order not settled.**"
+      : i.rule === null ? (role === "builds" ? "**This story ends this state.**" : `**Temporary until ${building} – leave it.**`)
+      : role === "builds" ? "**This story builds and tests it.**"
+      : `**Not here – ${building} builds it.**`;
+    out.push(`- ${lead} With ${i.stories.filter((x) => x !== id).join(", ")} · ${i.rule ?? "temporary"} – ${i.text}`);
+  }
+  out.push("", OTHER_BUILDS_NOTE);
+  return out;
+}
+
+const trimEnd = (lines: string[]): string[] => {
+  const out = [...lines];
+  while (out.length && out[out.length - 1] === "") out.pop();
+  return out;
+};

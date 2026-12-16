@@ -14,6 +14,7 @@
  * Same rules as the rest of the payload: Node >= 22.18, erasable TypeScript only.
  */
 import { stringify } from "yaml";
+import { buildingStory, type FeatureSpec, type FeatureStory } from "./feature-spec.ts";
 import * as pack from "./pack.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -32,6 +33,8 @@ export interface StoryRow {
   feature: string | null;
   context: string | null;
   aggregate: string | null;
+  /** From `dependenciesOf`: a closing story's dependencies include the stories of its feature. */
+  deps: string[];
   file: string;
 }
 
@@ -53,10 +56,19 @@ export interface ResearchRow {
   expires: string;
 }
 
+export interface FeatureFile {
+  slug: string;
+  /** null when an error leaves nothing to read. */
+  spec: FeatureSpec | null;
+  errors: string[];
+}
+
 /** Everything a query can ask about, as the script read it. A missing file is an empty text or list. */
 export interface QueryData {
   model: Obj | null;
   stories: StoryRow[];
+  /** The spec files of `docs/features/`, parsed; a feature that only stories name has no entry. */
+  features: FeatureFile[];
   adrs: AdrDoc[];
   glossary: GlossaryEntry[];
   targetMap: string;
@@ -424,6 +436,70 @@ export function stories(data: QueryData, filter: StoryFilter): Answer {
 }
 
 // --------------------------------------------------------------------------
+// q feature
+// --------------------------------------------------------------------------
+/** Every feature the files know: a spec file or a story that names it. */
+const featureSlugs = (data: QueryData): string[] =>
+  [...new Set([...data.features.map((f) => f.slug), ...data.stories.map((s) => s.feature).filter((f): f is string => f !== null)])].sort();
+
+/** The stories as the feature rules read them (`buildingStory`); the text is not needed for the order. */
+const featureView = (data: QueryData): Map<string, FeatureStory> =>
+  new Map(data.stories.map((s) => [s.id, { id: s.id, feature: s.feature, type: s.type, status: s.status, deps: s.deps, text: "" }]));
+
+/**
+ * One feature: goal, out of scope, every interaction with the story that builds it, all stories (`done` and
+ * `superseded` included), the closing story and whether the feature is closed. A feature that only stories name is
+ * answered without the texts. An unknown slug ends with the three nearest.
+ */
+export function feature(data: QueryData, slug: string): Answer {
+  const slugs = featureSlugs(data);
+  if (!slugs.includes(slug)) unknown("feature", slug, slugs, (k) => k);
+  const file = data.features.find((f) => f.slug === slug) ?? null;
+  const path = `docs/features/${slug}.md`;
+  const members = data.stories.filter((s) => s.feature === slug).sort((a, b) => a.id.localeCompare(b.id));
+  const closing = members.filter((s) => s.type === "feature-check" && s.status !== "superseded");
+  const closed = closing.some((s) => s.status === "done");
+  const view = featureView(data);
+
+  const text: string[] = [`# Feature \`${slug}\`${file?.spec?.title ? ` – ${file.spec.title}` : ""}`, ""];
+  text.push(file ? `Spec: \`${path}\`. ${closed ? "**Closed** – the closing story is done." : "Open."}` : `No spec file (\`${path}\`). ${closed ? "**Closed** – the closing story is done." : "Open."}`, "");
+  const interactions = (file?.spec?.interactions ?? []).map((i) => {
+    const b = buildingStory(i, slug, view);
+    return { ...i, building: b.ok ? b.id : null, ordered: b.ok };
+  });
+  if (file?.spec) {
+    text.push("## Goal", "", file.spec.goal, "", "## Out of scope", "", file.spec.outOfScope, "", "## Interactions", "");
+    if (!interactions.length) text.push("None.");
+    for (const i of interactions) {
+      text.push(`- ${i.stories.join(", ")} · ${i.rule ?? "temporary"} – ${i.text}`);
+      text.push(`  ${!i.ordered ? "Order not settled." : i.rule === null ? `Temporary until ${i.building} is done.` : `Built and tested by ${i.building}.`}`);
+    }
+    text.push("");
+  } else if (file) {
+    text.push(`\`${path}\` cannot be read – run the spec linter`, "");
+  }
+  if (file?.spec && file.errors.length) text.push(`\`${path}\` has errors – an interaction may be missing here; run the spec linter`, "");
+  if (file && !file.spec) text.push(...file.errors.map((e) => `- ${e}`), "");
+  text.push("## Stories", "", ...(members.length ? members.map(storyLine) : ["None."]), "");
+  text.push(`Closing story: ${closing.length ? closing.map((s) => `${s.id} (${s.status})`).join(", ") : "none"}.`);
+  return {
+    text: text.join("\n"),
+    data: {
+      slug,
+      title: file?.spec?.title ?? null,
+      file: file ? path : null,
+      goal: file?.spec?.goal ?? null,
+      outOfScope: file?.spec?.outOfScope ?? null,
+      interactions,
+      errors: file?.errors ?? [],
+      stories: members,
+      closingStories: closing.map((s) => s.id),
+      closed,
+    },
+  };
+}
+
+// --------------------------------------------------------------------------
 // q conventions
 // --------------------------------------------------------------------------
 function conventionHeadings(text: string): { level: number; title: string }[] {
@@ -592,9 +668,12 @@ export function featurePack(data: QueryData, options: FeaturePackOptions): Answe
   out.contexts = perContext;
   out.otherContexts = others;
   if (options.feature) {
+    // A feature nothing names yet is no error here: /feature asks about new features too.
+    const known = featureSlugs(data).includes(options.feature);
+    const answer = known ? feature(data, options.feature) : null;
     const st = stories(data, { statuses: [], feature: options.feature, context: null, type: null });
-    text.push(`## Stories of feature ${options.feature}`, "", st.text, "");
-    out.feature = st.data;
+    text.push(answer ? pack.setHeadingLevel(answer.text, 2) : `## Feature \`${options.feature}\`\n\n${st.text}`, "");
+    out.feature = answer ? answer.data : st.data;
   }
   const adrs = adrList(data, false);
   text.push("## ADRs", "", adrs.text, "");

@@ -12,15 +12,17 @@
  *   node .claude/skills/domain-model/scripts/q.ts stories [--status s]… [--feature f] [--context BC-x] [--type t]
  *   node .claude/skills/domain-model/scripts/q.ts conventions [section]     headings, or one section
  *   node .claude/skills/domain-model/scripts/q.ts find <words>              hits in names, descriptions, rules, invariants, titles
+ *   node .claude/skills/domain-model/scripts/q.ts feature <slug>            goal, limit, interactions with their building story, stories, closing story
  *   node .claude/skills/domain-model/scripts/q.ts feature-pack [--feature f] [--context BC-x]… [--find "<words>"]
  *
  * `--json` prints the data instead of Markdown. Exit 2: unknown ID or section (the three nearest are named), or bad usage.
  * The files stay the only source – every call parses them again (about 0.1 s), so there is no index to go stale.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
+import { parseFeature } from "../../../lib/feature-spec.ts";
 import * as pack from "../../../lib/pack.ts";
 import * as q from "../../../lib/query.ts";
 import * as research from "../../../lib/research.ts";
@@ -39,6 +41,8 @@ const USAGE = `Usage: node .claude/skills/domain-model/scripts/q.ts <command> [-
                                         one line per story; without a status filter all but done/superseded
   conventions [section]                 the headings, or one section of docs/engineering/conventions.md
   find <words>                          hits in names, descriptions, rules, invariants, titles, terms
+  feature <slug>                        goal, out of scope, interactions with the story that builds each, all stories,
+                                        the closing story, closed or open (a spec file is not needed)
   feature-pack [--feature f] [--context BC-x]... [--find "<words>"]
                                         what /feature and /shape read first, in one answer
 
@@ -49,6 +53,7 @@ const read = (p: string): string => (existsSync(p) ? readFileSync(p, "utf8") : "
 function load(): q.QueryData {
   const model = d.loadEventsModel();
   const { parsed } = d.loadStories();
+  const byId = new Map(parsed.filter((s) => typeof s.meta.id === "string").map((s) => [String(s.meta.id), s]));
   const stories: q.StoryRow[] = parsed
     .filter((s) => typeof s.meta.id === "string")
     .map((s) => ({
@@ -59,6 +64,7 @@ function load(): q.QueryData {
       feature: d.featureOf(s.meta),
       context: typeof s.meta.context === "string" ? s.meta.context : null,
       aggregate: typeof s.meta.aggregate === "string" ? s.meta.aggregate : null,
+      deps: d.dependenciesOf(s, byId),
       file: d.rel(s.path),
     }));
   const adrDir = join(d.ROOT, "docs", "adr");
@@ -73,9 +79,14 @@ function load(): q.QueryData {
     const state = research.researchStatus(file);
     return { file: state.relPath, topic: state.topic, question: state.question, retrieved: state.retrieved, expires: state.expires };
   });
+  const features: q.FeatureFile[] = d.featureFiles().map((file) => {
+    const slug = basename(file, ".md");
+    return { slug, ...parseFeature(slug, read(file)) };
+  });
   return {
     model,
     stories,
+    features,
     adrs,
     glossary,
     targetMap: read(join(d.ROOT, "docs", "domain", "context-map.md")),
@@ -157,6 +168,8 @@ function run(args: Parsed, data: q.QueryData): q.Answer {
       return q.conventions(data, rest.join(" ") || null);
     case "find":
       return q.find(data, need("words").concat(" ", rest.slice(1).join(" ")));
+    case "feature":
+      return q.feature(data, need("a feature slug"));
     case "feature-pack":
       return q.featurePack(data, { feature: one("--feature"), contexts: args.values.get("--context") ?? [], find: one("--find") });
     default:
