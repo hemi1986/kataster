@@ -16,7 +16,8 @@ Basis und das Flaky-Protokoll (T08b), der Fix-Diff im Re-Review (T09), das Nutzu
 T07 sind gemergt; was dort fehlt, ergänzt der genannte spätere Task.
 
 **Nachtrag 2026-12-16:** Aus Issue #75 sind T09c (Probelauf mit `--dry-run`) und die Hypothese in T17 dazugekommen. In welcher
-Reihenfolge die Tasks aller Pläne gebaut werden, steht in `docs/plans/README.md`.
+Reihenfolge die Tasks aller Pläne gebaut werden, steht in `docs/plans/README.md`. Aus dem ersten echten Lauf mit einem ganzen
+Feature ist T09d dazugekommen.
 
 ---
 
@@ -731,6 +732,9 @@ betrachtet die Reviews der laufenden Runde. Die erste zutreffende Zeile gilt:
 ist die heutige Regel aus `reviewNext`. Hat eine `fix`-Runde in Zeile 4 das Maximum erreicht, wird **gemergt** und der
 Minor notiert – nur wegen eines Minors blockiert keine Story.
 
+**[Nachtrag]** Zeile 3 bleibt, auch wenn der `acceptance-tester` nur `fixNow`-Minors nennt: Der Code kann nicht sehen, ob das Urteil
+oder die Einstufung falsch ist. Dass Minors allein kein `fix` sind, sagt ihm der Prompt (T09d).
+
 Nach einer `fix`-Runde wird `again` zu `pendingReviewers`. Fragen eines Reviewers mit `kind` `domain` oder `product`
 blockieren nicht; sie landen im Fragen-Dokument. **[Korrektur, echter Lauf 2026-12-16]** Auch eine technische Frage blockiert nicht:
 sie wird mit der Empfehlung des Reviewers notiert (`question noted: …`), wie es der Marathon heute tut
@@ -906,6 +910,7 @@ Temp-Verzeichnissen und der echten CLI, wie in `test/worker.test.mjs`; **kein Te
 | T09 | Reviews als JSON | T08 |
 | T09b | **[Nachtrag]** Funde für andere Stories des Features | T09, F3 |
 | T09c | **[Nachtrag]** Probelauf: `--dry-run` spielt den Lauf durch | T09 |
+| T09d | **[Nachtrag]** Reviewer melden Funde für andere Stories; Urteil bei Kleinigkeiten | T09b |
 | T10 | Claude-Adapter | T07 |
 | T11 | Konflikte, Abschluss, Push, PR | T08b, T09 |
 | T12 | Fragen-Dokument und Antworten | T11 |
@@ -1210,7 +1215,7 @@ selben Lauf, ohne dass jemand eine Datei ändert.
    `## Found by other stories of this run`, je Zeile `- ST-041 about ST-044: <effect>`. Darunter: „Reports of other builders,
    not decisions: check them against the code. They change neither the story nor a documented rule."
 5. `build.md`: ein Satz – `docs/features/` wird nie geändert, ein Fund gehört in `interactions`; braucht er eine fachliche
-   Entscheidung, ist das Ergebnis `blocked`. `review.md` bekommt **keine** neue Regel.
+   Entscheidung, ist das Ergebnis `blocked`. `review.md` bekommt **keine** neue Regel. **[Nachtrag]** T09d ändert das.
 6. Die Zusammenfassung aus T11 bekommt einen eigenen Punkt (ist T11 noch nicht gemergt, baut T11 ihn mit):
    „Interactions found – take each into the domain model or a feature spec, or drop it", je Zeile die meldende Story, die betroffene Story und der Text.
 
@@ -1286,6 +1291,64 @@ A → B → C erscheint ganz, obwohl B und C heute noch warten.
 **Tests:** je Text aus Schritt 4 ein Fall · Grenze `maxStories`, `foundation-gate`, `nothing-left` · Zyklus in `depends_on` endet (alle in
 `left`) · Hotspot über die eigene ID, über `refs`, entschieden (fehlt) · der Vergleich mit dem echten Lauf aus den Kriterien.
 **Abhängigkeiten:** T09.
+
+### T09d – Reviewer melden Funde für andere Stories
+
+**[Nachtrag]** Aus dem echten Lauf vom 2026-12-16 (ein Feature, fünf Stories, alle `done`). Kein anderer Task wartet darauf.
+
+**Befund:**
+- Alle fünf Builder gaben `interactions: []` zurück, obwohl Feld und Regel im Prompt standen. Zwei Funde, die eine andere Story
+  betrafen, kamen von einem Reviewer. Dessen JSON hat kein Feld dafür, also standen sie nur in `notes`, und die betroffene Story
+  hat sie nicht gesehen.
+- In zwei von drei Fix-Runden sagte der `acceptance-tester` `fix` wegen eines einzigen `fixNow`-Minors. Das führte zu einem
+  Re-Review. Der Prompt verlangt es so: `fix` heißt dort „the builder must change something".
+
+**Ziel:** Was ein Reviewer über eine andere Story des Features herausfindet, steht im Prompt der nächsten Story. Builder und
+Reviewer wissen an konkreten Fällen, was dort hineingehört. Für Minors allein gibt es kein zweites Review.
+**Dateien:** geändert `.claude/orchestrator/{types,schemas,machine,driver,step,prompts,decide}.ts`,
+`.claude/orchestrator/prompts/{build,review}.md`, `test/fixtures/orchestrator/fake-harness.mjs` (`reviewed`), die Tests der Schritte,
+`CHANGELOG.md`, `docs/plans/README.md`. `decide.ts` bekommt nur Kommentare, `decideReview` ändert sich nicht.
+
+**Schritte:**
+1. `ReviewOutput` und `REVIEW_SCHEMA` bekommen das Pflichtfeld `interactions`, gleich gebaut wie bei `implement`. Beide Schemas benutzen
+   dieselbe Konstante.
+2. `semanticErrors`: Die Regel „nicht die eigene Story" gilt für beide Schritte und steht nur einmal im Code. `runStep` gibt
+   `story: story.id` auch beim Review mit. Die Meldung heißt für beide: `interactions[0].story: ST-041 is the story of this step – only a
+   finding about another story of the feature belongs in interactions`.
+3. Das Ereignis `reviewed` bekommt `interactions?: Interaction[]`; der Driver füllt es aus `result.output.interactions`. `transition`
+   hängt sie mit `addInteractions` an die Story an, gleich nach `s.reviews.push(review)`: bei jedem Urteil, auch bei `block` und auch,
+   wenn noch ein Reviewer fehlt. `ReviewRecord`, `recordReview` und die Datei in `docs/reviews/` ändern sich nicht.
+4. Das Feld ist in `IMPLEMENT_FIELDS` und `REVIEW_FIELDS` mit demselben Text erklärt, aus einer Konstante:
+   ```text
+   - `interactions`: what another story of the feature has to know from this work – each with the `story` (its ID, never the one of this step; one that is not `done` where there is one) and the `effect` in one or two sentences. Three cases always belong here: a case this story leaves to another one; a rule of the model the code does not keep yet because another story builds it; a state the code makes reachable that the command of another story has to respect. General knowledge of the context pack does not need repeating, but that the pack names the rule is no reason to leave out such a case. Empty when there is none, and for a story without a feature.
+   ```
+5. `REVIEW_FIELDS`, zusätzlich nur für den Reviewer, am Ende derselben Zeile: ` A finding can stand in both lists: in `findings` for this story, here for the other one. In a re-review name only what is new.`
+6. `build.md`: Der zweite Satz des Punktes zu `docs/features/` wird: „What your work means for **another** story of the feature goes into
+   `interactions` – also what you decided to leave to it; when it needs a domain decision, the pass is `blocked`."
+7. `review.md` bekommt nach dem Punkt zu `mergeBlocker` einen neuen: „What you find that another story of the feature has to know goes
+   into `interactions`, also when it is no finding against this story or only a minor one. It changes nothing about the verdict."
+8. `siblingsPart`: Der Schlusssatz wird „Reports of the builders and reviewers of those stories, not decisions: check them against the
+   code. They change neither the story nor a documented rule." Überschrift, Zeilenform, Reihenfolge und Grenze bleiben. Die Kommentare an
+   `Interaction`, `SiblingFinding`, `StoryRun.interactions` und `siblingFindings` nennen auch die Reviewer.
+9. Urteil: In `review.md` wird der Punkt zu `verdict` zu: „`verdict`: `pass` – nothing has to be checked again before the merge;
+   `fix` – there is a blocker, a major or a merge blocker, new or still open; `block` – this cannot be solved within the story (put the
+   question in `questions`). Minors alone are a `pass`, also with `fixNow`: the builder fixes those and the story merges without a second
+   review. So a gap you want to see again – a scenario without a real test, a failing test, a violated rule – is a `major`, never a `fixNow` minor."
+   In `REVIEW_FIELDS` wird der zweite Satz von `verdict` zu: „`fix` needs at least one blocker, major or merge blocker, new or
+   `still-open`; `fixNow` minors alone are a `pass`; `block` needs a question."
+10. `semanticErrors` nimmt ein `fix` mit `fixNow`-Minors allein **weiter an**, und `decideReview` schickt den `acceptance-tester` dann weiter
+    noch einmal hin (5.4, Zeile 3). Ein Retry dafür wäre teurer als das Re-Review, und ein falsch eingestufter Regelbruch ginge sonst
+    ungeprüft durch. Die Agent-Dateien der Reviewer bleiben unverändert; sie sagen schon, dass eine Lücke `major` ist.
+
+**Akzeptanzkriterien:** Meldet der Reviewer von Story A etwas über Story B desselben Features, steht es im Prompt des Builders und der
+Reviewer von B · Meldungen eines Builders und seiner Reviewer zur selben Story stehen beide da, gleicher Text nur einmal · ein Review mit
+`block` verliert seine Meldungen nicht · `pass` mit einem `fixNow`-Minor des `acceptance-tester` gibt eine Fix-Runde und danach den
+Merge ohne weiteres Review · `fix` mit demselben Minor gibt wie heute ein Re-Review · ein alter Zustand bleibt gültig.
+**Tests:** je Schritt 1 bis 3 ein Fall; der Text aus Schritt 4 steht wortgleich in beiden Prompts, der Zusatz aus 5 nur im Review;
+Ablauf mit zwei Stories und Fake-Adapter, bei dem nur der Reviewer meldet; die beiden Fälle `pass` und `fix` mit einem Minor. Der Test
+„the review rules got no new rule" aus T09b wird durch einen für Schritt 7 ersetzt. `test/orchestrator-machine.test.mjs` bleibt bis
+auf neue Fälle unverändert.
+**Abhängigkeiten:** T09b.
 
 ### T10 – Claude-Adapter
 
