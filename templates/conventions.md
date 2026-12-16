@@ -3,7 +3,7 @@
 <!--
   How the code is built here. The ADRs decide WHAT; this file says HOW. `/adopt` fills it from the
   existing codebase; a greenfield project writes it after the first foundation stories, when the shapes
-  actually exist (not before).
+  actually exist (not before). Only the answers `/bootstrap` gets to its architecture questions go in earlier.
 
   Keep it factual and short enough to be read before writing a story. When code and this file disagree,
   raise it – don't silently follow either.

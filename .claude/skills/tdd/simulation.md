@@ -11,7 +11,7 @@ A single calculation or plain CRUD does not need it; there an example test says 
 
 ## Property test
 
-Generated input, and an assertion about an invariant of the aggregate in `docs/domain/events.yaml`, named by its ID in the test title. The assertion states the invariant itself – never a second copy of the calculation (see *Tautological* in `SKILL.md`).
+Generated input, and an assertion about an invariant of the aggregate in `docs/domain/events.yaml`. An invariant has no ID of its own: the test title is the aggregate's ID and the rule (`AGG-Booking: a slot never holds two bookings`). Never `ST-NNN: …` – that prefix belongs to scenarios; only a test that proves one carries its title. The assertion states the invariant itself – never a second copy of the calculation (see *Tautological* in `SKILL.md`).
 
 ## Simulation
 
