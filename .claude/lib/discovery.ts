@@ -750,11 +750,12 @@ function validateFeatures(report: Report, stories: Map<string, Story>, model: Ob
     if (mine(path)) report[kind](rel(path), finding.message);
   };
 
-  const slugs = onlyFile
-    ? [basename(onlyRes!, ".md")]
-    : onlyStory ? [featureOf(onlyStory.meta)].filter((s): s is string => s !== null)
-    : featureFiles().map((f) => basename(f, ".md"));
+  const slugs = onlyStory
+    ? [featureOf(onlyStory.meta)].filter((s): s is string => s !== null)
+    : featureFiles().filter(mine).map((f) => basename(f, ".md"));
   for (const slug of slugs) {
+    // No story can name such a feature, so `featureCheck` never reads the file: without this it would pass unchecked.
+    if (!onlyStory && !isSlug(slug)) put("error", slug, { message: `the file name '${slug}.md' must be lowercase kebab-case, as in the stories' 'feature:'` });
     const result = resultOf(slug);
     if (!result) continue;
     for (const f of result.errors) put("error", slug, f);

@@ -16,7 +16,9 @@
 - A closed feature (the closing story is `done`) is only checked for late stories, and the `validate-docs` hook refuses an edit
   of its file. Without a file there is a warning at most (two stories in `draft`/`review`, a run over all stories); a closing
   story without a readable spec is an error on the story. `lint-story.ts` takes a spec file as its target.
-- The orchestrator's builder cannot change `docs/features/` (gate, OpenCode agent rule). `docs/features/README.md` is seeded;
+- A spec file whose name is no kebab-case slug is an error; no story could name its feature.
+- Neither builder can change `docs/features/`: the orchestrator's (gate, OpenCode agent rule) and the marathon's `story-worker`
+  (path guard, OpenCode agent rule). `docs/features/README.md` is seeded;
   `feature-template.md` is the example.
 
 **The type `feature-check` (F1 of `docs/plans/feature-spec.md`).**

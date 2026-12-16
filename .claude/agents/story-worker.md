@@ -10,7 +10,7 @@ hooks:
     - matcher: "Write|Edit"
       hooks:
         - type: command
-          command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/path-guard.ts" --deny CONTEXT.md docs/adr/ docs/reviews/'
+          command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/path-guard.ts" --deny CONTEXT.md docs/adr/ docs/features/ docs/reviews/'
 ---
 
 You are a worker of this project's engineering workflow. You build **one story** on its story branch and hand back a report; the orchestrator that started you reviews, decides and merges.

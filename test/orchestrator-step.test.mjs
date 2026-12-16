@@ -134,11 +134,9 @@ test("story-builder: one agent in both harnesses, short, with the worker's cuts"
   assert.ok(body(claude).split("\n").length <= 15, "at most 15 lines");
   assert.match(body(claude), /task names everything you need/);
   assert.match(body(claude), /last message is the\s+JSON/);
-  // the same permissions as the story-worker, plus the feature specs (F2): the orchestrator's gate protects them too
+  // the same permissions as the story-worker
   const rules = (text) => text.split("\n---")[0].split("permissions:")[1];
-  const specs = "\n  - action: edit\n    resource: docs/features/*\n    effect: deny";
-  assert.ok(rules(opencode).includes(specs));
-  assert.equal(rules(opencode).replace(specs, ""), rules(read(".opencode/agents/story-worker.md")));
+  assert.equal(rules(opencode), rules(read(".opencode/agents/story-worker.md")));
   assert.doesNotMatch(claude + opencode, /worker\.ts|story-metrics/);
 });
 
