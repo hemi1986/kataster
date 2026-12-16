@@ -7,7 +7,7 @@
 import { LANE_REVIEWERS } from "../lib/lane.ts";
 import { currentRound, decideReview, isMinorRound } from "./decide.ts";
 import type {
-  AnsweredQuestion, BlockKind, Candidate, Finding, GateReport, ImplementOutput, Limits, ReviewerName, ReviewRecord, StepName, StoryRun, WorkOrder,
+  AnsweredQuestion, BlockKind, Candidate, Finding, GateReport, ImplementOutput, Limits, ReviewerName, ReviewRecord, StepName, StepQuestion, StoryRun, WorkOrder,
 } from "./types.ts";
 import { REVIEWERS } from "./types.ts";
 
@@ -103,6 +103,9 @@ function addNotes(s: StoryRun, lines: string[]): void {
 
 const minorNote = (f: Finding): string => `minor ${f.id} ${f.file}${f.line === null ? "" : `:${f.line}`}: ${f.finding}`;
 
+/** A reviewer's technical question stops nothing: it is noted with the answer the reviewer recommends. */
+const questionNote = (q: StepQuestion): string => `question noted: ${q.question} – ${q.options.find((o) => o.key === q.recommended)?.answer ?? q.recommended}`;
+
 // --------------------------------------------------------------------------
 // The transition table (plan 5.2)
 // --------------------------------------------------------------------------
@@ -180,6 +183,7 @@ export function transition(story: StoryRun, event: StoryEvent, limits: Limits, n
       const round = currentRound(s);
       const minors = round.flatMap((r) => r.findings).filter((f) => f.severity === "minor");
       const decision = decideReview(s, limits);
+      if (decision.next !== "block") addNotes(s, round.flatMap((r) => r.questions).filter((q) => q.kind === "technical").map(questionNote));
       switch (decision.next) {
         case "merge":
           addNotes(s, minors.map(minorNote));

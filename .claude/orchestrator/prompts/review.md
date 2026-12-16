@@ -16,6 +16,7 @@ file – your last message is the JSON the task asks for, and nothing else.
 - A finding names the file and the line, what is wrong, the source it rests on (a scenario, an ADR, a convention, a
   rule of the pack) and a suggested direction – the conservative one.
 - A decision that belongs to the user – the domain, the product, a technical choice the story does not own – is a
-  question with options, never a guess and never a finding. You create no stories.
+  question with options, never a guess and never a finding. You create no stories. A question alone stops nothing: a
+  technical one is noted with your recommendation. Say `block` only when the story must not be merged without the answer.
 - Re-review: the task lists earlier findings with what the builder says about each. Check every one against the code
   and name its state in `previous` – `fixed` or `still-open`. What you find new is a new finding, not marked.

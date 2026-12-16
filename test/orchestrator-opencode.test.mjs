@@ -280,9 +280,10 @@ test("a server that ignores SIGTERM is killed after the grace period", async () 
   const a = adapter({ closeGraceMs: 200 });
   await a.open(dir, { FAKE_OPENCODE_SCENARIO: JSON.stringify({ ignoreTerm: true }), FAKE_OPENCODE_LOG: logFile });
   const { pid, grandchild } = JSON.parse(readFileSync(logFile, "utf8").split("\n")[0]);
-  const started = Date.now();
+  // Not `Date.now()`: the system clock can be set back while the test waits (WSL does that).
+  const started = performance.now();
   await a.close();
-  assert.ok(Date.now() - started >= 150, "it waited for the grace period");
+  assert.ok(performance.now() - started >= 150, "it waited for the grace period");
   assert.equal(await until(() => !alive(pid) && !alive(grandchild)), true);
 });
 

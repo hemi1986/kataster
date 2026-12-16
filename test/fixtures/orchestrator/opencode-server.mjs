@@ -36,7 +36,14 @@ const sessions = new Map();
 let counter = 0;
 let stamp = 0;
 /** Strictly increasing, so two messages in one millisecond keep their order. */
-const now = () => { stamp = Math.max(stamp + 1, Date.now()); return stamp; };
+// Every stamp is later than the one before, and never ahead of the real clock: the adapter compares them with its own
+// `Date.now()`, and a message from the future would count for the next prompt too.
+const now = () => {
+  let t = Date.now();
+  while (t <= stamp) t = Date.now();
+  stamp = t;
+  return stamp;
+};
 
 // A tool of the model that outlives its server unless the whole group is stopped.
 const grandchild = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
