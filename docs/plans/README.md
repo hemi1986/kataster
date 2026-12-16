@@ -7,7 +7,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 [feedback from issues](issue-feedback.md) (`I…`, `D…`)
 
 - [x] **T09** – reviews as JSON
-- [ ] **I1** – the heading of the ADR log in the artifact language (#76). Before F1, because there is no release between F1 and F4
+- [x] **I1** – the heading of the ADR log in the artifact language (#76). Before F1, because there is no release between F1 and F4
 - [ ] **F1** – the type `feature-check`
 - [ ] **F2** – the spec: parser, rules, gate
 - [ ] **F3** – context pack and `q feature`

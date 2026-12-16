@@ -494,6 +494,11 @@ function validStoryBranch(raw) {
   return parts.length === 2 && parts.every((p) => /^[A-Za-z0-9._/-]*$/.test(p)) && !/\.\.|\/\/|^[/.-]|\/\.|\.lock(\/|$)|[/.]$/.test(raw);
 }
 
+/** The rule of `adr.editorialHeading` – keep it in step with `validEditorialHeading` in `.claude/lib/config.ts`. */
+function validEditorialHeading(raw) {
+  return typeof raw === "string" && raw.trim() !== "" && !/[\r\n]/.test(raw) && !raw.trim().startsWith("#");
+}
+
 /**
  * The glossary files of `glossary` in the profile (default `CONTEXT.md`) and what is wrong with them: entries that are
  * not a path inside the repository, listed files that do not exist, and files `CONTEXT.md` imports (`Imports: <path>`)
@@ -599,6 +604,16 @@ function doctor(options) {
     branchOk
       ? storyBranch
       : `repo.storyBranch ${JSON.stringify(storyBranch)} is not valid, '{story}' applies – {story} once, otherwise letters, digits and . _ / - (no '..' or '//', no leading '/' or '-', no trailing '/' or '.', no part that starts with '.' or ends with '.lock')`,
+  );
+
+  const editorialHeading = profile?.adr?.editorialHeading;
+  const headingOk = editorialHeading === undefined || editorialHeading === null || validEditorialHeading(editorialHeading);
+  add(
+    "ADR log heading",
+    headingOk,
+    headingOk
+      ? editorialHeading == null ? "Editorial changes" : `${editorialHeading.trim()} (and Editorial changes)`
+      : `adr.editorialHeading ${JSON.stringify(editorialHeading)} is not valid, '## Editorial changes' applies – a text that is not empty, has no line break and does not start with '#'`,
   );
 
   const glossary = glossaryFindings(root, profile);

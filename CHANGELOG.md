@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**The heading of the ADR log in the artifact language (I1 of `docs/plans/issue-feedback.md`, #76).**
+
+- An optional key `adr.editorialHeading` in `.claude/project.json` names the heading of the log of editorial changes in an accepted
+  ADR, so a project whose ADRs are not in English does not need the one English heading. `protect-files.ts` counts every `##`
+  section with that heading or with `Editorial changes` – the English one always stays valid, so a project that sets the key
+  later keeps its older ADRs, and renaming the heading of a log is an editorial change like any other. No built-in translation.
+- `doctor` has a check *ADR log heading* and names a value that is not valid (empty, more than one line, a leading `#`, not a
+  string). `init` and `upgrade` do not write the key. `ADR-FORMAT.md`, the architect skill, `README.md` and `guide/install.md` say
+  so.
+
 **Orchestrator, fix found in the second real run: a reviewer's technical question no longer stops a story.**
 
 - `kataster run` blocked a story on any technical question of a reviewer, even one whose recommendation was to change nothing,

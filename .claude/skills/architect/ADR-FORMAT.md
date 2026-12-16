@@ -39,7 +39,8 @@ the same edit adds a dated line to an `## Editorial changes` section at the end 
 - 2026-11-22: path `src/orders/` → `apps/orders/` after the move
 ```
 
-The `protect-files` hook allows exactly that. Anything that changes what was decided, why or its consequences is
+The heading is `adr.editorialHeading` of `.claude/project.json` when that is set (an ADR in another language); the
+English one stays valid either way. The `protect-files` hook allows exactly that. Anything that changes what was decided, why or its consequences is
 not editorial: write a new ADR instead.
 
 ## Optional sections

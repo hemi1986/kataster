@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -75,6 +75,67 @@ test("the log cannot be rewritten and the ADR must stay accepted", () => {
   assert.equal(hook(LOGGED, { content: reopened }).code, 2);
   // An entry without a date does not count.
   assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## Editorial changes\n- path after the move\n` }).code, 2);
+});
+
+/** Runs `body` with `adr.editorialHeading` set to `value` (any JSON value) in the profile, then restores the profile. */
+function withHeading(value, body) {
+  const file = join(dir, ".claude", "project.json");
+  const before = readFileSync(file, "utf8");
+  const profile = JSON.parse(before);
+  profile.adr = { editorialHeading: value };
+  writeFileSync(file, JSON.stringify(profile), "utf8");
+  try {
+    body();
+  } finally {
+    writeFileSync(file, before, "utf8");
+  }
+}
+
+const GERMAN = "Redaktionelle Änderungen";
+const LOGGED_DE = `${ADR}\n## ${GERMAN}\n- 2026-11-10: Tippfehler korrigiert\n`;
+
+test("a configured heading holds the log; the English one stays valid", () => {
+  withHeading(GERMAN, () => {
+    // A new entry under the configured heading, and under the English one.
+    assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## ${GERMAN}\n- 2026-11-22: Pfad nach dem Umzug\n` }).code, 0);
+    assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## Editorial changes\n- 2026-11-22: path after the move\n` }).code, 0);
+    assert.equal(hook(LOGGED_DE, { content: `${fixPath(LOGGED_DE)}- 2026-11-22: Pfad nach dem Umzug\n` }).code, 0);
+    // Case and spaces around the heading do not matter.
+    assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n##   ${GERMAN.toUpperCase()}  \n- 2026-11-22: Pfad\n` }).code, 0);
+    // An unlogged edit is blocked and the message names the configured heading only.
+    const r = hook(ADR, { old: "`src/orders/`", new: "`apps/orders/`" });
+    assert.equal(r.code, 2);
+    assert.match(r.err, new RegExp(`## ${GERMAN}`));
+    assert.doesNotMatch(r.err, /Editorial changes/);
+  });
+});
+
+test("an English log keeps its entries when the heading is set later", () => {
+  withHeading(GERMAN, () => {
+    // A second section with the configured heading and a new entry.
+    const second = `${fixPath(LOGGED)}\n## ${GERMAN}\n- 2026-11-22: Pfad nach dem Umzug\n`;
+    assert.equal(hook(LOGGED, { content: second }).code, 0);
+    // The same edit without the old entry is blocked.
+    const dropped = `${fixPath(ADR)}\n## ${GERMAN}\n- 2026-11-22: Pfad nach dem Umzug\n`;
+    assert.equal(hook(LOGGED, { content: dropped }).code, 2);
+    // Renaming the heading of the log: with a new entry it is allowed, without one it is blocked.
+    const renamed = LOGGED.replace("## Editorial changes", `## ${GERMAN}`);
+    assert.equal(hook(LOGGED, { content: `${renamed}- 2026-11-22: umbenannt\n` }).code, 0);
+    assert.equal(hook(LOGGED, { content: renamed }).code, 2);
+  });
+});
+
+test("a heading with pattern characters works, an invalid one counts as not set", () => {
+  withHeading("Änderungen (redaktionell)", () => {
+    assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## Änderungen (redaktionell)\n- 2026-11-22: Pfad\n` }).code, 0);
+  });
+  for (const invalid of ["", "   ", "## X", "a\nb", 3, null, ["x"]]) {
+    withHeading(invalid, () => {
+      assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## Editorial changes\n- 2026-11-22: path\n` }).code, 0, JSON.stringify(invalid));
+      assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## X\n- 2026-11-22: path\n` }).code, 2, JSON.stringify(invalid));
+      assert.match(hook(ADR, { old: "`src/orders/`", new: "`apps/orders/`" }).err, /## Editorial changes/);
+    });
+  }
 });
 
 test("superseding stays allowed, but only as a pure status change", () => {
