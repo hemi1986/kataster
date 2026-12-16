@@ -128,7 +128,8 @@ Mark `story-writing start` / `end` around this step. Write the stories yourself 
 With two or more stories, continue with the spec (a single story, a bug or a chore has none):
 1. `node .claude/skills/user-stories/scripts/interactions.ts <slug>` lists the pairs of stories the model says interact. Go
    through the list and add what the grilling showed and the list lacks. Ask the user only where the model and the grilling
-   do not answer – in **one** round, with a recommendation for each.
+   do not answer – in **one** round, with a recommendation for each. Note a one-line reason for every pair inside the feature
+   that does not become an interaction; step 6 shows them to the user.
 2. A rule that holds after the feature is done goes into `events.yaml` first (invariant, policy or a resolved hotspot); the
    spec names only its ID.
 3. Write `docs/features/<slug>.md` from `.claude/skills/user-stories/templates/feature-template.md`. Order the stories of
