@@ -4,7 +4,9 @@
  *   kataster run [--stories ST-001,ST-002] [--max-stories n] [--parallel n] [--harness opencode|claude]
  *                [--budget-usd n] [--no-push]        a new run
  *   kataster run --check                              the checks before a run, no model call
- *   kataster run --dry-run                            the checks and the order the stories would be built in
+ *   kataster run --dry-run [--stories …] [--max-stories n] [--budget-usd n]
+ *                                                     the checks, then the rehearsal: the order, where the run
+ *                                                     would end, what it leaves and the open questions on the way
  *   kataster run status [--json]                      the latest run: story, phase, rounds, time, tokens, reason
  *
  * Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped, `resume` possible.
@@ -20,13 +22,15 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "../lib/args.ts";
 import { ADOPT_STATE_FILE, runningRun, STATE_FILE } from "../lib/lease.ts";
 import { loadOrchestratorConfig, type OrchestratorConfig } from "./config.ts";
+import { runLimits } from "./decide.ts";
 import { drive, readProfile, startRun } from "./driver.ts";
 import { git, lines } from "./git.ts";
 import { createOpenCodeAdapter } from "./harness/opencode.ts";
 import type { HarnessAdapter, PreflightIssue } from "./harness/types.ts";
 import { driverAlive, openStore, readDriver, runStateErrors, stateDir, takeDriver } from "./store.ts";
-import type { BacklogEntry, HarnessName, RunState } from "./types.ts";
-import { probeBacklog } from "./worktree.ts";
+import { rehearse, renderRehearsal } from "./rehearsal.ts";
+import type { HarnessName, RunState } from "./types.ts";
+import { probeRehearsal } from "./worktree.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const MIN_NODE = [22, 18] as const;
@@ -35,7 +39,7 @@ const USAGE = `Usage:
   kataster run [--stories ST-001,ST-002] [--max-stories <n>] [--parallel <n>] [--harness opencode|claude]
                [--budget-usd <n>] [--no-push]
   kataster run --check
-  kataster run --dry-run
+  kataster run --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>]
   kataster run status [--json]
 
   --stories <ids>      build only these stories (comma separated)
@@ -45,7 +49,9 @@ const USAGE = `Usage:
   --budget-usd <n>     stop starting stories when the steps have cost this much
   --no-push            do not push the integration branch or open a pull request
   --check              only the checks before a run; calls no model
-  --dry-run            the checks and the order the stories would be built in
+  --dry-run            the checks, then a rehearsal with the same limits: the order the stories would be built in
+                       if each of them ends done, where the run would end, which stories it leaves and why, and the
+                       open questions of the model on the way; calls no model, creates no branch or worktree
 
 Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped (\`resume\` goes on – not in this version)`;
 
@@ -189,19 +195,6 @@ function statusCommand(json: boolean): number {
 // --------------------------------------------------------------------------
 // run
 // --------------------------------------------------------------------------
-function dryRun(entries: BacklogEntry[], only: string[] | null): void {
-  say("Order the stories would be built in:");
-  let n = 0;
-  for (const e of entries) {
-    if (only && !only.includes(e.id)) continue;
-    const waits = e.openDeps.length ? `  – waits for ${e.openDeps.join(", ")}` : "";
-    n += 1;
-    say(`  ${n}. ${e.id}  ${e.title}  [${e.type}, lane ${e.lane}]  touches: ${e.touches.length ? e.touches.join(", ") : "(not stated)"}${waits}`);
-  }
-  if (!n) say("  (no ready story)");
-  say("Conflict keys come with the scheduler (T16); this version builds one story at a time.");
-}
-
 export async function main(argv: string[]): Promise<number> {
   const [first, ...rest] = argv;
   const word = first && !first.startsWith("-") ? first : null;
@@ -261,12 +254,15 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (args.flags.has("--dry-run")) {
-    const probed = probeBacklog(ROOT);
+    const probed = probeRehearsal(ROOT);
     if (!probed.ok) {
       warn(`error: ${probed.detail}`);
       return 1;
     }
-    dryRun(probed.entries, only);
+    const limits = runLimits(config.limits, { maxStories, budgetUsd });
+    const rehearsal = rehearse({ probe: probed.probe, only, limits });
+    for (const line of renderRehearsal(rehearsal, { probe: probed.probe, only, limits })) say(line);
+    say("Conflict keys come with the scheduler (T16); this version builds one story at a time.");
     say("The base is not verified by --dry-run; `kataster run` does it before the first story.");
     return 0;
   }

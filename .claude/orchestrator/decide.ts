@@ -5,7 +5,7 @@
  * Pure: no file, no process, no clock. The code judges the reviewers' judgement (E12): the `verdict` a reviewer
  * gives can only make the outcome stricter than the findings do, never milder.
  */
-import type { BlockKind, Finding, Limits, ReviewerName, ReviewRecord, RunState, SiblingFinding, StopReason, StoryRun } from "./types.ts";
+import type { BacklogEntry, BlockKind, Finding, Limits, ReviewerName, ReviewRecord, RunState, SiblingFinding, StopReason, StoryRun } from "./types.ts";
 import { REVIEWERS } from "./types.ts";
 
 export type ReviewDecision =
@@ -106,7 +106,7 @@ const fmtTokens = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).to
  * unusable harness also keep it from starting new steps – the driver's business.) The story limit and the
  * foundation gate need a next story: without one the reason is `nothing-left`.
  */
-export function stopReason(run: RunState, facts: StopFacts): { reason: StopReason; detail: string } | null {
+export function stopReason(run: Pick<RunState, "limits" | "stories" | "consecutiveBlocked">, facts: StopFacts): { reason: StopReason; detail: string } | null {
   const l = run.limits;
   if (facts.integrationRed !== null) return { reason: "integration-red", detail: facts.integrationRed };
   if (facts.harnessUnavailable !== null) return { reason: "harness-unavailable", detail: facts.harnessUnavailable };
@@ -134,6 +134,26 @@ export function stopReason(run: RunState, facts: StopFacts): { reason: StopReaso
     }
   }
   return null;
+}
+
+/**
+ * The limits of a run: the configuration's, with what the command line sets over it. `startRun` and the rehearsal
+ * (`rehearse`) both take them from here, so `--max-stories` and `--budget-usd` mean the same in both.
+ */
+export function runLimits(config: Limits, overrides: { maxStories?: number; budgetUsd?: number } = {}): Limits {
+  const limits = { ...config };
+  if (overrides.maxStories !== undefined) limits.maxStories = overrides.maxStories;
+  if (overrides.budgetUsd !== undefined) limits.budgetUsd = overrides.budgetUsd;
+  return limits;
+}
+
+/**
+ * The story that starts next: the first entry in backlog order that no run has taken (`taken`), that has no open
+ * dependency and – when `only` is set – is named in it. The driver and the rehearsal both choose with this; T16 replaces
+ * it by the scheduler.
+ */
+export function nextEntry(entries: readonly BacklogEntry[], taken: ReadonlySet<string>, only: readonly string[] | null): BacklogEntry | null {
+  return entries.find((e) => !taken.has(e.id) && !e.openDeps.length && (!only || only.includes(e.id))) ?? null;
 }
 
 /**
