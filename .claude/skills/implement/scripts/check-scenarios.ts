@@ -50,7 +50,11 @@ const known = new Set<string>();
 for (const [id, s] of stories) for (const sc of e.scenarioTitles(s)) known.add(e.testTitle(id, sc).replace(/\s+/g, " "));
 for (const t of titles) {
   if (only && !t.title.startsWith(`${only}:`)) continue;
-  if (!known.has(t.title)) report.error(t.file, `test title "${t.title}" matches no scenario of any story`);
+  if (known.has(t.title)) continue;
+  const story = stories.get(t.title.slice(0, t.title.indexOf(":")));
+  // A chore or task is accepted by its checklist: renaming the title to fit a scenario would be the wrong repair.
+  const hint = story && !e.scenarioTitles(story).length ? " – the story has a checklist and no scenarios: give the test a plain title without the story ID" : "";
+  report.error(t.file, `test title "${t.title}" matches no scenario of any story${hint}`);
 }
 
 for (const line of info) console.log(`INFO     ${line}`);

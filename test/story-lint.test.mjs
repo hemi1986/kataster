@@ -520,3 +520,20 @@ test("story-status --feature: only the two steps before engineering, and a slug 
   assert.match(bulk(dir, "ST-001", "ready", "--force").out, /Unknown option: --force/);
   assert.equal(statusOf(dir, "ST-001"), "ready-for-human-review");
 });
+
+test("check-scenarios: a checklist story takes plain test titles, and the error for the ID in front says so", () => {
+  const dir = repo();
+  write(dir, "docs/stories/ST-001-tidy.md", "---\nid: ST-001\ntitle: Tidy up\ntype: chore\npriority: should\nstatus: in-progress\n---\n\n## Task\nTidy.\n\n## Acceptance Criteria\n\n- [ ] Tidied\n");
+  const check = () => node(dir, "implement/scripts/check-scenarios.ts");
+  write(dir, "test/tidy.test.mjs", 'test("ST-001: it is tidy", () => {});\n');
+  const named = check();
+  assert.equal(named.code, 1, named.out);
+  assert.match(named.out, /"ST-001: it is tidy" matches no scenario of any story – the story has a checklist and no scenarios: give the test a plain title/);
+  write(dir, "test/tidy.test.mjs", 'test("it is tidy", () => {});\n');
+  assert.equal(check().code, 0);
+  // A story that does not exist is another mistake: no hint.
+  write(dir, "test/tidy.test.mjs", 'test("ST-009: it is tidy", () => {});\n');
+  const unknown = check();
+  assert.equal(unknown.code, 1);
+  assert.doesNotMatch(unknown.out, /checklist/);
+});

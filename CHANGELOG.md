@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**Orchestrator, fix found in the first real run with a review: plain test titles for a checklist story.**
+
+- The build rules of `kataster run` did not say that the tests of a chore or task carry no `ST-NNN:` in their titles. The builder
+  put it there, the traceability gate refused it, and a fix round went into renaming tests. The rules say it now, and the
+  error of `check-scenarios.ts` names the repair instead of only "matches no scenario".
+
 **Orchestrator, step 9 of 18 (T09 of `docs/plans/deterministic-orchestrator.md`): reviews as JSON.**
 
 - `kataster run` builds stories of every lane. The lane's reviewers run one after the other, each in a new session, and answer
