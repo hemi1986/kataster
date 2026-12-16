@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OrchestratorConfig } from "./config.ts";
-import { stopReason } from "./decide.ts";
+import { nextEntry, runLimits, stopReason } from "./decide.ts";
 import type { StopFacts } from "./decide.ts";
 import { newStory, type StoryEvent, transition } from "./machine.ts";
 import { mergeStory } from "./merge.ts";
@@ -88,9 +88,7 @@ export function startRun(opts: StartOptions): Started {
   // Scripts only (the probe, `yaml`): the project's install runs later, and only when a story can start (`checkBase`).
   const prepared = prepareWorktree({ root, worktree: made.worktree, config: { ...config, worktree: { ...config.worktree, setup: [], copy: [] } }, profile });
   if (!prepared.ok) return { ok: false, detail: `integration worktree: ${prepared.detail}` };
-  const limits = { ...config.limits };
-  if (opts.overrides?.maxStories !== undefined) limits.maxStories = opts.overrides.maxStories;
-  if (opts.overrides?.budgetUsd !== undefined) limits.budgetUsd = opts.overrides.budgetUsd;
+  const limits = runLimits(config.limits, opts.overrides);
   const state: RunState = {
     version: 1,
     run: made.run,
@@ -440,12 +438,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   const pickNext = (run: RunState): { entry: BacklogEntry | null; red: string | null } => {
     const probed = probeBacklog(run.integrationWorktree);
     if (!probed.ok) return { entry: null, red: `the backlog of ${run.integrationBranch} cannot be read: ${probed.detail}` };
-    for (const entry of probed.entries) {
-      if (run.stories[entry.id] || entry.openDeps.length) continue;
-      if (run.only && !run.only.includes(entry.id)) continue;
-      return { entry, red: null };
-    }
-    return { entry: null, red: null };
+    return { entry: nextEntry(probed.entries, new Set(Object.keys(run.stories)), run.only), red: null };
   };
 
   let reason: { reason: StopReason; detail: string } | null = null;

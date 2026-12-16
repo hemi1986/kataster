@@ -143,6 +143,18 @@ export interface BacklogEntry extends Candidate {
   branch: string;
 }
 
+/**
+ * What `probe.ts rehearsal` prints – the facts `rehearse` (`rehearsal.ts`) needs, read once from the checkout.
+ */
+export interface RehearsalProbe {
+  /** The `ready` stories in backlog order, as `backlog` prints them. */
+  entries: BacklogEntry[];
+  /** Every story ID of the checkout → its status. */
+  status: Record<string, string>;
+  /** Per `ready` story the open hotspots that name it, or one of the rules it names (`hotspotsOf`). */
+  hotspots: Record<string, { id: string; question: string }[]>;
+}
+
 /** What `probe.ts story ST-NNN` prints: the facts of one story in the worktree it runs in. */
 export interface StoryProbe {
   status: string;
