@@ -1741,6 +1741,8 @@ doppelter Merge, kein doppelter Commit `ST-NNN: done` · `auth` mitten im Lauf �
    eine halbe Stunde). Eine `run.json` ohne das Feld ist gültig und bekommt beim Lesen den Default.
    - Es gilt in `runStep` genau dort, wo heute `retryAfterMs > left` zum Stopp führt. Kürzere Wartezeiten und der
      Backoff ohne Angabe bleiben, wie sie sind.
+   - **[Nachtrag, #106]** Nur für `rate-limit`. `unavailable` teilt sich den Warteblock, kennt aber kein Nutzungslimit: Dauert
+     der Ausfall länger als `rateLimitWaitMinutes`, stoppt der Lauf mit `harness-unavailable`.
    - `retryAfterMs` höchstens `usageLimitWaitMinutes`: bis zur Reset-Zeit warten. Die Zeit zählt nicht auf
      `rateLimitWaitMinutes`, nicht als Versuch und nicht auf `stepTimeoutMinutes`.
    - Länger (etwa ein Wochenlimit) oder `0` eingestellt: Stopp mit `harness-unavailable` wie heute; das Detail nennt die
@@ -1755,7 +1757,9 @@ doppelter Merge, kein doppelter Commit `ST-NNN: done` · `auth` mitten im Lauf �
      solange sie in der Zukunft liegt.
    - `StepRecord` bekommt optional `waitedMs` (Summe aller Wartezeiten des Schritts), damit `ms` in Auswertungen nicht wie
      Arbeitszeit aussieht.
-4. **[Nachtrag] Nach jedem Rate- oder Nutzungslimit richtig weitermachen.** Heute schickt `runStep` danach denselben Prompt noch
+4. **[Nachtrag] Nach jedem Rate- oder Nutzungslimit richtig weitermachen.** **[Nachtrag, #106]** Das gilt nur für diese
+   beiden. Nach `unavailable` geht mit Absicht **dieselbe** Session mit `continuePrompt()` weiter, ohne Session derselbe
+   Prompt (5.6) – die zwei Wege nicht vereinheitlichen. Heute schickt `runStep` danach denselben Prompt noch
    einmal. War der Builder schon mitten in der Arbeit (`reply.session` ist gesetzt), wüsste eine neue Session nichts von den
    halben Änderungen im Worktree. Darum wie bei `resume` (T13, Schritt 2): neue Session und voller Prompt; `build` wird zu
    `order: resume`, bei `gates`, `findings`, `conflict` und `answers` bleibt der Auftrag. Ein Review beginnt von vorn. Ohne

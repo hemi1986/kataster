@@ -97,4 +97,17 @@ for (const [kind, what] of [["rate-limit", "a rate limit"], ["unavailable", "a p
     assert.equal(r.state.stories["ST-001"].phase, "implementing");
     assert.equal(r.adapter.calls.length, 1);
   });
+
+  test(`Ctrl+C before ${what} is reported: there is no wait at all`, async () => {
+    const p = one();
+    const drain = new AbortController();
+    const slept = [];
+    const r = await launch(p, [() => {
+      drain.abort();
+      return failure(kind, "try later", { session: "ses_b" });
+    }], { drain: drain.signal, sleep: async (ms) => { slept.push(ms); } });
+    assert.deepEqual(interrupted(r), ["stopped", "interrupted"]);
+    assert.deepEqual([slept, r.adapter.calls.length], [[], 1]);
+    assert.equal(r.state.stories["ST-001"].phase, "implementing");
+  });
 }
