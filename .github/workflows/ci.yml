@@ -6,11 +6,14 @@ on:
   pull_request:
 
 jobs:
-  test:
+  suite:
     runs-on: ubuntu-latest
     strategy:
       matrix:
         node: [22, 24]
+        # The suite is processes and CPU time, and Node 22 has no compile cache for TypeScript (test/setup.mjs), so it is
+        # twice as slow there. Three runners each take every third test file.
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -19,5 +22,19 @@ jobs:
           package-manager-cache: false
       - run: npm install --prefix .claude --no-audit --no-fund
       - run: npm run typecheck --prefix .claude
-      - run: npm test
+        if: matrix.shard == 1
+      - run: node --import ./test/setup.mjs --test --test-shard=${{ matrix.shard }}/3 test/*.test.mjs
       - run: npm pack --dry-run
+        if: matrix.shard == 1
+
+  # The branch rules require the checks `test (22)` and `test (24)`. `always()`: a job skipped because the suite failed
+  # would count as passed.
+  test:
+    needs: suite
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 24]
+    steps:
+      - run: test "${{ needs.suite.result }}" = success

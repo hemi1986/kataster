@@ -8,7 +8,9 @@ payload that `npx kataster init` copies into a target repository.
   `src/detect.mjs` (stack detection), `src/repo.mjs` (monorepo tooling and workspaces), `src/util.mjs`.
 - **Payload:** `.claude/` (skills, agents, hooks, lib, settings), `.opencode/` (commands, agents, plugin),
   `templates/` (docs skeleton, project profile defaults, conventions template).
-- **Tests:** `npm test` (installs into temp directories and asserts the result).
+- **Tests:** `npm test` (installs into temp directories and asserts the result); one file: `npm run test:file <file>`. Both load
+  `test/setup.mjs`, which makes the suite fast – plain `node --test` works but is slow. Node runs the tests of one file one after
+  the other, so a file that passes 30 seconds in the full run is split; shared helpers go into `test/fixtures/`.
 - **Docs for users:** `README.md` and `guide/`.
 
 Rules:

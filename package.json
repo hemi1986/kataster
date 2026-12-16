@@ -49,8 +49,9 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs",
-    "test:install": "node --test test/install.test.mjs",
+    "test": "node --import ./test/setup.mjs --test test/*.test.mjs",
+    "test:file": "node --import ./test/setup.mjs --test",
+    "test:install": "node --import ./test/setup.mjs --test test/install.test.mjs",
     "doctor": "node bin/kataster.mjs doctor .",
     "prepublishOnly": "npm test"
   }

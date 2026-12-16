@@ -1225,7 +1225,7 @@ Feldbeschreibung und dem Satz in `build.md` · die Einträge überstehen `resume
 **Ziel:** Vor dem Start ist zu sehen, welche Stories der Lauf baut, wo er enden würde, was er liegen lässt und warum. Nur Code,
 kein Modellaufruf.
 **Dateien:** neu `.claude/orchestrator/rehearsal.ts`, `test/orchestrator-rehearsal.test.mjs`; geändert
-`.claude/orchestrator/{probe,types,worktree,decide,driver,main}.ts`, `test/orchestrator-run.test.mjs`.
+`.claude/orchestrator/{probe,types,worktree,decide,driver,main}.ts`, `test/orchestrator-run-cli.test.mjs`.
 
 **Schritte:**
 1. `probe.ts rehearsal` liefert `RehearsalProbe`:
