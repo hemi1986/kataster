@@ -27,7 +27,7 @@ Usage:
                            \`kataster export-run --help\` lists its options
   kataster run [--stories ST-001,…] [--no-push]
                            Build the ready stories without an agent steering: a program starts a headless
-                           session per step, checks its JSON, runs the gates and merges (OpenCode);
+                           session per step, checks its JSON, runs the gates and merges (OpenCode or Claude Code);
                            \`kataster run --check|--dry-run|status\`, \`kataster run --help\`
   kataster doctor [dir]    Check the installation
   kataster --version

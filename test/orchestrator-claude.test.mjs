@@ -559,6 +559,14 @@ test("limitWaitMs, resultCost and classifyError on their own", () => {
   assert.deepEqual(resultTokens({}), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 });
 
+test("describeDenial is one line: a heredoc becomes a single line of single spaces, then it is clipped", () => {
+  const command = "cat > notes.md <<'EOF'\n# Notes\n\n\tfirst  line\r\nsecond line\nEOF\n";
+  assert.equal(describeDenial({ tool_name: "Bash", tool_input: { command } }), "Bash: cat > notes.md <<'EOF' # Notes first line second line EOF");
+  assert.equal(describeDenial("a\nb\n\nc"), "a b c", "a denial that is a text as well");
+  const long = describeDenial({ tool_name: "Bash", tool_input: { command: `cat <<EOF\n${"x\n".repeat(400)}EOF` } });
+  assert.ok(!/[\r\n]/.test(long) && long.length <= 301, "clipped after the white space is folded");
+});
+
 // ---- helpers ---------------------------------------------------------------
 function source() {
   return readFileSync(resolve(repo, ".claude", "orchestrator", "harness", "claude.ts"), "utf8");

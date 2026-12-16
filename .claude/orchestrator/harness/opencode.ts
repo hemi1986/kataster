@@ -68,6 +68,8 @@ const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const clipText = (s: string, max = 500): string => (s.length > max ? `${s.slice(0, max)}…` : s);
+/** One line: every run of white space, line breaks included (a heredoc), becomes one space – then the text is clipped. */
+const oneLine = (s: string, max: number): string => clipText(s.replace(/\s+/g, " ").trim(), max);
 
 /** `provider/model` split at the first `/` – a model ID may carry slashes itself. */
 export function parseModel(choice: ModelChoice): { providerID: string; id: string; variant: string } | null {
@@ -153,7 +155,7 @@ export function describePermission(request: Json): string {
   const action = str(request.action) || str(request.permission) || str(request.tool) || "request";
   const resource = request.resource ?? request.pattern ?? request.patterns ?? request.target ?? request.title;
   const target = Array.isArray(resource) ? resource.map(String).join(", ") : typeof resource === "string" ? resource : "";
-  return clipText(target ? `${action}: ${target}` : action, 300);
+  return oneLine(target ? `${action}: ${target}` : action, 300);
 }
 
 /** Seconds in a `Retry-After` header to milliseconds; a date or nothing is null. */

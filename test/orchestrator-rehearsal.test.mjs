@@ -7,13 +7,14 @@ import { rehearse, renderRehearsal } from "../.claude/orchestrator/rehearsal.ts"
 // The rehearsal is pure: the probe is a plain object, so these tests need no project and no git.
 const LIMITS = DEFAULT_ORCHESTRATOR_CONFIG.limits;
 const entry = (id, over = {}) => ({
-  id, title: `story ${id}`, type: "chore", status: "ready", lane: "fast", aggregate: null, feature: null, touches: [], openDeps: [], branch: id.toLowerCase(), ...over,
+  id, title: `story ${id}`, type: "chore", status: "ready", lane: "fast", aggregate: null, feature: null, touches: [], openDeps: [], branch: id.toLowerCase(), human: [], ...over,
 });
 /** `status` lists every story of the checkout; the ready ones are the entries, anything else is named in `others`. */
 const probe = (entries, others = {}, hotspots = {}) => ({
   entries,
   status: { ...Object.fromEntries(entries.map((e) => [e.id, "ready"])), ...others },
   hotspots: Object.fromEntries(entries.map((e) => [e.id, hotspots[e.id] ?? []])),
+  details: Object.fromEntries(entries.map((e) => [e.id, { file: `docs/stories/${e.id}.md`, criteria: [`${e.id} does it`] }])),
 });
 const ids = (r) => r.order.map((e) => e.id);
 const play = (p, { only = null, limits = LIMITS } = {}) => rehearse({ probe: p, only, limits });

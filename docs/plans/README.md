@@ -18,7 +18,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **I2** – simulation and property tests, architecture questions (#75; ideas 9 and 13)
 - [x] **D1** – may a model read the stories of a run side by side before it starts? Decided: not now, again after T17 (#75)
 - [x] **T10** – Claude adapter
-- [ ] **I3** – stories that need a person, and the run plan as Markdown (#75)
+- [x] **I3** – stories that need a person, and the run plan as Markdown (#75)
 - [ ] **T11** – conflicts, finish, push, pull request
 - [ ] **T12** – questions document and answers
 - [ ] **T13** – resume, interrupt, limits

@@ -463,3 +463,10 @@ test("describePermission names the action and what it was for", () => {
   assert.equal(describePermission({ permission: "edit", patterns: ["a", "b"] }), "edit: a, b");
   assert.equal(describePermission({ id: "per_2" }), "request");
 });
+
+test("describePermission is one line: a heredoc becomes a single line of single spaces, then it is clipped", () => {
+  assert.equal(describePermission({ action: "shell", resource: "cat > a.md <<'EOF'\nline one\n\n\tline  two\nEOF\n" }), "shell: cat > a.md <<'EOF' line one line two EOF");
+  assert.equal(describePermission({ permission: "edit", patterns: ["a\nb", "c"] }), "edit: a b, c");
+  const long = describePermission({ action: "shell", resource: `cat <<EOF\n${"x\n".repeat(400)}EOF` });
+  assert.ok(!/[\r\n]/.test(long) && long.length <= 301);
+});

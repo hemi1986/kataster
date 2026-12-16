@@ -1786,11 +1786,14 @@ Unterordner zählt der Eintrag des Hauptordners, der des Unterordners nicht, und
 `claude --max-budget-usd 0` endet mit Exit 1 ohne Ergebniszeile („must be a number greater than 0") · zusammengesetzte Befehle
 (`git add -A && git commit …`, eine Pipe nach dem Testbefehl) laufen in `dontAsk` mit den einfachen Allow-Regeln der Teilbefehle ·
 der Adapter lief am 2026-12-16 mit dem echten Claude Code 2.1.348 und Haiku (strukturierte Antwort, `--resume`, unbekannte
-Session, Kosten je Aufruf). Ein ganzer Lauf steht noch aus. Nachgestellt (kein Messwert des Programms): `chunk.toString("utf8")`
+Session, Kosten je Aufruf). Der erste ganze Lauf mit Claude Code lief am 2026-12-16
+(2026-12-16-7): eine Story der Spur `fast` und eine der Spur `full` mit beiden Reviewern, beide `done`, keine Fix-Runde, gut 4 Minuten,
+1,18 $ Listenpreis. Nicht vorgekommen und weiter ungemessen: eine Fix-Runde, ein Re-Review und das Nutzungslimit mit dem echten
+Claude Code. Nachgestellt (kein Messwert des Programms): `chunk.toString("utf8")`
 je Chunk macht aus „Grüße" „Gr��ße", wenn ein Zeichen zwischen zwei Chunks liegt.
 
 **Nur dokumentiert oder angenommen, nicht ausprobiert:** die Claude-Fehlerart `error_max_structured_output_retries` · die Codes
 403, 429 und 529 · **[Nachtrag]** `rate_limit_info` mit `status: "rejected"` bei
-erreichtem Limit, und ob es das Ereignis auch mit API-Schlüssel statt Abo gibt · ob das Kataster-Plugin im Worktree lädt · ein
-ganzer Implement-Schritt headless. T06, T08 und T10 prüfen das von Hand; weicht etwas ab, wird nur der jeweilige Adapter
+erreichtem Limit, und ob es das Ereignis auch mit API-Schlüssel statt Abo gibt · ob das Kataster-Plugin im Worktree lädt · mit OpenCode ein
+ganzer Implement-Schritt headless (mit Claude Code ist er gemessen, siehe Nachtrag). T06, T08 und T10 prüfen das von Hand; weicht etwas ab, wird nur der jeweilige Adapter
 angepasst.

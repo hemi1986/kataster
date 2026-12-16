@@ -4,6 +4,29 @@
 
 Over 0.15.0.
 
+**Stories that need a person, and the run plan as Markdown (I3 of `docs/plans/issue-feedback.md`, #75).** A run no longer
+starts a story whose work only a person can do, and the rehearsal can be read as a document.
+
+- A checklist item that starts with `(human)` (any case, ticked or not) marks it. `kataster run` never hands out a story with
+  one – `nextEntry` skips it, so the stories that depend on it wait as before. The rehearsal lists it under *Not built by this
+  run* as `needs a person: <first item>` (`(+n more)`), also for a story named by `--stories`, and names it in the
+  `waits for` of its dependants (`ST-005 (needs a person)`). Nothing is guessed from the words of an item. No linter rule,
+  no frontmatter field, no change to the gates or the prompts.
+- `kataster run --dry-run --markdown` prints the rehearsal as a Markdown document: every story of the order with file, type
+  and lane, dependencies, `touches`, open questions and criteria, where the run ends, what it leaves, and four questions to
+  check by reading. Stdout only, no file; `--markdown` without `--dry-run` is exit 2. `--dry-run` alone prints what it did
+  before while no story has the marker.
+- `user-stories` says where the marker belongs; the help text of `kataster run` names Claude Code as well.
+
+**Findings of the first whole run with Claude Code (2026-12-16).**
+
+- The builder rules (`prompts/build.md`) now say that `docs/stories/BACKLOG.md` and `DONE.md` are generated – a hook writes
+  them again when a box is ticked – and that the builder neither commits, resets nor edits them; the clean working tree
+  leaves them out. The gates already put them back. Both builders of that run had tried to reset them, and every attempt was refused.
+- A refused command is one line in the summary: `describeDenial` (Claude Code) and `describePermission` (OpenCode) fold every
+  run of white space, line breaks included, into one space before they clip – a heredoc no longer spreads over the `notes` of a story.
+- README: `Bash(mkdir *)` is recommended for Claude Code (`dontAsk` refuses `mkdir -p`); a file written through the shell is refused.
+
 **`kataster run --harness claude` (T10 of `docs/plans/deterministic-orchestrator.md`).** The orchestrator now runs its steps
 with Claude Code as well as with OpenCode: `--harness claude`, or `orchestrator.harness` in `.claude/project.json`; one harness
 serves a whole run.

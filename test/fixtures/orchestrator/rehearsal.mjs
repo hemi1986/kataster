@@ -17,13 +17,13 @@ export const EVENTS = `hotspots:
     refs: [CMD-reserve]
 `;
 
-export const story = (id, slug, { type = "chore", dependsOn = [], feature = null, extra = [], body = "Keep the order module tidy." } = {}) =>
+export const story = (id, slug, { type = "chore", dependsOn = [], feature = null, extra = [], body = "Keep the order module tidy.", criteria = ["The helper is extracted", "The notes are updated"] } = {}) =>
   [
     "---", `id: ${id}`, `title: ${slug.replace(/-/g, " ")}`, `type: ${type}`, "priority: should", "status: ready", "risk: low",
     ...(dependsOn.length ? [`depends_on: [${dependsOn.join(", ")}]`] : []),
     ...(feature ? [`feature: ${feature}`] : []),
     ...extra,
-    "---", "", "## Task", body, "", "## Acceptance Criteria", "", "- [ ] The helper is extracted", "- [ ] The notes are updated", "",
+    "---", "", "## Task", body, "", "## Acceptance Criteria", "", ...criteria.map((c) => `- [ ] ${c}`), "",
   ].join("\n");
 
 export const add = (p, id, slug, o) => write(p.dir, `docs/stories/${id}-${slug}.md`, story(id, slug, o));

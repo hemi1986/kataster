@@ -83,6 +83,8 @@ const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const clipText = (s: string, max = 500): string => (s.length > max ? `${s.slice(0, max)}…` : s);
+/** One line: every run of white space, line breaks included (a heredoc), becomes one space – then the text is clipped. */
+const oneLine = (s: string, max: number): string => clipText(s.replace(/\s+/g, " ").trim(), max);
 
 /** One line of the stream as an object, or undefined for anything else. */
 export function parseLine(line: string): Json | undefined {
@@ -164,12 +166,12 @@ export function resultCost(result: Json, resumed: { previousTotal: number | null
 
 /** One line for a tool call the run refused – for the summary that proposes new allow rules. */
 export function describeDenial(denial: unknown): string {
-  if (typeof denial === "string") return clipText(denial, 300);
+  if (typeof denial === "string") return oneLine(denial, 300);
   const d = asObject(denial);
   const tool = str(d.tool_name) || "tool";
   const input = asObject(d.tool_input);
   const target = str(input.command) || str(input.file_path) || str(input.path) || str(input.pattern) || str(input.url);
-  return clipText(target ? `${tool}: ${target}` : tool, 300);
+  return oneLine(target ? `${tool}: ${target}` : tool, 300);
 }
 
 /** The `errors` of a result as texts: an entry is a string or an object with a `message`. */
