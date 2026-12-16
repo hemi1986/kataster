@@ -341,6 +341,16 @@ test("preflight asks again when a cold server leaves the first requests unanswer
   assert.match(issues[0].message, /does not list its agents: .*timeout/);
 });
 
+test("preflight waits for a slow `--version`, and a timeout does not say that OpenCode is not installed", async () => {
+  assert.deepEqual(await preflightOn({ versionDelayMs: 300 }), []);
+  const issues = await preflightOn({ versionDelayMs: 60_000 }, { versionTimeoutMs: 1000 });
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].message, /--version` gave no answer within 1 s/);
+  assert.doesNotMatch(issues[0].message, /install/);
+  // A cold start of 2.5.1 took 18 s for `--version` alone: the default leaves room for a slower disk.
+  assert.match(source, /versionTimeoutMs: options\.versionTimeoutMs \?\? 120_000/);
+});
+
 test("preflight refuses a version before 2.4 and a program that is not there", async () => {
   const old = await preflightOn({ version: "2.3.9" });
   assert.equal(old.length, 1);

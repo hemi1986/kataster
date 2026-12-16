@@ -3,7 +3,8 @@
 // OpenCode 2.4.1 (see the header of `.claude/orchestrator/harness/opencode.ts`) and records what it was asked.
 //
 // Scenario, as JSON in FAKE_OPENCODE_SCENARIO:
-//   { version?, agents?: [id], agentsAfterMs?, agentsSilentMs?, steps: [step] }   one step per prompt, in order
+//   { version?, versionDelayMs?, agents?: [id], agentsAfterMs?, agentsSilentMs?, steps: [step] }   one step per prompt, in order
+//   versionDelayMs: `--version` answers only after this long (a cold start loads the whole program first).
 //   agentsAfterMs: the project's agents show in GET /api/agent only this long after the first request (2.4.1 answers `[]`
 //   to the first one and lists them ~3 s later); the built-in `build` agent is there at once.
 //   agentsSilentMs: GET /api/agent gets no answer at all this long after the first request (a cold start, 2.5.1).
@@ -21,6 +22,7 @@ const log = (entry) => { if (logFile) appendFileSync(logFile, `${JSON.stringify(
 
 const argv = process.argv.slice(2);
 if (argv[0] === "--version") {
+  if (scenario.versionDelayMs) await new Promise((resolve) => setTimeout(resolve, scenario.versionDelayMs));
   console.log(`opencode v${scenario.version ?? "2.4.1"}`);
   process.exit(0);
 }
