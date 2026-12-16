@@ -268,6 +268,19 @@ test("reviewing: the last review decides – merge, fix, block", () => {
   assert.equal(blocked.blocked.kind, "review-block");
 });
 
+test("a technical question is noted with the reviewer's recommendation, in a merge and in a fix round", () => {
+  const asks = (o) => go(at("reviewing"), { type: "reviewed", review: record("code-reviewer", { questions: [question("technical"), question("domain")], ...o }) });
+  const q = question("technical");
+  const note = `question noted: ${q.question} – ${q.options.find((o) => o.key === q.recommended).answer}`;
+  const merge = asks({});
+  assert.equal(merge.phase, "merging");
+  assert.deepEqual(merge.notes, [note], "the domain question is for the question document, not a note");
+  const fix = asks({ verdict: "fix", findings: [finding({ severity: "blocker", mergeBlocker: "rule-bypass" })] });
+  assert.equal(fix.phase, "implementing");
+  assert.deepEqual(fix.notes, [note]);
+  assert.deepEqual(asks({ verdict: "block" }).notes, [], "with `block` the question is the reason, not a note");
+});
+
 test("a fix round puts the reviewers that must look again back in line and keeps the minors it does not take", () => {
   const major = finding({ severity: "major" });
   const note = finding({ severity: "minor" });
@@ -376,15 +389,14 @@ test("decideReview: the first row that applies wins", () => {
   assert.deepEqual(decide([record("code-reviewer", { findings: [open], verdict: "block" })]), {
     next: "block", kind: "still-open", detail: `${open.id} (src/orders/place.ts) still open after the fix round that was to fix it`,
   });
-  // 2 – a block verdict, or a technical question
+  // 2 – a block verdict
   const blockRound = decide([record("acceptance-tester", { verdict: "block", questions: [question("technical")] })]);
   assert.equal(blockRound.kind, "review-block");
   assert.match(blockRound.detail, /^acceptance-tester says the story cannot be solved as it is: Which rule applies\?$/);
-  const technical = decide([record("code-reviewer", { findings: [finding({ severity: "blocker" })], questions: [question("technical")] })]);
-  assert.deepEqual([technical.next, technical.kind], ["block", "review-block"], "a technical question outranks the findings");
-  assert.match(technical.detail, /technical question/);
-  // domain and product questions do not block
-  for (const kind of ["domain", "product"]) assert.deepEqual(decide([record("code-reviewer", { questions: [question(kind)] })]), { next: "merge" });
+  const technical = decide([record("code-reviewer", { verdict: "fix", findings: [finding({ severity: "blocker" })], questions: [question("technical")] })]);
+  assert.equal(technical.next, "fix", "a question does not keep the findings from their fix round");
+  // no question blocks by itself
+  for (const kind of ["domain", "product", "technical"]) assert.deepEqual(decide([record("code-reviewer", { questions: [question(kind)] })]), { next: "merge" });
   // 5 – nothing to do
   assert.deepEqual(decide([record("code-reviewer"), record("acceptance-tester")]), { next: "merge" });
 });

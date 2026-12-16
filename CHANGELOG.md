@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**Orchestrator, fix found in the second real run: a reviewer's technical question no longer stops a story.**
+
+- `kataster run` blocked a story on any technical question of a reviewer, even one whose recommendation was to change nothing,
+  and two real blockers of the same round never reached their fix round. Such a question is now noted with the
+  recommendation, as in the marathon. A reviewer who cannot let the story pass without the answer says `block`.
+
 **Orchestrator, fix found in the first real run with a review: plain test titles for a checklist story.**
 
 - The build rules of `kataster run` did not say that the tests of a chore or task carry no `ST-NNN:` in their titles. The builder

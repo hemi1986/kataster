@@ -27,7 +27,7 @@ const where = (f: Finding): string => `${f.id} (${f.file}${f.line === null ? "" 
  * What follows the last review of a round. The first row that applies decides:
  *
  *   1  a finding is `stillOpen` and is a blocker, a major or a merge blocker            → block `still-open`
- *   2  a reviewer says `block`, or asks a question of kind `technical`                   → block `review-block`
+ *   2  a reviewer says `block`                                                          → block `review-block`
  *   3  a blocker, a major or a merge blocker, or the acceptance tester says `fix`        → fix with these findings
  *      and every `fixNow` minor; `again` – every reviewer who found a merge blocker, and the acceptance tester
  *      unless it says `pass` – runs again before the merge
@@ -35,6 +35,9 @@ const where = (f: Finding): string => `${f.id} (${f.file}${f.line === null ? "" 
  *      `again` empty. At `maxFixRounds` the story merges instead and the minors are noted: no story is blocked
  *      for a minor
  *   5  otherwise                                                                         → merge
+ *
+ * A question alone never blocks, whatever its kind: a reviewer who cannot let the story pass without the answer says
+ * `block`. A `technical` one is noted with the reviewer's recommendation (`machine.ts`), as in the marathon.
  *
  * `fix` does not look at `maxFixRounds` (only row 4 does): whoever sends the story back to work does, in
  * `backToWork` (`machine.ts`).
@@ -52,10 +55,6 @@ export function decideReview(story: StoryRun, limits: Limits): ReviewDecision {
   const blocker = records.find((r) => r.verdict === "block");
   if (blocker) {
     return { next: "block", kind: "review-block", detail: `${blocker.agent} says the story cannot be solved as it is${blocker.questions[0] ? `: ${blocker.questions[0].question}` : ""}` };
-  }
-  for (const r of records) {
-    const technical = r.questions.find((q) => q.kind === "technical");
-    if (technical) return { next: "block", kind: "review-block", detail: `${r.agent} asks a technical question: ${technical.question}` };
   }
 
   const notAccepted = records.some((r) => r.agent === "acceptance-tester" && r.verdict === "fix");

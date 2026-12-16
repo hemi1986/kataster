@@ -722,7 +722,7 @@ betrachtet die Reviews der laufenden Runde. Die erste zutreffende Zeile gilt:
 | # | Bedingung | Ausgang |
 |---|---|---|
 | 1 | ein Finding ist `stillOpen` und ist `blocker`, `major` oder hat `mergeBlocker` | block `still-open` |
-| 2 | ein Reviewer sagt `block` oder stellt eine Frage mit `kind: "technical"` | block `review-block` |
+| 2 | ein Reviewer sagt `block` | block `review-block` |
 | 3 | es gibt `blocker`, `major` oder `mergeBlocker`, oder der `acceptance-tester` sagt `fix` | fix mit diesen Findings plus allen `fixNow`-Minors |
 | 4 | es gibt `fixNow`-Minors und `minorRound` ist false | fix nur mit ihnen, `again = []`, `minorRound = true` |
 | 5 | sonst | merge; übrige Minors nach `notes` |
@@ -732,8 +732,10 @@ ist die heutige Regel aus `reviewNext`. Hat eine `fix`-Runde in Zeile 4 das Maxi
 Minor notiert – nur wegen eines Minors blockiert keine Story.
 
 Nach einer `fix`-Runde wird `again` zu `pendingReviewers`. Fragen eines Reviewers mit `kind` `domain` oder `product`
-blockieren nicht; sie landen im Fragen-Dokument. Zeile 2 folgt für technische Fragen der heutigen Regel in
-`openFindingErrors`.
+blockieren nicht; sie landen im Fragen-Dokument. **[Korrektur, echter Lauf 2026-12-16]** Auch eine technische Frage blockiert nicht:
+sie wird mit der Empfehlung des Reviewers notiert (`question noted: …`), wie es der Marathon heute tut
+(`openFindingErrors` verlangt genau diese Notiz). Vorher stand hier das Gegenteil, und eine Frage mit der Empfehlung „so
+lassen“ hielt eine Story samt zwei echten Blockern an, statt sie in die Fix-Runde zu schicken.
 
 ### 5.5 Der Driver
 
