@@ -141,6 +141,11 @@ export function statePart(base: string, log: string, status: string): string {
 const findingLine = (f: Finding): string =>
   `- **${f.id}** (${tags(f)}) \`${where(f)}\` – ${f.finding}\n  Suggested direction: ${f.suggestion}${f.source ? `\n  Source: ${f.source}` : ""}`;
 
+const answersPart = (answers: readonly AnsweredQuestion[]): string => {
+  const blocks = answers.map((a) => `### ${a.id} – ${oneLine(a.question)}\n\nAnswer: ${a.answer}`);
+  return section("Answers", `${blocks.join("\n\n")}\n\nThese decisions are made. Build to them; do not ask again.`);
+};
+
 /** The detail of an order that is not `build`; `resume` has none. */
 export function detailPart(order: WorkOrder): string {
   switch (order.kind) {
@@ -156,15 +161,15 @@ export function detailPart(order: WorkOrder): string {
         "Findings to fix",
         `${order.findings.map(findingLine).join("\n")}\n\nFix every finding above and no others. A minor you were not given is none of your business. Name each ID in \`resolved\` with \`fixed\`, \`skipped\` (with the reason in \`note\`) or \`open\`. A finding with a merge-blocker tag is never \`skipped\`.`,
       );
-    case "conflict":
-      return section(
+    case "conflict": {
+      const conflict = section(
         "Merge conflict",
         `\`git merge\` of the integration branch stopped with conflicts; the merge is under way in this working tree and the markers are in these files:\n\n${order.files.map((f) => `- ${f}`).join("\n")}\n\nResolve every marker so that the intent of both sides survives, run the tests, stage the files by name and finish the merge with \`git commit --no-edit\`. Do not abort the merge. The rule that a commit message starts with the story ID does not apply to this one commit: \`--no-edit\` keeps the message git made.`,
       );
-    case "answers": {
-      const blocks = order.answers.map((a: AnsweredQuestion) => `### ${a.id} – ${a.question}\n\nAnswer: ${a.answer}`);
-      return section("Answers", `${blocks.join("\n\n")}\n\nThese decisions are made. Build to them; do not ask again.`);
+      return order.answers?.length ? joinParts([answersPart(order.answers), conflict]) : conflict;
     }
+    case "answers":
+      return joinParts([answersPart(order.answers), order.then ? detailPart(order.then) : ""]);
   }
 }
 

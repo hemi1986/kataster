@@ -51,11 +51,12 @@ export const free = (text: string): string => neutralize(oneLine(text));
 // --------------------------------------------------------------------------
 // Notes
 // --------------------------------------------------------------------------
-export type NoteKind = "minor" | "question-noted" | "unproven" | "flaky" | "refused" | "open-question" | "other";
+export type NoteKind = "minor" | "accepted" | "question-noted" | "unproven" | "flaky" | "refused" | "open-question" | "other";
 
 /** The prefixes the steps and the machine give a note (`machine.ts`, `driver.ts`); anything else is `other`. */
 const NOTE_PREFIXES: [string, NoteKind][] = [
   ["minor ", "minor"],
+  ["accepted by the user: ", "accepted"],
   ["question noted: ", "question-noted"],
   ["criterion proven by a note only: ", "unproven"],
   ["flaky: ", "flaky"],
@@ -162,16 +163,20 @@ export function questionsOf(run: Pick<RunState, "stories">): Question[] {
   const out: Question[] = [];
   const seen = new Set<string>();
   for (const story of Object.values(run.stories)) {
+    // What the user has answered is no open question any more.
+    const answered = new Set((story.answered ?? []).map((a) => norm(a.question)));
     for (const note of story.notes) {
       const { kind, text } = classifyNote(note);
       if (kind !== "open-question") continue;
       const m = /^open question \(([^)]*)\): ([\s\S]*)$/.exec(text);
+      if (answered.has(norm(m?.[2] ?? text))) continue;
       out.push({ story: story.id, kind: m?.[1] ?? "?", source: "builder", text: m?.[2] ?? text, blocks: story.phase === "blocked" });
     }
     const top = Math.max(0, ...story.reviews.map((r) => r.round));
     for (const record of story.reviews as ReviewRecord[]) {
       for (const q of record.questions) {
         if (q.kind !== "domain" && q.kind !== "product") continue;
+        if (answered.has(norm(q.question))) continue;
         const key = `${story.id}|${record.agent}|${norm(q.question)}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -256,6 +261,7 @@ export function renderSummary(run: RunState, facts: SummaryFacts): string {
     }
   }
   const lines = (kind: NoteKind): string[] => (byKind.get(kind) ?? []).map((n) => `- ${n.story}: ${free(n.text)}`);
+  parts.push(section("Findings accepted by the user", lines("accepted")));
   parts.push(section("Minors noted", lines("minor")));
   parts.push(section("Questions noted with the reviewer's recommendation", lines("question-noted")));
   parts.push(section("Criteria proven by a note only", lines("unproven")));

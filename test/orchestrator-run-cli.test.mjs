@@ -76,7 +76,7 @@ test("kataster run: wrong use is exit 2 with the usage; what comes later says so
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
     assert.match(r.stderr, /Usage:|comes with T/);
   }
-  for (const word of ["resume", "answers", "retry"]) {
+  for (const word of ["resume", "retry"]) {
     const r = run(p, [word]);
     assert.equal(r.status, 2);
     assert.match(r.stderr, /comes with T1?\d/);

@@ -1,5 +1,5 @@
 // A stand-in for `gh` (the program of `finish.ts`): it records every call and answers from a state file.
-//   FAKE_GH_DIR/state.json   { open: [{ url, number, isDraft }], createUrl, failList, failCreate, failEdit, failReady }
+//   FAKE_GH_DIR/state.json   { open: [{ url, number, isDraft }], createUrl, failList, failCreate, failEdit, failReady, viewState, failView }
 //   FAKE_GH_DIR/calls.jsonl  { args, cwd, prompt, body } per call – `body` is the file `--body-file` names, as it was read
 import { appendFileSync, readFileSync } from "node:fs";
 
@@ -18,6 +18,9 @@ if (group === "pr" && verb === "list") {
   if (state.failList) fail("pr list");
   // `--json url,number,isDraft`: a pull request without `isDraft` in the state is a ready one.
   console.log(JSON.stringify((state.open ?? []).map((p) => ({ isDraft: false, ...p }))));
+} else if (group === "pr" && verb === "view") {
+  if (state.failView) fail("pr view");
+  console.log(JSON.stringify({ state: state.viewState ?? "OPEN" }));
 } else if (group === "pr" && verb === "create") {
   if (state.failCreate) fail("pr create");
   console.error("Creating pull request for the branch into main");
