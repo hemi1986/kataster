@@ -925,8 +925,9 @@ Temp-Verzeichnissen und der echten CLI, wie in `test/worker.test.mjs`; **kein Te
 | T14 | Metriken und Lauf-Export | T09 |
 | T15 | `touches` in Story und Skills | – |
 | T16 | Parallelität | T13b, T15 |
+| T16b | **[Nachtrag]** One name: `kataster staffellauf` | T16, #111 |
 | T17 | Messung | T10, T12, T14, T16 |
-| T18 | Migration von `/marathon` und Doku | T17 |
+| T18 | Migration von `/marathon` und Doku | T16b, T17 |
 
 T03, T15 und (nach T01) T06 können neben dem Hauptstrang laufen.
 
@@ -1851,6 +1852,27 @@ gate run of its own, gates never two at a time), one runner halts and `resume` l
 way and `resume`, a runner that throws, a usage limit at one of four runners · the setup of two stories at the same time.
 **Depends on:** T13b, T15.
 
+### T16b – One name: `kataster staffellauf`
+
+**Goal:** the unattended run has one name, *Staffellauf* (German for relay race: every story hands the baton to the next). It replaces
+`kataster run` now and the name *marathon* for building stories with T18.
+
+1. **Command.** `kataster staffellauf …` takes everything `kataster run …` takes (`--dry-run`, `status`, `answers`, `resume`, `retry`,
+   `export`, …). `kataster run` stays as an alias with the same behaviour and exit codes, without a warning: it shipped in 0.15.0.
+2. **Texts.** Usage, terminal output, summary, questions document, pull request, hook messages, agents, skills, `README.md`, `guide/`,
+   `templates/` and `AGENTS.md` name only the new command; the README mentions the alias once. Older changelog entries and
+   finished tasks in the plans stay as they are.
+3. **Branch.** A new run works on `staffellauf/<date>` (`runName` has a `prefix`). `finish.ts` pushes that and `marathon/`, so a run
+   started before the upgrade can be resumed and finished.
+4. **Not renamed:** `.claude/orchestrator/`, `.claude/state/orchestrator/`, the key `orchestrator` in `project.json`, the export format
+   `kataster.run`, `kataster export-run`, and `/adopt --marathon`, which drafts slices and builds no story.
+5. **`/marathon`** keeps its name until T18 points it to `kataster staffellauf`; it is not renamed, because it is to be retired.
+
+**Acceptance criteria:** both commands give the same output and exit code for `--dry-run`, `status` and wrong use · a new run creates
+`staffellauf/<date>` and pushes only that · a stored run on `marathon/<date>` resumes and finishes · a search for `kataster run` in the
+payload, `README.md` and `guide/` finds only the note on the alias.
+**Depends on:** T16 and the pull request for protected changes (#111), which touches the same files. Before T18 and the next release.
+
 ### T17 – Messung
 
 **Ziel:** Belegen, dass der Orchestrator mindestens so gut baut und prüft wie der heutige Marathon.
@@ -1883,6 +1905,8 @@ Bericht nennt die Ursache.
 
 ### T18 – Migration von `/marathon` und Doku
 
+**[Nachtrag]** Seit T16b heißt der Befehl `kataster staffellauf`; wo hier `kataster run` steht, ist er gemeint.
+
 **Ziel:** `kataster run` ist der empfohlene unbeaufsichtigte Weg und vollständig dokumentiert.
 **Dateien:** geändert `marathon/SKILL.md`, `.opencode/commands/marathon.md`, `README.md`, `guide/concepts.md`,
 `AGENTS.md`, `templates/` (AGENTS-Block), `CHANGELOG.md`, `src/detect.mjs` (`buildProfile`: Block `orchestrator` mit
@@ -1897,7 +1921,7 @@ Bericht nennt die Ursache.
 **Akzeptanzkriterien:** Ein `upgrade` ändert an einem bestehenden Projekt ohne den Block nichts am Verhalten von
 `/implement`, `/marathon` und `/adopt` · `install.test.mjs` prüft, dass `ALLOW` nichts unter `orchestrator/` nennt.
 **Tests:** Installation, Upgrade von 0.14.0, `doctor`.
-**Abhängigkeiten:** T17.
+**Abhängigkeiten:** T16b, T17.
 
 ---
 

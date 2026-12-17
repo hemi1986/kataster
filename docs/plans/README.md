@@ -27,6 +27,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **T14** – metrics and run export
 - [x] **T15** – `touches` in story and skills
 - [x] **T16** – parallel stories
+- [ ] **T16b** – one name: `kataster staffellauf` (`kataster run` stays as an alias)
 - [ ] **T17** – measurement; the user approves the cost first
 - [ ] **D1, second look** – with the blocked stories counted in T17
 - [ ] **T18** – migration of `/marathon` and docs
