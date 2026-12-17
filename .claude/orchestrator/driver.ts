@@ -421,6 +421,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
           baseFlaky,
           run,
           story,
+          n,
           worktree,
           criteria: criteriaOf(story),
           env,

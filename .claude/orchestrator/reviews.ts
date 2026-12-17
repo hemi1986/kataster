@@ -98,7 +98,7 @@ const areaCell = (f: Finding): string => (f.mergeBlocker ? `merge-blocker: ${f.m
 
 const where = (f: Finding): string => `${cell(f.file)}${f.line === null ? "" : `:${f.line}`}`;
 
-const verdictWords = (record: ReviewRecord): string => {
+export const verdictWords = (record: ReviewRecord): string => {
   if (record.agent === "code-reviewer") return record.verdict === "pass" ? "ready to merge" : "fix blockers first";
   if (record.verdict !== "pass") return "not accepted";
   return record.findings.length ? "accepted with remarks" : "accepted";

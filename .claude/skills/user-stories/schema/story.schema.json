@@ -23,6 +23,10 @@
       "type": "array", "uniqueItems": true,
       "items": { "type": "string", "minLength": 1 }
     },
+    "touches": {
+      "type": "array", "uniqueItems": true,
+      "items": { "type": "string" }
+    },
     "depends_on": {
       "type": "array", "uniqueItems": true,
       "items": { "type": "string", "pattern": "^ST-[0-9]{3,}$" }

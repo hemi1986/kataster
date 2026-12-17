@@ -335,7 +335,8 @@ function runOrchestrator(args) {
   }
   // Not `spawnSync`: Ctrl+C reaches this process too, and by default it would die and hand the terminal back while the
   // run goes on. The orchestrator counts the signals; this process waits for it. SIGTERM is passed on.
-  const child = spawn(process.execPath, [join(root, RUN), ...args], { cwd: root, stdio: "inherit" });
+  // The child works in the repository; `KATASTER_CALLER_CWD` is where the user stands, for a relative path (`run export --out`).
+  const child = spawn(process.execPath, [join(root, RUN), ...args], { cwd: root, stdio: "inherit", env: { ...process.env, KATASTER_CALLER_CWD: process.cwd() } });
   const wait = () => {};
   const forward = () => child.kill("SIGTERM");
   process.on("SIGINT", wait);

@@ -737,6 +737,47 @@ export function featureCheck(slug: string, stories: Map<string, Story>, model: O
   return { spec, errors: check.closed ? check.errors : [...errors.map((message) => ({ message })), ...check.errors], pending: check.pending, closed: check.closed };
 }
 
+// --------------------------------------------------------------------------
+// touches
+// --------------------------------------------------------------------------
+const WILDCARD = /[*?[{]/;
+
+/**
+ * What a story's `touches:` gets wrong – the paths and globs, relative to the repository, that the story is expected to
+ * change. Planning, not specification (no review holds a story to it). Errors: not a list of strings, an entry that is
+ * empty, absolute (`/…`, `C:…`), has a `..` segment or a backslash. Warnings, only while the story is being written
+ * (`draft`, `review`, `ready-for-human-review`): the field is missing, or the directory in front of the first wildcard (of a
+ * concrete path that does not exist yet: the directory it goes into) does not exist – a new module is allowed, so it is a warning. A story that is `ready` or further gets no new warning.
+ */
+export function touchesProblems(meta: Obj, status: string, dirExists: (dir: string) => boolean = (dir) => existsSync(join(ROOT, dir))): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const writing = status === "draft" || status === "review" || status === "ready-for-human-review";
+  if (meta.touches === undefined) {
+    if (writing) warnings.push("no 'touches' – the paths or globs the story is expected to change, e.g. src/orders/** (planning, not a specification)");
+    return { errors, warnings };
+  }
+  if (!Array.isArray(meta.touches)) return { errors: ["touches must be a list of paths or globs"], warnings };
+  for (const entry of meta.touches) {
+    if (typeof entry !== "string") {
+      errors.push(`touches entry ${fmt(entry)} is not a string`);
+      continue;
+    }
+    if (!entry.trim()) errors.push("touches has an empty entry");
+    else if (entry.includes("\\")) errors.push(`touches '${entry}' has a backslash – write paths with '/'`);
+    else if (entry.startsWith("/") || /^[A-Za-z]:/.test(entry)) errors.push(`touches '${entry}' is absolute – write it relative to the repository`);
+    else if (entry.split("/").includes("..")) errors.push(`touches '${entry}' leaves the repository ('..')`);
+    else if (writing) {
+      const at = entry.search(WILDCARD);
+      // A glob is looked up by the directory in front of its first wildcard; a concrete path as it is, and a new file by the directory it goes into.
+      const whole = entry.replace(/\/+$/, "");
+      const dir = at === -1 ? (dirExists(whole) ? "" : whole.replace(/[^/]*$/, "").replace(/\/+$/, "")) : entry.slice(0, at).replace(/[^/]*$/, "").replace(/\/+$/, "");
+      if (dir && !dirExists(dir)) warnings.push(`touches '${entry}': '${dir}' does not exist – fine for a new module, a typo otherwise`);
+    }
+  }
+  return { errors, warnings };
+}
+
 /**
  * The feature rules for `validateStories`. `only` null: every spec file and the two rules of 3.5; a spec file: that file
  * alone; a story: E9 for this story and the first rule of 3.5.
@@ -946,6 +987,9 @@ export function validateStories(report: Report, only: string | null = null, leni
         r.warn(where, `research source '${ref}' does not exist – collect it with /research or remove the reference`);
       }
     }
+    const touches = touchesProblems(m, status);
+    for (const e of touches.errors) r.error(where, e);
+    for (const w of touches.warnings) r.warn(where, w);
     if ((status === "draft" || status === "review") && sourceRefs.length === 0) {
       const trigger = research.researchGateRequired(m, researchCfg);
       if (trigger) r.warn(where, `${trigger} requires at least one 'sources:' entry before ready-for-human-review`);

@@ -7,7 +7,7 @@
  * by it, the rest stands under *Other notes* – so nothing a step left is lost. Whatever a model wrote is one line, with
  * `@name` and `#12` made harmless: a pull request must not notify a stranger or close an issue.
  */
-import { cachedTokens, uncachedTokens } from "../lib/metrics.ts";
+import { cachedTokens, uncachedTokens, withoutFixRound } from "../lib/metrics.ts";
 import type { ReviewRecord, RunState, StepRecord, StoryRun } from "./types.ts";
 
 /** GitHub takes 65 536 characters in the body of a pull request; above this the pull request gets a shortened text. */
@@ -148,7 +148,7 @@ const norm = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerC
 /** The merged stories in which no implement step needed a fix round (`round` of the step – `fixRounds` is reset by an answer). */
 export function firstPass(run: Pick<RunState, "stories">): { first: number; merged: number } {
   const merged = Object.values(run.stories).filter((s) => s.phase === "done");
-  const first = merged.filter((s) => !s.steps.some((st) => st.step === "implement" && st.round > 0));
+  const first = merged.filter((s) => withoutFixRound(s.steps));
   return { first: first.length, merged: merged.length };
 }
 

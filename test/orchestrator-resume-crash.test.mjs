@@ -44,6 +44,15 @@ describe("a cut inside the merge", { concurrency: true }, () => {
     assert.match(sh(join(p.worktrees, "integration"), "stash", "list"), /kataster 2026-12-15 resume: integration worktree/);
   });
 
+  test("cut half way through the bookkeeping: the metrics of the story are there once", async () => {
+    const { p } = await cutInsideTheMerge((p) => kills(p, "commit-msg", 'grep -q "^ST-001: done" "$1"'));
+    const file = JSON.parse(sh(p.dir, "show", `${BRANCH}:docs/stories/metrics/ST-001.json`));
+    assert.deepEqual(file.entries.map((e) => e.phase), ["implementierung", "review-code-reviewer", "fixes", "review-code-reviewer"]);
+    assert.equal(new Set(file.entries.map((e) => e.key)).size, file.entries.length);
+    assert.equal(new Set(file.steps.map((s) => `${s.run}|${s.n}`)).size, file.steps.length);
+    assert.equal(file.steps.filter((s) => s.step === "merge").length, 1);
+  });
+
   test("cut after the `ST-001: done` commit: resume applies only the event", async () => {
     const { p, end } = await cutInsideTheMerge((p) => kills(p, "post-commit", 'git log -1 --format=%s | grep -q "^ST-001: done"'));
     assert.deepEqual(endState(p), end);

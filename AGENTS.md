@@ -165,6 +165,14 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   that story (files from before 2026-12-06 keep the old rule, the report says so). The worker's first action is
   `mark ST-NNN kontext start`; `marathon-state.ts` marks `orchestration` for the calling session from `claim` to `result`,
   `escalate` or `release` (`callerMarker`), so a story's number holds its orchestrator work and nothing else.
+- **Orchestrator metrics:** `kataster run` sets no marker and reads no transcript. `orchestrator/metrics.ts` builds the
+  entries (model steps, key `<run>|<n>`) and `steps` (`RunStep`, every step) of a story from `story.steps` and `merge.ts`
+  writes them in `books()` – the commit `ST-NNN: done`, never the story branch; an ignored file goes to the main checkout
+  like the flaky log. Every part skips what is there (`run|n`, review `agent|at`), so a resumed run writes nothing twice.
+  `lib/` imports nothing from `orchestrator/`: the shared shapes and rules (`RunStep`, `stepKind`, `withoutFixRound`) live
+  in `lib/metrics.ts`. `kataster run export` is the one reader of the run's sessions and calls `export-run.ts` per session.
+- **`touches`:** a story's planned paths (`touchesProblems`, `lib/discovery.ts`): errors for a malformed entry, warnings
+  only while the story is written. Planning – no review holds a story to it.
 - **Flaky tests:** `verify.ts` never runs the suite twice. A red test step is retried per failed test file, once,
   each on its own (`lib/flaky.ts`): all green → the step is green, `flaky` in `last-verify.json`, a line per file in
   `docs/stories/metrics/flaky.jsonl` (a metrics path – it never makes a tree dirty) and a section in the metrics

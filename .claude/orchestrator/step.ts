@@ -155,10 +155,14 @@ export const backoffMs = (k: number): number => 2 ** k * MINUTE;
 // --------------------------------------------------------------------------
 /** The price of the model a step names (`provider/model` for OpenCode), or null. */
 export function priceOfChoice(choice: ModelChoice, harness: HarnessName, prices: PriceTable): Price | null {
-  const slash = harness === "opencode" ? choice.model.indexOf("/") : -1;
-  return slash > 0
-    ? resolvePrice(prices, choice.model.slice(slash + 1), choice.model.slice(0, slash)).price
-    : resolvePrice(prices, choice.model, "anthropic").price;
+  const { model, provider } = splitModel(choice.model, harness);
+  return resolvePrice(prices, model, provider).price;
+}
+
+/** Provider and model of what a step names: `provider/model` for OpenCode, anything else is an Anthropic model. */
+export function splitModel(name: string, harness: HarnessName): { provider: string; model: string } {
+  const slash = harness === "opencode" ? name.indexOf("/") : -1;
+  return slash > 0 ? { provider: name.slice(0, slash), model: name.slice(slash + 1) } : { provider: "anthropic", model: name };
 }
 
 /**
