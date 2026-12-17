@@ -72,6 +72,7 @@ Template: `templates/story-template.md`. Schema: `schema/story.schema.json`.
 | `ui` (`true`) | no | story has a frontend part; triggers the on-demand UX utility |
 | `risk` (`low/medium/high`) | set when the story is written | decides the review lane – *Risk decides the lane* |
 | `size`, `depends_on` | no | optional planning hints; no sizing gate |
+| `touches` (paths or globs) | while the story is written | where the story is expected to change code, relative to the repo, e.g. `src/orders/**` – a module folder rather than single files. Planning, not a specification: no review holds the story to it. The linter warns when it is missing or a directory does not exist (a new module is fine) and fails on an absolute path, `..` or a backslash |
 | `labels` | no | lowercase, e.g. `mvp`, `feature:<slug>` |
 | `feature` | from `/feature` | the kebab-case slug of the feature that derived the story; the metrics report shares the feature's spec cost across its stories. Keep the `feature:<slug>` label beside it for trackers – the linter refuses a mismatch and more than one feature label, and warns about a label without the field |
 | `external` | with a tracker | backlog sync – never by hand |

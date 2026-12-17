@@ -13,8 +13,8 @@
 import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
 import { flakySummary, readFlaky } from "./flaky.ts";
-import type { Entry, PriceTable, ReviewRecord, Tokens } from "./metrics.ts";
-import { addTokens, cachedTokens, costOf, featureSlug, isStoryTarget, loadPrices, metricsFiles, PHASES, readMetricsFile, resolvePrice, totalTokens, uncachedTokens, UNASSIGNED, UNASSIGNED_POT_SINCE, zeroTokens } from "./metrics.ts";
+import type { Entry, PriceTable, ReviewRecord, RunStep, Tokens } from "./metrics.ts";
+import { addTokens, cachedTokens, costOf, featureSlug, isStoryTarget, loadPrices, metricsFiles, PHASES, readMetricsFile, resolvePrice, STEP_KINDS, stepKind, totalTokens, uncachedTokens, UNASSIGNED, UNASSIGNED_POT_SINCE, withoutFixRound, zeroTokens } from "./metrics.ts";
 import { canonicalModel, PRICES_AS_OF, TIERED } from "./model-prices.ts";
 
 export interface Sum {
@@ -58,7 +58,8 @@ function sumEntries(entries: Entry[], prices: PriceTable, priced: Priced): Sum {
   const passes = new Set<string>();
   for (const x of entries) {
     const { price, builtin } = resolvePrice(prices, x.model, x.provider);
-    const cost = costOf(x.tokens, price);
+    // An entry without a model (the orchestrator's step on the harness's default model) has the harness's own figure, when there is one.
+    const cost = x.model === null && x.harnessCostUsd !== null ? x.harnessCostUsd : costOf(x.tokens, price);
     if (cost === null) priced.unpriced.add(x.provider && x.model ? `${x.provider}/${x.model}` : x.model ?? "?");
     else if (builtin && x.model && totalTokens(x.tokens) > 0) priced.builtin.add(canonicalModel(x.model));
     passes.add(x.phase === UNASSIGNED ? x.key : x.key.split("|").slice(0, 6).join("|"));
@@ -128,7 +129,11 @@ export interface ReportData {
     phases: { phase: string; sum: Sum; models: string[] }[];
     /** Reviews recorded for the story (`story-metrics.ts review`), oldest first. */
     reviews: ReviewRecord[];
+    /** The steps of the orchestrator's runs (`kataster run`) in the order they ran; empty for a story that was not built by one. */
+    steps: StepRow[];
   }[];
+  /** What the orchestrator's steps cost, over every story that has steps in the report; null when none has. */
+  runs: RunSteps | null;
   features: (Distribution & { phases: { phase: string; sum: Sum; models: string[] }[] })[];
   /** Everything outside a phase, in the sessions' own pots (`unassigned.json`). */
   orphan: Sum;
@@ -142,6 +147,55 @@ export interface ReportData {
   /** Test files `verify.ts` found flaky (failed in the suite, green on their own), the most frequent first. */
   flaky: { file: string; times: number; last: string }[];
   warnings: string[];
+}
+
+/** A step of an orchestrator run with its model entry's sums; `sum` is null for the gates and the merge, and for a model step without an entry. */
+export interface StepRow {
+  step: RunStep;
+  sum: Sum | null;
+}
+
+/** All steps of one kind (`STEP_KINDS`): what they cost, in tokens and in time without the wait for a limit. */
+export interface KindRow {
+  kind: string;
+  steps: number;
+  sum: Sum;
+}
+
+export interface RunSteps {
+  kinds: KindRow[];
+  stories: number;
+  /** Of `stories`: those without an `implement` step after round 0. */
+  withoutFixRound: number;
+  /** Waiting for a rate limit, a usage limit or a provider – in none of the kinds' times. */
+  waitMs: number;
+}
+
+const MODEL_KINDS = new Set<string>(["build", "fix", "code-reviewer", "acceptance-tester"]);
+
+function runSteps(stories: { steps: StepRow[] }[]): RunSteps | null {
+  const withSteps = stories.filter((s) => s.steps.length);
+  if (!withSteps.length) return null;
+  const sums = new Map<string, KindRow>();
+  let waitMs = 0;
+  for (const { step, sum } of withSteps.flatMap((s) => s.steps)) {
+    const kind = stepKind(step);
+    const waited = Math.min(step.ms, step.waitedMs ?? 0);
+    waitMs += waited;
+    // A model step whose entry is missing has a time and no tokens or cost; a gate or the merge costs nothing.
+    const own = sum ?? { ...zeroSum(), costUsd: MODEL_KINDS.has(kind) ? null : 0, agentMs: step.ms - waited };
+    const row = sums.get(kind) ?? { kind, steps: 0, sum: zeroSum() };
+    row.steps += 1;
+    row.sum = addSum(row.sum, own);
+    sums.set(kind, row);
+  }
+  const order = [...STEP_KINDS as readonly string[], ...[...sums.keys()].filter((k) => !(STEP_KINDS as readonly string[]).includes(k))];
+  return {
+    kinds: order.flatMap((k) => (sums.has(k) ? [sums.get(k)!] : [])),
+    stories: withSteps.length,
+    withoutFixRound: withSteps.filter((s) => withoutFixRound(s.steps.map((x) => x.step))).length,
+    waitMs,
+  };
 }
 
 const phaseRank = (p: string): number => {
@@ -182,6 +236,7 @@ export function buildReport(opts: ReportOptions): ReportData {
 
   const byTarget = new Map<string, Entry[]>();
   const reviewsOf = new Map<string, ReviewRecord[]>();
+  const stepsOf = new Map<string, RunStep[]>();
   const seen = new Set<string>();
   let unclosed = 0;
   const add = (x: Entry): void => {
@@ -197,11 +252,17 @@ export function buildReport(opts: ReportOptions): ReportData {
     const list = reviewsOf.get(target) ?? [];
     if (!list.some((x) => x.key === r.key)) reviewsOf.set(target, [...list, r]);
   };
+  const addStep = (target: string, x: RunStep): void => {
+    if (since !== null && Date.parse(x.startedAt) < since) return;
+    const list = stepsOf.get(target) ?? [];
+    if (!list.some((y) => y.run === x.run && y.n === x.n)) stepsOf.set(target, [...list, x]);
+  };
   for (const path of metricsFiles()) {
     const file = readMetricsFile(path);
     if (!file) continue;
     file.entries.forEach(add);
     for (const r of file.reviews ?? []) addReview(file.target, r);
+    for (const x of file.steps ?? []) addStep(file.target, x);
   }
   opts.extra?.entries.forEach(add);
   for (const { target, review } of opts.extra?.reviews ?? []) addReview(target, review);
@@ -223,7 +284,7 @@ export function buildReport(opts: ReportOptions): ReportData {
     return s;
   };
 
-  const ids = new Set<string>([...byTarget.keys(), ...reviewsOf.keys()].filter(isStoryTarget));
+  const ids = new Set<string>([...byTarget.keys(), ...reviewsOf.keys(), ...stepsOf.keys()].filter(isStoryTarget));
   for (const f of features) for (const s of f.shares) ids.add(s.story);
   const storyRows: ReportData["stories"] = [...ids].sort().map((id) => {
     const list = byTarget.get(id) ?? [];
@@ -231,7 +292,12 @@ export function buildReport(opts: ReportOptions): ReportData {
     const unassigned = sumEntries(list.filter((x) => x.phase === UNASSIGNED), prices, unpriced);
     const spec = specOf(id);
     const reviews = [...(reviewsOf.get(id) ?? [])].sort((a, b) => a.at.localeCompare(b.at));
-    return { id, info: stories.get(id) ?? null, own, unassigned, spec, total: addSum(addSum(own, unassigned), spec), phases: byPhase(list, prices, unpriced), reviews };
+    const byKey = new Map(list.map((x) => [x.key, x]));
+    const steps = (stepsOf.get(id) ?? []).map((step): StepRow => {
+      const entry = byKey.get(`${step.run}|${step.n}`);
+      return { step, sum: entry ? sumEntries([entry], prices, unpriced) : null };
+    });
+    return { id, info: stories.get(id) ?? null, own, unassigned, spec, total: addSum(addSum(own, unassigned), spec), phases: byPhase(list, prices, unpriced), reviews, steps };
   });
 
   const potEntries = byTarget.get(UNASSIGNED) ?? [];
@@ -287,7 +353,7 @@ export function buildReport(opts: ReportOptions): ReportData {
   }
   const flaky = flakySummary(readFlaky(d.ROOT), since);
   const listPriced = { models: [...unpriced.builtin].sort(), asOf: PRICES_AS_OF };
-  return { since: opts.since ?? null, stories: storyOut, features: featureOut, orphan, pots, sizes, unpriced: [...unpriced.unpriced].sort(), listPriced, flaky, warnings };
+  return { since: opts.since ?? null, stories: storyOut, runs: runSteps(storyOut), features: featureOut, orphan, pots, sizes, unpriced: [...unpriced.unpriced].sort(), listPriced, flaky, warnings };
 }
 
 // --------------------------------------------------------------------------
@@ -358,6 +424,31 @@ export function reviewsTable(rows: { story?: string; review: Pick<ReviewRecord, 
   );
 }
 
+/** The steps of one story: what ran in which round, with its model, tokens, cost, time (without the wait) and result. */
+export function stepsTable(rows: StepRow[]): string {
+  return table(
+    ["#", "Step", "Round", "Model", ...SPLIT_HEAD, "Cost", "Time", "Wait", "Result"],
+    rows.map(({ step: x, sum }) => [
+      String(x.n), x.step, String(x.round), x.model ?? "–",
+      ...(sum ? splitCells(sum.tokens) : ["–", "–"]), sum ? usd(sum.costUsd) : "–",
+      duration(x.ms - Math.min(x.ms, x.waitedMs ?? 0)), x.waitedMs ? duration(x.waitedMs) : "–", x.result,
+    ]),
+    new Set([0, 2, 4, 5, 6, 7, 8]),
+  );
+}
+
+/** What each kind of step cost over every story that has steps, with its share of the cost and of the time. */
+export function kindsTable(r: RunSteps): string {
+  const total = r.kinds.reduce((s, k) => addSum(s, k.sum), zeroSum());
+  const share = (part: number | null, whole: number | null): string => (part === null || whole === null || whole <= 0 ? "–" : `${Math.round((part / whole) * 100)}%`);
+  const cells = (label: string, steps: number, s: Sum): string[] => [label, String(steps), usd(s.costUsd), share(s.costUsd, total.costUsd), ...splitCells(s.tokens), duration(s.agentMs), share(s.agentMs, total.agentMs)];
+  return table(
+    ["Kind", "Steps", "Cost", "Share", ...SPLIT_HEAD, "Time", "Share"],
+    [...r.kinds.map((k) => cells(k.kind, k.steps, k.sum)), cells("total", r.kinds.reduce((n, k) => n + k.steps, 0), total)],
+    new Set([1, 2, 3, 4, 5, 6, 7]),
+  );
+}
+
 export function renderReport(r: ReportData, opts: { story?: string; feature?: string }): string {
   const out: string[] = [];
   const title = opts.story ? `Metrics – ${opts.story}` : opts.feature ? `Metrics – feature:${opts.feature}` : "Metrics";
@@ -376,11 +467,23 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
       if (feat && share) extra.push({ label: `spec share (feature:${feat.feature}, ${feat.key}, ${(share.fraction * 100).toFixed(0)}%)`, sum: s.spec });
       extra.push({ label: "total", sum: s.total });
       out.push(phaseTable(own, extra), "");
+      if (s.steps.length) out.push("## Steps", "", stepsTable(s.steps), "");
       if (s.reviews.length) out.push("## Reviews", "", reviewsTable(s.reviews.map((review) => ({ review }))), "");
     }
   } else {
     if (r.stories.length) {
       out.push("## Stories", "", storiesTable(r.stories), "");
+    }
+    if (r.runs && !opts.feature) {
+      out.push(
+        "## Steps of `kataster run`",
+        "",
+        `${r.runs.stories} ${r.runs.stories === 1 ? "story" : "stories"}, ${r.runs.withoutFixRound} of them without a fix round (${Math.round((r.runs.withoutFixRound / r.runs.stories) * 100)}%). Time is without the wait for a limit.`,
+        "",
+        kindsTable(r.runs),
+        "",
+      );
+      if (r.runs.waitMs > 0) out.push(`Waiting for a rate limit, a usage limit or a provider: ${duration(r.runs.waitMs)} – in none of the times above.`, "");
     }
     if (r.features.length) {
       out.push("## Features (spec cost)", "");

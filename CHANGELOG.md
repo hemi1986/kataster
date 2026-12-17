@@ -4,6 +4,24 @@
 
 Over 0.15.0.
 
+**Metrics and `touches` (T14, T15 of `docs/plans/deterministic-orchestrator.md`).**
+
+- `kataster run` writes the metrics of a story itself, from the steps its state holds – no markers, no transcript. With
+  the books of a merged story (`ST-NNN: done` on the integration branch, never a commit on the story branch) the story's
+  `docs/stories/metrics/ST-NNN.json` gets one entry per model step (phase `implementierung`, `fixes` or
+  `review-<agent>`, key `<run>|<n>`), a `steps` list with every step including the gates and the merge, and the
+  reviews. A resumed run writes nothing twice. With `artifacts.commitMetrics: false` the file stays in the main checkout.
+  A file without `steps` (older ones) stays valid.
+- `story-metrics.ts report`: a story's report has a table of its steps; the overview has cost, tokens and time per kind
+  of step (build, fix, each reviewer, gates, merge) with their share in percent, the share of stories without a fix round,
+  and the time spent waiting for a limit on its own line. An entry without a model counts the harness's own cost figure.
+- `kataster run export <run> --out <dir>` writes the sessions of a run as `kataster.run` files (one per session – a
+  builder's session over several rounds is one file) and `index.json` with every model step, its round and file. A session
+  that is not found is a warning and has no file.
+- Stories have an optional `touches:` – the paths or globs they are expected to change. The linter fails on an absolute
+  path, `..`, a backslash or an empty entry, and warns about a missing field or a directory that does not exist while a
+  story is `draft`, `review` or `ready-for-human-review`. Planning, not a specification.
+
 **Usage limits and cost (T13b).**
 
 - `kataster run` waits for a subscription's usage limit until it resets, up to the new

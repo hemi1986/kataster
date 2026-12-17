@@ -24,8 +24,8 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **T12** – questions document and answers
 - [x] **T13** – resume, interrupt, retry
 - [x] **T13b** – usage limit, rate limit, cost without a harness price (shortened)
-- [ ] **T14** – metrics and run export
-- [ ] **T15** – `touches` in story and skills
+- [x] **T14** – metrics and run export
+- [x] **T15** – `touches` in story and skills
 - [ ] **T16** – parallel stories
 - [ ] **T17** – measurement; the user approves the cost first
 - [ ] **D1, second look** – with the blocked stories counted in T17

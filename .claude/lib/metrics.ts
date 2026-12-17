@@ -417,12 +417,51 @@ export interface ReviewRecord {
   at: string;
 }
 
+/**
+ * One step of an orchestrator run (`kataster run`), as the run's state holds it plus the run's name – model steps, the
+ * gates and the merge alike. Written with the books of a merged story; the model steps are also `entries`
+ * (`orchestrator/metrics.ts`), key `<run>|<n>` in both. `lib/` knows nothing of the orchestrator: this is the shape, not its type.
+ */
+export interface RunStep {
+  run: string;
+  /** `implement`, `code-reviewer`, `acceptance-tester`, `gates` or `merge`. */
+  step: string;
+  /** Running number per story within the run. */
+  n: number;
+  round: number;
+  harness: string | null;
+  session: string | null;
+  /** As the step names it: `provider/model` for OpenCode. */
+  model: string | null;
+  startedAt: string;
+  ms: number;
+  /** What of `ms` was waiting for a rate limit, a usage limit or a provider; absent when nothing was. */
+  waitedMs?: number;
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number | null } | null;
+  result: string;
+}
+
+/** The kinds of step a report sums: building, fixing, each reviewer, the gates, the merge. */
+export const STEP_KINDS = ["build", "fix", "code-reviewer", "acceptance-tester", "gates", "merge"] as const;
+export type StepKind = (typeof STEP_KINDS)[number];
+
+/** `implement` in round 0 builds, in a later round it fixes; every other step is its own kind. */
+export function stepKind(step: Pick<RunStep, "step" | "round">): StepKind | string {
+  if (step.step !== "implement") return step.step;
+  return step.round > 0 ? "fix" : "build";
+}
+
+/** The story needed no fix round: no `implement` step after round 0. */
+export const withoutFixRound = (steps: Pick<RunStep, "step" | "round">[]): boolean => !steps.some((s) => s.step === "implement" && s.round > 0);
+
 export interface MetricsFile {
   version: 1;
   target: string;
   entries: Entry[];
   /** Reviews of the story, oldest first. Missing in files written before reviews were recorded. */
   reviews?: ReviewRecord[];
+  /** The steps of the orchestrator's runs, in the order they were written. Missing in files written before `kataster run` recorded them. */
+  steps?: RunStep[];
 }
 
 export function readMetricsFile(path: string): MetricsFile | null {
@@ -436,7 +475,8 @@ export function readMetricsFile(path: string): MetricsFile | null {
 function renderMetricsFile(file: MetricsFile): string {
   const lines = (list: unknown[]): string => (list.length ? `\n${list.map((x) => JSON.stringify(x)).join(",\n")}\n` : "");
   const reviews = file.reviews?.length ? `,"reviews":[${lines(file.reviews)}]` : "";
-  return `{"version":1,"target":${JSON.stringify(file.target)},"entries":[${lines(file.entries)}]${reviews}}\n`;
+  const steps = file.steps?.length ? `,"steps":[${lines(file.steps)}]` : "";
+  return `{"version":1,"target":${JSON.stringify(file.target)},"entries":[${lines(file.entries)}]${reviews}${steps}}\n`;
 }
 
 function writeMetricsFile(path: string, file: MetricsFile): void {
@@ -456,6 +496,21 @@ export function appendEntries(root: string, target: string, entries: Entry[]): n
     const fresh = entries.filter((e) => !known.has(e.key));
     if (!fresh.length) return 0;
     file.entries.push(...fresh);
+    writeMetricsFile(path, file);
+    return fresh.length;
+  });
+}
+
+/** Appends the steps of a run whose `run|n` is not in the file yet. Returns the number written. */
+export function appendSteps(root: string, target: string, steps: RunStep[]): number {
+  if (!steps.length) return 0;
+  const path = targetFile(root, target);
+  return withLock(path, () => {
+    const file = readMetricsFile(path) ?? { version: 1 as const, target, entries: [] };
+    const known = new Set((file.steps ?? []).map((s) => `${s.run}|${s.n}`));
+    const fresh = steps.filter((s) => !known.has(`${s.run}|${s.n}`));
+    if (!fresh.length) return 0;
+    file.steps = [...(file.steps ?? []), ...fresh];
     writeMetricsFile(path, file);
     return fresh.length;
   });

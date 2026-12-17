@@ -11,6 +11,7 @@ size: null
 risk: medium   # low | medium | high – decides the review lane (user-stories skill, "Risk decides the lane")
 events: [EVT-Example]
 depends_on: []
+touches: []    # paths or globs the story is expected to change, relative to the repo, e.g. src/orders/** – planning, not a specification
 labels: []
 status: draft
 # feature: <slug> – the /feature run that derived it; keep the label feature:<slug> beside it

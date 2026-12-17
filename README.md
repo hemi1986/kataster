@@ -580,7 +580,7 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
 `kataster run` is the marathon without a model steering it: a program in your terminal picks the stories, makes a
 worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
 Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
-it is built in tasks, and this is what runs today (T01–T13b, apart from what is named below):
+it is built in tasks, and this is what runs today (T01–T15, apart from what is named below):
 
 ```bash
 kataster run --check                # the checks before a run, no model call
@@ -591,6 +591,7 @@ kataster run status [--json]        # the latest run: story, phase, rounds, time
 kataster run answers [<run>]        # apply your answers to the run's questions and go on (--budget-usd <n>)
 kataster run resume [<run>]         # go on with a run that was cut off or has stopped (--budget-usd <n>)
 kataster run retry ST-001           # try a blocked story again without an answer (--budget-usd <n>)
+kataster run export <run> --out <dir>   # the sessions of a run as kataster.run files, plus index.json
 ```
 
 - **One story at a time, one harness per run.** `--harness opencode` (the default) or `--harness claude`, also
@@ -673,6 +674,14 @@ kataster run retry ST-001           # try a blocked story again without an answe
   layout on two devices`, in any language, ticked or not) keeps its story out of every run: the run never starts it, the
   rehearsal lists it as `needs a person: …`, and a story that depends on it waits and is listed with it. A person
   finishes such a story with `/implement`. Nothing guesses from the words of an item: an unmarked one is not found.
+- **Metrics without markers.** The orchestrator knows every step's model, session, time, wait and tokens, so it writes the
+  story's `docs/stories/metrics/ST-NNN.json` itself, with the books of the merge (`ST-NNN: done`): one entry per model
+  step, a `steps` list with the gates and the merge as well, and the reviews. `story-metrics.ts report` shows a story's steps
+  and, over all stories, cost, tokens and time per kind of step with their share, the stories that needed no fix round and
+  the time spent waiting for a limit. `kataster run export <run> --out <dir>` writes the sessions of the run in the
+  `kataster.run` format (*Run export*) – one file per session, a builder's session over several rounds is one – and an
+  `index.json` that names story, step, round and file of every model step; a session that is not found is a warning. With
+  `artifacts.commitMetrics: false` the file stays in your checkout.
 - **The flaky log** (`docs/stories/metrics/flaky.jsonl`) is written by the orchestrator on the integration branch, with
   `ST-NNN: done`; it is never on a story branch, so it cannot hold a worktree or make a rebase conflict.
 - **A conflict is a round of its own.** Before a story is merged its branch is brought up to date with the integration

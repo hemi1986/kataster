@@ -780,7 +780,7 @@ Es gibt nichts fortzusetzen, denn der nächste Lauf wird von der reparierten Bas
 
 ### 5.6 Schritt ausführen (`runStep`)
 
-1. Prompt bauen, Datei unter `steps/` anlegen, Start-Marker setzen (T14), Adapter aufrufen.
+1. Prompt bauen, Datei unter `steps/` anlegen, Adapter aufrufen. (Die Metriken kommen aus `story.steps`, nicht aus Markern: T14.)
 2. Fehler des Adapters:
    - `auth` → Lauf stoppt mit `harness-unavailable`. **Keine Story wird dafür blockiert.**
    - `rate-limit` → `retryAfterMs` warten, sonst 1, 2, 4, 8 … Minuten; nach insgesamt `rateLimitWaitMinutes` →
@@ -820,7 +820,7 @@ Abhaken neu), stellt der Orchestrator sie mit `git checkout <base> -- <dateien>`
 selbst ändert.
 
 `docs/reviews/` und `docs/stories/metrics/` fehlen in Gate 1 mit Absicht, denn der Orchestrator committet sie selbst auf
-dem Story-Branch (T09, T14). Ändert der Builder dort etwas, hat das keine Wirkung: Die Review-Dateien werden vor dem
+dem Story-Branch (T09) bzw. mit `ST-NNN: done` auf dem Integrationsbranch (T14). Ändert der Builder dort etwas, hat das keine Wirkung: Die Review-Dateien werden vor dem
 Merge aus `run.json` neu gerendert (5.8), Metrikdateien schützt `protect-files.ts`.
 
 ### 5.8 Merge-Queue
@@ -1754,56 +1754,55 @@ doppelter Merge, kein doppelter Commit `ST-NNN: done` · `auth` mitten im Lauf �
 **Left out:** checking the budget before every step, `budgetTokens` changes.
 **Depends on:** T13.
 
-### T14 – Metriken und Lauf-Export
+### T14 – Metrics and run export
 
-**Ziel:** Zeit und Tokens je Schritt hängen ohne Zutun des LLM an der Story.
-**Dateien:** neu `.claude/orchestrator/metrics.ts`, `test/orchestrator-metrics.test.mjs`; geändert
-`.claude/lib/metrics.ts`, `.claude/lib/metrics-report.ts`, `main.ts`, `metrics/SKILL.md`.
+**Built in a simpler form than first planned (2026-12-17).**
 
-**Schritte:**
-1. Vor dem Schritt einen Start-, danach einen End-Marker mit `appendMarker`: `root` ist der Story-Worktree, `session` die
-   des Schritts, Phase `implementierung` (Aufträge `build`, `resume`, `answers`), `fixes` (übrige Aufträge) oder
-   `review-<agent>`. Bei OpenCode steht die Session-ID erst nach dem Anlegen fest; der Start-Marker bekommt dann die
-   vorher genommene Zeit. Danach `collectPass` mit `collector()`.
-2. `MetricsFile` bekommt das optionale Feld `steps?: StepRecord[]`, auch für Gates und Merge. `appendSteps(root,
-   target, steps)` schreibt ohne Doppel (Schlüssel `run|n`). `readMetricsFile` und `renderMetricsFile` erhalten das Feld;
-   alte Dateien bleiben gültig.
-3. Commit `ST-NNN: metrics` auf dem Story-Branch vor dem Merge; die Daten des Merges kommen in den Buchführungs-Commit.
-   Bei `artifacts.commitMetrics: false` nur schreiben.
-4. Der Report zeigt je Story eine Tabelle der Schritte, wenn `steps` da ist. **[Nachtrag]** Dazu einmal über alle Stories mit
-   `steps`: Kosten, Tokens und Zeit je Art (Bauen = `implement` in Runde 0, Beheben = `implement` in späteren Runden,
-   `code-reviewer`, `acceptance-tester`, Gates, Merge) mit ihrem Anteil in Prozent, und der Anteil der Stories ohne
-   Fix-Runde. `waitedMs` (T13b) ist von der Zeit abgezogen und steht als eigene Zeile da, wenn es nicht 0 ist.
-5. **Lauf-Export:** Das Format `kataster.run` bleibt unverändert. Es beschreibt eine Session, und jeder Schritt ist eine
-   Session. `kataster run export <run> --out <dir>` ruft `export-run.ts` je Session auf und schreibt `index.json` mit
-   Story, Schritt, Runde und Datei. Redaktion und Schemaprüfung bleiben, wo sie sind.
+**Goal:** time and tokens per step are on the story without the model's doing anything.
 
-**Akzeptanzkriterien:** Die Tokens je Schritt in `entries` und `steps` stimmen überein (Abweichung wird als Warnung
-gemeldet) · fehlt ein Transkript, bleibt die Zeit erhalten · kein Eintrag landet in `unassigned.json`.
-**Tests:** mit den vorhandenen Metrik-Fixtures beider Harnesses; fortgesetzte Session mit zwei Schritten; alte Datei
-ohne `steps`.
-**Abhängigkeiten:** T09.
+1. **No markers, no `collectPass`, no transcripts.** `orchestrator/metrics.ts` builds the `Entry` rows from `story.steps`:
+   only model steps, key `<run>|<n>`, phase `implementierung` (`implement` in round 0), `fixes` (later rounds) or
+   `review-<agent>`. Harness `claude` is `claude-code`; provider and model are split as `priceOfChoice` does (`splitModel`).
+   `agentMs` is `ms` without `waitedMs`, `userWaitMs` is 0, `harnessCostUsd` is `usage.costUsd`.
+2. **`MetricsFile.steps`** (`RunStep`: a `StepRecord` plus the run's name; the gates and the merge too), no doubles by
+   `run|n`. Reading and writing keep the field, whoever rewrites the file; files without it stay valid. `lib/` imports
+   nothing from `orchestrator/`.
+3. The story's reviews go in through `appendReview`, the verdict from `verdictWords`.
+4. Written only in `books()` (`merge.ts`), in the commit `ST-NNN: done` on the integration branch – no commit on the story
+   branch. The merge step is in it with the time up to there. An ignored file (`commitMetrics: false`) goes into the main
+   checkout like the flaky log. Making up the books after a cut writes nothing twice.
+5. **Report.** A story's report has a table of its steps. The overview has, over all stories with steps, cost, tokens and
+   time per kind (build, fix, `code-reviewer`, `acceptance-tester`, gates, merge) with the share of cost and of time in
+   percent, the share of stories without a fix round (`withoutFixRound`, shared with the summary) and the wait on its own
+   line. An entry without a model counts its `harnessCostUsd` as cost.
+6. **`kataster run export <run> --out <dir>`** calls `export-run.ts` once per session (`--harness`, `--repo`) – a builder's
+   session over several rounds is one file – and writes `index.json` with story, step, round and file of every model
+   step. A session that is not found is a warning and stands in the index without a file. Format, redaction and check are
+   the export's. Inside a harness session the command refuses, like `run`. A relative `--out` belongs to the directory the
+   command was called in (`KATASTER_CALLER_CWD`, set by `src/cli.mjs`).
 
-### T15 – `touches` in Story und Skills
+**Left out:** a warning when the tokens of an entry and its step differ (they come from the same record); a commit on the
+story branch.
+**Depends on:** T09.
 
-**Ziel:** Stories nennen die Pfade, die sie voraussichtlich ändern.
-**Dateien:** geändert `user-stories/schema/story.schema.json`, `user-stories/templates/story-template.md`,
-`user-stories/SKILL.md`, `feature/SKILL.md` (Abschnitt 5), `.claude/lib/discovery.ts`, `lint-story.ts`,
-`backlog*.ts`, falls dort Felder aufgezählt sind; `test/story-lint.test.mjs`.
+### T15 – `touches` in story and skills
 
-**Schritte:**
-1. Feld `touches`: Liste eindeutiger Strings, Pfad oder Glob relativ zum Repo, z. B. `src/orders/**`.
-2. Linter: `error` bei absolutem Pfad, `..`, Backslash oder leerem Eintrag; `warning`, wenn das Feld in einer Story mit
-   Status `draft`, `review` oder `ready-for-human-review` fehlt oder der Pfad vor dem ersten Platzhalter kein
-   vorhandenes Verzeichnis hat (neue Module sind erlaubt, daher nur Warnung).
-3. `user-stories/SKILL.md`: eine Tabellenzeile. `feature/SKILL.md`: ein Satz – ermitteln mit `characterize.ts --story`
-   und der Repo-Map, lieber ein Modulordner als einzelne Dateien.
-4. `touches` ist Planung, keine Spezifikation: Kein Review bemängelt eine Abweichung.
+**Built (2026-12-17).**
 
-**Akzeptanzkriterien:** Bestehende Stories ohne Feld bleiben gültig, `ready` und `done` ohne neue Warnung ·
-`skill-size.test.mjs` bleibt grün.
-**Tests:** je Regel ein Fall.
-**Abhängigkeiten:** keine.
+**Goal:** stories name the paths they are expected to change.
+
+1. Field `touches`: a list of unique strings, a path or glob relative to the repository, e.g. `src/orders/**`
+   (`story.schema.json`, `story-template.md`, `user-stories/SKILL.md`; `backlog.ts` keeps unknown keys, nothing to add).
+2. Linter (`touchesProblems` in `lib/discovery.ts`): `error` for an absolute path, `..`, a backslash or an empty entry, and
+   for a value that is not a list of strings; `warning` – only for `draft`, `review` and `ready-for-human-review` – when the
+   field is missing or the directory in front of the first wildcard does not exist (for a concrete path that does not
+   exist: the directory it goes into – a new file in an existing module is the usual case). `ready`, `in-progress` and
+   `done` get no new warning.
+3. `feature/SKILL.md` (section 5): one sentence – find them with `characterize.ts --story` and the repo map, a module folder
+   rather than single files.
+4. `touches` is planning, not a specification: no review holds a story to it.
+
+**Depends on:** –.
 
 ### T16 – Parallelität
 

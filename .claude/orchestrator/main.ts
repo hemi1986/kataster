@@ -15,6 +15,8 @@
  *   kataster run resume [<run>] [--budget-usd n]      go on with a run that was cut off or stopped (`resume.ts`);
  *                                                     without a run: the latest of those
  *   kataster run retry ST-NNN [--budget-usd n]        try a blocked story again without an answer (`resume.ts`)
+ *   kataster run export <run> --out <dir>             the sessions of a run as `kataster.run` files and `index.json`
+ *                                                     (`export.ts`)
  *
  * Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped, `resume` possible.
  *
@@ -29,6 +31,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { exportRunSessions, scriptExporter } from "./export.ts";
 import { parseArgs } from "../lib/args.ts";
 import { loadPrices, type PriceTable } from "../lib/metrics.ts";
 import { ADOPT_STATE_FILE, runningRun, STATE_FILE } from "../lib/lease.ts";
@@ -60,11 +63,15 @@ const USAGE = `Usage:
   kataster run answers [<run>] [--budget-usd <n>]
   kataster run resume [<run>] [--budget-usd <n>]
   kataster run retry ST-NNN [--budget-usd <n>]
+  kataster run export <run> --out <dir>
 
   resume [<run>]       go on with a run that was cut off or has stopped (the latest one without <run>); harness, limits
                        and delivery are the run's
   retry ST-NNN         try a blocked story of the newest run that has it blocked again, without an answer (not a
                        question: \`answers\`; not a \`spec\` block: rework the story)
+  export <run>         write the sessions of the run (a builder's session over all its rounds is one) as \`kataster.run\`
+                       files into --out, and index.json: every model step with its story, round and file. A session
+                       that is not found is a warning and has no file. Redaction and checks are those of \`kataster export-run\`
   answers [<run>]      apply what you typed into .kataster/questions-<run>.md (the latest run with open questions
                        without <run>) and go on: a story continues when every question that blocks it is answered
   --stories <ids>      build only these stories (comma separated)
@@ -443,6 +450,30 @@ async function retryCommand(argv: string[]): Promise<number> {
 }
 
 // --------------------------------------------------------------------------
+// export
+// --------------------------------------------------------------------------
+function exportCommand(argv: string[]): number {
+  const name = argv[0] && !argv[0].startsWith("-") ? argv[0] : null;
+  const args = parseArgs({ usage: USAGE, values: ["--out"] }, name ? argv.slice(1) : argv);
+  if (!name) usage("export takes the name of a run.");
+  const out = args.values.get("--out") ?? usage("export needs --out <dir>.");
+  if (insideHarness()) return 2;
+  const run = listRuns(ROOT).find((r) => r.run === name);
+  if (!run) {
+    warn(`error: no run '${name}' here`);
+    return 1;
+  }
+  // The command runs in the repository; a relative path belongs to where the user stands (`src/cli.mjs`).
+  const dir = resolve(process.env.KATASTER_CALLER_CWD ?? process.cwd(), out);
+  const done = exportRunSessions(run, dir, scriptExporter(ROOT, run.harness));
+  for (const w of done.warnings) warn(`warning: ${w}`);
+  for (const e of done.errors) warn(`error: ${e}`);
+  const written = new Set(done.index.steps.map((s) => s.file).filter(Boolean)).size;
+  say(`${written} ${written === 1 ? "session" : "sessions"} of ${done.index.steps.length} model ${done.index.steps.length === 1 ? "step" : "steps"} written to ${dir} (index.json lists every step)`);
+  return done.errors.length ? 1 : 0;
+}
+
+// --------------------------------------------------------------------------
 // run
 // --------------------------------------------------------------------------
 export async function main(argv: string[]): Promise<number> {
@@ -451,6 +482,7 @@ export async function main(argv: string[]): Promise<number> {
   if (word === "answers") return answersCommand(rest);
   if (word === "resume") return resumeCommand(rest);
   if (word === "retry") return retryCommand(rest);
+  if (word === "export") return exportCommand(rest);
   if (word && word !== "status") usage(`Unknown command: ${word}`);
   const args = parseArgs(
     { usage: USAGE, flags: ["--check", "--dry-run", "--markdown", "--no-push", "--json"], values: ["--stories", "--max-stories", "--parallel", "--harness", "--budget-usd"] },
