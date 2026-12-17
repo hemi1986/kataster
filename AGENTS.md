@@ -72,8 +72,9 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   closing story (`type: feature-check`, D6) holds the criteria of the feature; `dependenciesOf` (`lib/discovery.ts`)
   derives its dependencies, `hasScenarios` says its scenarios need tests, and it is always the full lane. `checkFeature`
   decides the rules: always errors, pending ones (warnings while every story is `draft`/`review`) and a closed feature that
-  is only checked for late stories; where the file is missing there is a warning at most (D8). A builder never edits the
-  spec (D10). `interactions.ts` (rules in `lib/interactions.ts`) proposes candidates from the model, read-only – its
+  is only checked for late stories; where the file is missing there is a warning at most (D8). A builder of the manual mode and
+  the worker never edit the spec (D10); the builder of `kataster run` may write the change in a commit of its own, which the
+  orchestrator sets aside for the user (*Proposals*). `interactions.ts` (rules in `lib/interactions.ts`) proposes candidates from the model, read-only – its
   directory is pre-approved. Plan: `docs/plans/feature-spec.md`.
 - **Honest aggregates:** `status: target` (default when missing), `as-is` with evidence, or `unresolved` with an
   open hotspot. A story on an `unresolved` aggregate cannot leave `review`. `/adopt` writes `as-is`/`unresolved`,
@@ -181,6 +182,18 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   for the gates (`gates.exclusive`), always in that order, re-reading story, halt and abort after the wait. A usage limit is
   one `UsageGate` for all steps. The story setup is `prepareWorktreeAsync`; the blocking `prepareWorktree` stays for the
   integration worktree, `resume` and `answers`. A halt ends the others' steps, never their calls. Plan: `docs/plans/deterministic-orchestrator.md`, T16.
+- **Proposals:** what a builder of `kataster run` changes that is not its to change – `isProtected` paths and the story files
+  of other stories (`isProposed`, `orchestrator/proposals.ts`) – is taken off the branch before the gates: `setAside` runs in
+  `verifying` before `runGates`, unless a merge stands open. The order survives a crash – patch (`<run>/proposals/st-nnn-<n>.patch`),
+  `story.proposals` (one entry per patch file), then the branch (`git restore --source=<merge base>`, commit `ST-NNN: set
+  aside proposed changes`, which `OWN_SUBJECT` knows); the same gate step writes the same file again. It is no event, no
+  fix round and no `BlockKind`; a failure leaves the red `protected-paths` gate, which stays first. `asidePart` (all builder
+  and review prompts), `criteria` (a proposed path proves `file` evidence) and `heldStories` (`scheduler.ts`: `pickNext` never
+  starts a story whose file another story proposes to change) read the proposals; `waitingStories` names the ready stories that
+  wait for a blocked or held story. Terminal and `summary.md` list both and the patches; `exitCode` (`main.ts`) is 3 for a
+  `finished` run with a blocked or waiting story – `status` stays `finished`, finish and pull request as before. Nothing
+  applies a patch: that is the user's. The checklist (`lib/engineering.ts`) joins indented follow-up lines to their item; `first`
+  keeps the first line, which `criteriaProblems` accepts when no other item begins the same.
 - **Flaky tests:** `verify.ts` never runs the suite twice. A red test step is retried per failed test file, once,
   each on its own (`lib/flaky.ts`): all green → the step is green, `flaky` in `last-verify.json`, a line per file in
   `docs/stories/metrics/flaky.jsonl` (a metrics path – it never makes a tree dirty) and a section in the metrics

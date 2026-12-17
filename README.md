@@ -580,7 +580,7 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
 `kataster run` is the marathon without a model steering it: a program in your terminal picks the stories, makes a
 worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
 Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
-it is built in tasks, and this is what runs today (T01–T15, apart from what is named below):
+it is built in tasks, and this is what runs today (T01–T16, apart from what is named below):
 
 ```bash
 kataster run --check                # the checks before a run, no model call
@@ -635,6 +635,13 @@ kataster run export <run> --out <dir>   # the sessions of a run as kataster.run 
   `fast` lane (`chore`/`task` with `risk: low`) has no review; `light` has the code reviewer, `full` the code reviewer
   and then the acceptance tester, each in a new session. A builder that reports a risk the lane did not cover raises
   the lane to `full`.
+- **Changes that are yours to make.** A builder whose criterion asks for a change to the glossary, an ADR, a feature spec
+  or another story makes it in a commit of its own. Before the gates the orchestrator takes such changes (and any other
+  of `.claude/`, `.opencode/`, `AGENTS.md`, `CLAUDE.md`, `OPEN_QUESTIONS.md`) off the branch – commits and working tree –
+  and keeps them as a patch, `.claude/state/orchestrator/<run>/proposals/st-NNN-<n>.patch`. The story goes on without
+  them, no fix round is lost, and the reviewers count them as made. They are in no merge: the end of the run lists each
+  patch with the command `git -C <integration worktree> apply --3way --index <patch>`; commit and push the result before
+  you merge the pull request. A story whose file another story proposes to change does not start in that run.
 - **Reviews are JSON.** A reviewer answers with one JSON object (`code-reviewer` and `acceptance-tester` write no file
   in this mode); the orchestrator numbers the findings (`CR-1`, `AT-1`, …), decides what follows (`decideReview`: fix
   pass, merge, or blocked) and renders `docs/reviews/ST-NNN-code-review.md` / `-acceptance.md` in the table form of
@@ -664,7 +671,8 @@ kataster run export <run> --out <dir>   # the sessions of a run as kataster.run 
   branch is merged, and while a story is under way with the cost budget used up (`--budget-usd <n>` raises it).
 - **Retrying a story.** `kataster run retry ST-NNN` takes the newest run in which the story is blocked and tries it
   again: after a failed setup or step, a red gate, or findings that stayed open – the builder is told again what it still
-  owes. A story that waits for an answer goes through `answers`; one blocked as `spec` is reworked with `/review-stories`.
+  owes. A story that waits for an answer goes through `answers`; one blocked as `spec` is reworked with `/review-stories`. A story you finished by hand on its branch goes through the gates, the merge and the books with `kataster run retry ST-NNN`;
+  protected changes belong on the integration branch then, not on the story branch.
 - **The base is checked first.** Before the first story the integration worktree is set up like a story's and `verify.ts`
   runs there. A red base (or a failing install) ends the run at once – no story, no model call, exit 1 – because every
   story would inherit the failure. Fix the base and start again. `--check` and `--dry-run` do not do this.
@@ -716,7 +724,13 @@ kataster run export <run> --out <dir>   # the sessions of a run as kataster.run 
   main checkout keeps its branch, index and files. A blocked story keeps its worktree and branch for you to look at.
 - **It refuses to run inside a Claude Code or OpenCode session**, and is in no `ALLOW` list: it commits and merges, so
   an agent could use it to get around a `deny` of the project. Start it in a terminal of your own.
-- **Exit codes:** 0 finished · 1 error · 2 wrong use · 3 stopped. A run stops, rather than blocking a story, when the
+- **A run that leaves something open.** The run's end names every blocked story and, under *Waiting*, every ready story
+  that was not started because it waits – directly or through others – for a blocked story or one that another story
+  proposes to change (a story that is only beyond a limit is not one of them). Such a run is `finished`, pushes and opens its
+  pull request for what merged, and exits 3: go on with `kataster run answers` or `kataster run retry ST-NNN`, not
+  `resume`, which refuses a finished run.
+- **Exit codes:** 0 finished with every story merged · 1 error · 2 wrong use · 3 stopped – or finished with a story blocked
+  or waiting for one. A run stops, rather than blocking a story, when the
   harness refuses the login or the rate limit does not lift, when you press Ctrl+C, or when the integration branch is
   not what the run expects (`integration-red` – nothing is repaired). The story marathon and the adopt marathon refuse
   to start while an orchestrator run is `running`.

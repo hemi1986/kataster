@@ -10,6 +10,7 @@
  *   context pack    yes                        –                               yes
  *   found by others yes (if any)               –                               yes (if any)
  *   decided by user yes (if any)               –                               yes (if any)
+ *   set aside       yes (if any)               yes (if any)                    yes (if any)
  *   files           yes                        –                               –
  *   state           resume, answers, fresh     –                               yes
  *   detail          answers (and the order)    yes                             –
@@ -58,7 +59,12 @@ export interface PromptFacts extends Brief {
   fixDiff?: string;
   /** What the user has answered about this story (`decidedAnswers`). */
   decided: AnsweredQuestion[];
+  /** What was set aside for the user in earlier rounds (`proposals.ts`), with the patch text; empty when nothing. */
+  aside?: AsideFact[];
 }
+
+/** One patch of changes that were taken off the branch for the user. `patch` is null when the file cannot be read. */
+export interface AsideFact { paths: string[]; patch: string | null }
 
 /** The whole diff, or – when it is too long – its summary and the command that prints it. */
 export type DiffFacts = { kind: "full"; text: string } | { kind: "stat"; stat: string; command: string };
@@ -137,6 +143,16 @@ const DECIDED_FOR_REVIEWER = "These decisions are made and stand above the story
 export function decidedPart(decided: readonly AnsweredQuestion[] | undefined, closing: string): string {
   if (!decided?.length) return "";
   return section("Decided by the user", `${decided.map((a) => `- ${oneLine(a.question)} → ${oneLine(a.answer)}`).join("\n")}\n\n${closing}`);
+}
+
+const ASIDE_FOR_BUILDER = "These changes are not yours to make: they were taken off the branch and kept as a patch for the user, who applies them. They count as done – do not make them again, and do not expect them on the branch. What you build must be green without them. A criterion that asks for them is proven by their path as `file` evidence.";
+const ASIDE_FOR_REVIEWER = "These changes were taken off the branch and kept as a patch for the user, who applies them. They count as made: check their text like the rest of the diff, but do not report that they are missing from the branch. A criterion that asks for them is met.";
+
+/** The changes set aside for the user, with their patch; nothing when there are none. */
+export function asidePart(aside: readonly AsideFact[] | undefined, who: "builder" | "reviewer"): string {
+  if (!aside?.length) return "";
+  const blocks = aside.map((a) => `${a.paths.map((p) => `- ${p}`).join("\n")}\n\n${a.patch === null ? "(the patch cannot be read)" : fence(a.patch, "diff")}`);
+  return section("Set aside for the user", `${who === "builder" ? ASIDE_FOR_BUILDER : ASIDE_FOR_REVIEWER}\n\n${blocks.join("\n\n")}`);
 }
 
 /** The questions an order already names under "Answers". */
@@ -231,11 +247,11 @@ const INTERACTIONS_FIELD = "- `interactions`: what another story of the feature 
 const IMPLEMENT_FIELDS = [
   "- `result`: `ready` – everything is built, committed and ticked · `blocked` – a decision is open that you may not take (needs `questions`) · `spec-wrong` – the story itself is wrong (needs `questions`).",
   "- `summary`: what you did, in one or two sentences – for a reviewer.",
-  "- `criteria`: one entry per acceptance criterion of the story. A scenario: `kind: \"test\"`, `ref: \"<test file>#<exact test title>\"`. A checklist item: `kind: \"test\"` the same way, or `kind: \"file\"` with the path of a file you changed; `kind: \"note\"` with the reason only for a chore or task whose item no test can show. `criterion` repeats the scenario or the item.",
+  "- `criteria`: one entry per acceptance criterion of the story. A scenario: `kind: \"test\"`, `ref: \"<test file>#<exact test title>\"`. A checklist item: `kind: \"test\"` the same way, or `kind: \"file\"` with the path of a file you changed; `kind: \"note\"` with the reason only for a chore or task whose item no test can show. `criterion` repeats the scenario or the item – an item that runs over several lines as one text with single spaces, or by its first line when no other item begins the same.",
   "- `resolved`: one entry per finding ID of the task, `action` `fixed`, `skipped` or `open`; empty when the task names no finding.",
   "- `decisions`: every technical detail you decided with a default – `question`, `decision`, `why`.",
   "- `questions`: only with `blocked` or `spec-wrong`. Each has `kind` (`domain`, `product`, `technical`), the `evidence`, the `options` (keys `A`, `B`, … with `answer` and `consequence`) and `recommended` (a key from `options`). Empty with `ready`.",
-  "- `newTerms`, `adrProposals`: proposals only – you change neither the glossary nor an ADR.",
+  "- `newTerms`, `adrProposals`: ideas nobody asked for – a term or a decision you noticed on your own. A change the story or a finding asks for is made in a commit of its own, not proposed here.",
   INTERACTIONS_FIELD,
   "- `riskFound`: empty, or what the change touches that its lane does not cover (authorization, input handling, a migration, security headers).",
 ];
@@ -274,7 +290,7 @@ export const isFullPrompt = (order: WorkOrder, hasSession: boolean): boolean => 
 /** The prompt of an implement step. `full` is `isFullPrompt(order, session !== null)`. */
 export function implementPrompt(order: WorkOrder, facts: Brief & Partial<PromptFacts>, opts: { harness: HarnessName; schema: Record<string, unknown>; full: boolean }): string {
   const output = outputPart("implement", opts.harness, opts.schema);
-  if (!opts.full) return joinParts([taskPart(order.kind, facts), detailPart(order), output]);
+  if (!opts.full) return joinParts([taskPart(order.kind, facts), asidePart(facts.aside, "builder"), detailPart(order), output]);
   const f = facts;
   if (f.rules === undefined || f.contextPack === undefined || f.touched === undefined || f.untested === undefined || f.base === undefined || f.log === undefined || f.status === undefined) {
     throw new Error("a full prompt needs rules, contextPack, touched, untested, base, log and status");
@@ -289,6 +305,7 @@ export function implementPrompt(order: WorkOrder, facts: Brief & Partial<PromptF
     filesPart(f.touched, f.untested),
     needsState ? statePart(f.base, f.log, f.status) : "",
     decidedPart(f.decided?.filter((a) => !named.has(norm(a.question))), DECIDED_FOR_BUILDER),
+    asidePart(f.aside, "builder"),
     detailPart(order),
     output,
   ]);
@@ -302,6 +319,7 @@ export function reviewPrompt(agent: ReviewerName, facts: PromptFacts, opts: { ha
     contextPart(facts.contextPack),
     siblingsPart(facts.fromSiblings),
     decidedPart(facts.decided, DECIDED_FOR_REVIEWER),
+    asidePart(facts.aside, "reviewer"),
     statePart(facts.base, facts.log, facts.status),
     diffPart(facts.base, facts.diff),
     previousPart(opts.previous),

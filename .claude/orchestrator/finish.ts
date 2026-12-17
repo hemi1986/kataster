@@ -27,7 +27,8 @@ import { FLAKY_LOG, resetFlakyLog, runCommand, runVerify } from "./gates.ts";
 import type { Store } from "./store.ts";
 import { prBody, prTitle, renderSummary, type SummaryFacts } from "./summary.ts";
 import type { RunState } from "./types.ts";
-import { defaultBranch } from "./worktree.ts";
+import { heldStories, type Waiting, waitingStories } from "./scheduler.ts";
+import { defaultBranch, probeBacklog } from "./worktree.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -56,6 +57,8 @@ export interface FinishReport {
   pr: string | null;
   /** Why there is no push or no pull request, for the terminal; null when both happened (or none was wanted). */
   note: string | null;
+  /** Ready stories that were not started because they wait for a blocked or a held story. */
+  waiting: Waiting[];
 }
 
 export type FinishOutcome =
@@ -108,7 +111,7 @@ export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
   const flags = finishFlags(run, config);
   const merged = Object.values(run.stories).filter((s) => s.phase === "done").length;
   const summaryPath = store.path("summary.md");
-  const report: FinishReport = { summaryPath, verify: "skipped", pushed: false, pr: null, note: null };
+  const report: FinishReport = { summaryPath, verify: "skipped", pushed: false, pr: null, note: null, waiting: [] };
   const failed = (reason: "interrupted" | "finish-failed", detail: string): FinishOutcome => ({ ok: false, reason, detail, report });
   const backlog = profile.backlog;
   const review = profile.review;
@@ -129,7 +132,12 @@ export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
   if (wantsPush && !wantsPr) delivery.push(`No pull request is opened: ${!flags.pullRequest ? "`finish.pullRequest` is off" : "`review.pullRequest` in `.claude/project.json` is not \"gh\""}.`);
   report.note = delivery.length ? delivery.map((d) => d.replace(/`/g, "")).join(" ") : null;
 
-  const facts: SummaryFacts = { verify: null, baseFlaky: baseFlakyOf(store), finalFlaky: [], delivery, tracker, stop: deps.stop };
+  // What waits for a blocked or a held story: the ready stories of the integration branch that this run did not start.
+  const probed = probeBacklog(where);
+  if (probed.ok) report.waiting = waitingStories({ entries: probed.entries, stories: run.stories, held: heldStories(run.stories), only: run.only });
+  else say(`warning: the stories that wait could not be listed – ${probed.detail}`);
+
+  const facts: SummaryFacts = { verify: null, baseFlaky: baseFlakyOf(store), finalFlaky: [], delivery, tracker, stop: deps.stop, waiting: report.waiting, runDir: relative(root, store.dir) };
   const redact = redactor({ directories: [root, dirname(where)], home: homedir(), tmp: tmpdir(), users: [], extra: [], env: process.env });
   /** Renders from the state as it is now, writes `summary.md` and returns the text. */
   const write = (): string => {
