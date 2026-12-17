@@ -166,6 +166,21 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   that story (files from before 2026-12-06 keep the old rule, the report says so). The worker's first action is
   `mark ST-NNN kontext start`; `marathon-state.ts` marks `orchestration` for the calling session from `claim` to `result`,
   `escalate` or `release` (`callerMarker`), so a story's number holds its orchestrator work and nothing else.
+- **Orchestrator:** `kataster staffellauf` (`src/cli.mjs` → `.claude/orchestrator/main.ts`) is the unattended run as a program; the
+  user's manual is *Unattended runs* in `README.md`, the design record `docs/plans/deterministic-orchestrator.md`. **E1:** a run is
+  JSON – `run.json` and the append-only `log.jsonl` under `.claude/state/orchestrator/<run>/`, written only by `store.ts` (lock, temp
+  + rename, validated); `gates.ts` and `proposals.ts` put gate logs and patches next to them, and `protect-files.ts` blocks hand edits
+  of the directory. **E5:** it is in no `ALLOW`, nothing under `orchestrator/` goes into one, no skill, command or agent starts it, and
+  it refuses to run when `CLAUDECODE` or `OPENCODE` is set (`insideHarness`) – it commits and merges, so an agent could get around a
+  project's `deny` with it. **E9:** facts about a worktree come from a process run in it (`probe.ts`), never from an import: only
+  `probe.ts` imports `lib/discovery.ts` or `lib/engineering.ts`. **E12:** the code judges the reviewers – `decideReview` computes the
+  outcome from the findings, and a verdict can only make it stricter. **E14:** protection is a check afterwards, since hooks in an agent
+  file do not run headless: after the builder's step `setAside` and the gate `protected-paths` look at what changed; what a reviewer
+  leaves in a tree is stashed (`stashLeftovers`) – the plan says "after every step", the code does not check a review step's paths.
+  **Rules for the code:** `machine.ts`, `decide.ts`, `scheduler.ts` and `schemas.ts` import neither `node:fs` nor `node:child_process`
+  and read no clock (`now` is an argument); only `machine.ts` changes `StoryRun.phase`; no file or folder of `.claude/orchestrator/`
+  is named `state`, `node_modules`, `project.json` or `install.json` (`SKIP` in `src/install.mjs` would not ship it); TypeScript with
+  erasable syntax, `.ts` imports, `import type`. Tests: `test/orchestrator-*.test.mjs` with `test/fixtures/orchestrator/fake-harness.mjs`.
 - **Orchestrator metrics:** `kataster staffellauf` sets no marker and reads no transcript. `orchestrator/metrics.ts` builds the
   entries (model steps, key `<run>|<n>`) and `steps` (`RunStep`, every step) of a story from `story.steps` and `merge.ts`
   writes them in `books()` – the commit `ST-NNN: done`, never the story branch; an ignored file goes to the main checkout

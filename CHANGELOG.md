@@ -4,6 +4,20 @@
 
 Over 0.15.0.
 
+**`kataster staffellauf` is the recommended unattended run, and documented (T18).** The README has a section of its own,
+*Unattended runs*, that a new user can follow from top to bottom: when to use it, a first run step by step, setup and permissions for
+Claude Code and OpenCode, every configuration key with its default, questions and answers, interrupting and resuming, parallel
+stories, limits and cost, how a story goes through, a table of what you see, why and what to do, and the exit codes.
+`guide/concepts.md` has the state diagram of a story and says who decides what. Nothing in the run changed.
+
+- `kataster init` writes `orchestrator: { harness: "opencode", maxParallel: 1 }` into `project.json`. `upgrade` never adds the block:
+  a project without it runs on the defaults, which are the same.
+- `/marathon` works as before and names `kataster staffellauf` first; it never starts it. The `AGENTS.md` block and
+  `docs/workflow.md` say that the user starts it in a terminal and an agent never does.
+- The README says what has been measured: the orchestrator has run in real projects; whether its JSON reviews find as much as the
+  reviews of `/marathon` has not been measured.
+
+
 **Fixes.**
 
 - The third Ctrl+C on `kataster staffellauf` now ends the harness processes and gate commands it started (each runs in a

@@ -479,6 +479,9 @@ test("doctor reports the errors of the orchestrator block with their path, and s
   assert.ok(existsSync(join(dir, ".claude", "orchestrator", "config.ts")), "the payload ships the orchestrator");
   assert.ok(existsSync(join(dir, ".claude", "lib", "state-file.ts")));
 
+  // `init` writes the block `{ harness, maxParallel }`; doctor checks it.
+  assert.match(doctor(dir).stdout, /✓ Orchestrator configuration/);
+  setBlock(dir, undefined);
   assert.doesNotMatch(doctor(dir).stdout, /Orchestrator configuration/);
 
   setBlock(dir, { limits: { maxFixRounds: 2 }, maxParallel: 2 });

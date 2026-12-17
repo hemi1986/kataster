@@ -1907,6 +1907,8 @@ Bericht nennt die Ursache.
 
 ### T18 – Migration von `/marathon` und Doku
 
+**Gebaut (2026-12-17).**
+
 **[Nachtrag]** Seit T16b heißt der Befehl `kataster staffellauf`; wo hier `kataster run` steht, ist er gemeint.
 
 **Ziel:** `kataster run` ist der empfohlene unbeaufsichtigte Weg und vollständig dokumentiert.
@@ -1918,12 +1920,12 @@ Bericht nennt die Ursache.
 1. `/marathon` nennt zuerst `kataster run` und läuft weiter wie bisher. **Es startet den Befehl nicht selbst** (E5).
 2. README: Einrichtung, Rechte je Harness, Konfiguration, Fragen beantworten, Fehlerbilder. Guide: das Zustandsdiagramm.
 3. `AGENTS.md`: ein Absatz „Orchestrator" mit E1, E5, E9, E12, E14 und den Coderegeln aus Abschnitt 3.
-4. `maxParallel` im Default auf 3, wenn T17 das trägt.
+4. ~~`maxParallel` im Default auf 3, wenn T17 das trägt.~~ **Entfällt** (entschieden 2026-12-17): `maxParallel` bleibt 1.
 
 **Akzeptanzkriterien:** Ein `upgrade` ändert an einem bestehenden Projekt ohne den Block nichts am Verhalten von
 `/implement`, `/marathon` und `/adopt` · `install.test.mjs` prüft, dass `ALLOW` nichts unter `orchestrator/` nennt.
 **Tests:** Installation, Upgrade von 0.14.0, `doctor`.
-**Abhängigkeiten:** T16b, T17.
+**Abhängigkeiten:** T16b. T17 blockiert T18 nicht mehr (entschieden 2026-12-17); `/marathon` bleibt, wird nicht abgekündigt.
 
 ---
 

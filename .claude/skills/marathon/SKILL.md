@@ -11,6 +11,10 @@ This session is the **orchestrator** of a run: it builds nothing itself. One sto
 hands it to a **worker** (agent `story-worker`), reads the worker's report, runs the reviews, merges the story branch
 into the run's **integration branch** and keeps the books. The run is serial – one claim, one worker.
 
+**The recommended way for an unattended run is `kataster staffellauf`**, which the user starts in a terminal of their own:
+a program steers it, not a session. This session never starts it – it refuses inside a harness session. The user has
+invoked `/marathon`, so go on with it without asking.
+
 The user is not there. One checkpoint is theirs: the **merge of the run's pull request** at the end. Whatever you
 would ask on the way becomes an **escalation** – the story is set aside with its reason and the run goes on with the
 next one. You write no application code and no tests, you repair no red verify and you decide no open domain or

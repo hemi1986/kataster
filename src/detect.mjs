@@ -237,6 +237,12 @@ export function buildProfile(root, { name, kind, uiLanguage, artifactLanguage, d
         labels: ["security", "auth", "payment", "privacy"],
       },
     },
+    // `kataster staffellauf`. The defaults live in .claude/orchestrator/config.ts; the block names only what differs from
+    // them (`harness` may be "claude"). `upgrade` never adds it to an existing project.json: without it the defaults hold.
+    orchestrator: {
+      harness: "opencode",
+      maxParallel: 1,
+    },
     setup: {
       envFile: "",
       envHint: "",
