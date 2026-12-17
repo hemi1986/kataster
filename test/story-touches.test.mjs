@@ -87,3 +87,11 @@ test("lint-story: an error fails the gate, a missing field is a warning, an old 
   assert.equal(bad.code, 1);
   assert.match(bad.out, /is absolute/);
 });
+
+test("touches: an empty list (the template's) counts as a missing field – the same warning in the same statuses", () => {
+  for (const status of ["draft", "review", "ready-for-human-review"]) {
+    assert.deepEqual(problems([], status), problems(undefined, status));
+    assert.equal(problems([], status).warnings.length, 1, status);
+  }
+  for (const status of ["ready", "in-progress", "done"]) assert.deepEqual(problems([], status), { errors: [], warnings: [] });
+});

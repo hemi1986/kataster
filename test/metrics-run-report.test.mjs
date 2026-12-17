@@ -114,3 +114,16 @@ test("report: without an orchestrator run there is no section for it", () => {
   assert.equal(JSON.parse(report(dir, ["--json"])).runs, null);
   assert.doesNotMatch(report(dir, []), /kataster run/);
 });
+
+test("report: an entry without a model whose harness cost is 0 for tokens that were used has no price, never $0", () => {
+  const dir = repo();
+  write(dir, "docs/stories/ST-004-x.md", "---\nid: ST-004\ntitle: Subscription\ntype: chore\npriority: should\nstatus: done\n---\n\n## Acceptance Criteria\n- [x] one\n");
+  write(dir, "docs/stories/metrics/ST-004.json", file("ST-004", {
+    entries: [entry("ST-004", 1, "implementierung", null, { input: 5000 }, 60_000, { harnessCostUsd: 0 })],
+    steps: [step(1, "implement", 0, 60_000, { model: null })],
+  }));
+  const data = JSON.parse(report(dir, ["--json"]));
+  const build = data.runs.kinds.find((k) => k.kind === "build");
+  assert.equal(build.sum.costUsd, null, "no price: not 0");
+  assert.match(report(dir, []), /no price|unpriced|without a price/i);
+});
