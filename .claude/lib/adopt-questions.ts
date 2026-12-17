@@ -14,7 +14,7 @@ import type { AdoptionPlan } from "./adopt-marathon.ts";
 import { adrNumber, glossaryEntries, isOpenHotspot, usedGlossaryEntries, type AdrInfo } from "./pack.ts";
 import { classifyAnswer, parseAnswers, type AnswerForm } from "./questions-doc.ts";
 
-// The reading of the document is shared with `kataster run`; it is re-exported so the callers keep their import.
+// The reading of the document is shared with `kataster staffellauf`; it is re-exported so the callers keep their import.
 export { classifyAnswer, parseAnswers, talkNote, type Classified } from "./questions-doc.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

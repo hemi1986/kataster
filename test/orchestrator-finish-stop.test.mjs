@@ -17,7 +17,7 @@ test("Ctrl+C during the final check: the run is stopped as interrupted, nothing 
   const bare = withOrigin(p);
   const gh = fakeGh(p, {});
   const abort = new AbortController();
-  const r = await launch(p, [builds()], { signal: abort.signal, onSay: (l) => { if (/^checking marathon\/.* \(final verify/.test(l)) abort.abort(); } });
+  const r = await launch(p, [builds()], { signal: abort.signal, onSay: (l) => { if (/^checking staffellauf\/.* \(final verify/.test(l)) abort.abort(); } });
   assert.equal(r.result.status, "stopped");
   assert.equal(r.result.stop.reason, "interrupted");
   assert.match(r.result.stop.detail, /during the final check/);
@@ -32,7 +32,7 @@ test("Ctrl+C during the push ends the push, even one a pre-push hook holds, and 
   hook(p, "pre-push", "sleep 60");
   const abort = new AbortController();
   const started = Date.now();
-  const r = await launch(p, [builds()], { signal: abort.signal, onSay: (l) => { if (/^pushing marathon\//.test(l)) setTimeout(() => abort.abort(), 300); } });
+  const r = await launch(p, [builds()], { signal: abort.signal, onSay: (l) => { if (/^pushing staffellauf\//.test(l)) setTimeout(() => abort.abort(), 300); } });
   assert.ok(Date.now() - started < 30_000, "the hook was ended, not waited for");
   assert.equal(r.result.status, "stopped");
   assert.equal(r.result.stop.reason, "interrupted");

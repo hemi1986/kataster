@@ -48,7 +48,7 @@ export interface AnsweredQuestion { id: string; question: string; answer: string
 
 /**
  * An answer the user gave to a question of this story. It goes into `docs/stories/OPEN_QUESTIONS.md` with the merge of
- * the story, unless `recorded` says it is there already (`kataster run answers` wrote it).
+ * the story, unless `recorded` says it is there already (`kataster staffellauf answers` wrote it).
  */
 export interface UserAnswer { id: string; question: string; answer: string; askedAt: string; recorded?: boolean }
 
@@ -123,7 +123,7 @@ export interface StoryRun {
 export interface RunState {
   version: 1;
   run: string;
-  /** `marathon/<date>` from runName(). */
+  /** `staffellauf/<date>` from runName() (`marathon/<date>` for a run started before the rename). */
   integrationBranch: string;
   integrationWorktree: string;
   base: string;

@@ -28,7 +28,7 @@ import type { Store } from "./store.ts";
 import { prBody, prTitle, renderSummary, type SummaryFacts } from "./summary.ts";
 import type { RunState } from "./types.ts";
 import { heldStories, type Waiting, waitingStories } from "./scheduler.ts";
-import { defaultBranch, probeBacklog } from "./worktree.ts";
+import { defaultBranch, probeBacklog, RUN_BRANCH_PREFIXES, RUN_PREFIX } from "./worktree.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -94,7 +94,7 @@ function baseFlakyOf(store: Store): string[] {
 /** Why a push is refused before it starts, or null. The integration branch is the only branch this run pushes. */
 export function pushRefusal(branch: string, profile: Obj): string | null {
   if (branch === defaultBranch(profile)) return `refusing to push '${branch}': it is the default branch`;
-  if (!branch.startsWith("marathon/")) return `refusing to push '${branch}': a run pushes only its own marathon/ branch`;
+  if (!RUN_BRANCH_PREFIXES.some((prefix) => branch.startsWith(`${prefix}/`))) return `refusing to push '${branch}': a run pushes only its own ${RUN_PREFIX}/ branch`;
   return null;
 }
 

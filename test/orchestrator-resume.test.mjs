@@ -9,7 +9,7 @@ import { fakeGh, hook, withOrigin } from "./fixtures/orchestrator/remote.mjs";
 import { again } from "./fixtures/orchestrator/resume.mjs";
 
 // --------------------------------------------------------------------------
-// T13: `kataster run resume` on a run that stopped – what it takes up, what it repairs and what it refuses
+// T13: `kataster staffellauf resume` on a run that stopped – what it takes up, what it repairs and what it refuses
 // --------------------------------------------------------------------------
 const one = (opts = {}) => project({ stories: [["ST-001", "extract-helper", {}]], ...opts });
 const runFile = (r) => readFileSync(join(r.store.dir, "run.json"), "utf8");
@@ -56,7 +56,7 @@ describe("resume", { concurrency: true }, () => {
     for (const budgetUsd of [undefined, 1.2]) {
       const refused = await again(p, r, { budgetUsd });
       assert.equal(refused.prepared.ok, false);
-      assert.match(refused.prepared.detail, /cost budget of run 2026-12-15 is used up: \$1\.50 of \$1\.(00|20) – nothing is changed\. .*kataster run resume 2026-12-15 --budget-usd <n>/);
+      assert.match(refused.prepared.detail, /cost budget of run 2026-12-15 is used up: \$1\.50 of \$1\.(00|20) – nothing is changed\. .*kataster staffellauf resume 2026-12-15 --budget-usd <n>/);
     }
     assert.equal(runFile(r), before);
     const next = await again(p, r, { budgetUsd: 5, adapter: worktreeHarness() });
@@ -72,7 +72,7 @@ describe("resume", { concurrency: true }, () => {
     const before = runFile(r);
     const refused = await again(p, r);
     assert.equal(refused.prepared.ok, false);
-    assert.match(refused.prepared.detail, /marathon\/2026-12-15 of run 2026-12-15 is merged or gone – nothing is changed/);
+    assert.match(refused.prepared.detail, /staffellauf\/2026-12-15 of run 2026-12-15 is merged or gone – nothing is changed/);
     assert.equal(runFile(r), before);
   });
 

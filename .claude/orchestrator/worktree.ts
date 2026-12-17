@@ -20,6 +20,11 @@ import type { BacklogEntry, RehearsalProbe, RunState, StoryProbe } from "./types
 type Obj = Record<string, unknown>;
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; detail: string };
 
+/** The branch prefix of a new run; runs from before the rename (T16b) live on `marathon/<run>` and are resumed there. */
+export const RUN_PREFIX = "staffellauf";
+export const OLD_RUN_PREFIXES = ["marathon"];
+export const RUN_BRANCH_PREFIXES = [RUN_PREFIX, ...OLD_RUN_PREFIXES];
+
 const fail = (detail: string): { ok: false; detail: string } => ({ ok: false, detail });
 const tail = (text: string, max = 2000): string => (text.length > max ? `…${text.slice(-max)}` : text).trim();
 
@@ -66,7 +71,7 @@ export interface IntegrationOptions {
 
 export interface Integration {
   run: string;
-  /** `marathon/<date>`, with `-2` for a second run of the day. */
+  /** `staffellauf/<date>`, with `-2` for a second run of the day. */
   branch: string;
   worktree: string;
   /** The ref the run is cut from: `origin/<default>`, or the local default branch without a remote. */
@@ -103,9 +108,16 @@ export function createIntegration(opts: IntegrationOptions): Outcome<Integration
   const baseCommit = git(root, ["rev-parse", "--verify", `${base}^{commit}`]);
   if (!baseCommit.ok) return fail(`git rev-parse ${base}: ${why(baseCommit)}`);
 
-  const taken = (branch: string): boolean =>
-    refExists(root, `refs/heads/${branch}`) || refExists(root, `refs/remotes/origin/${branch}`) || existsSync(runWorktrees(root, branch.slice("marathon/".length), opts.config));
-  const { run, branch } = runName(opts.now, taken);
+  // A run name is taken under either prefix: a run from before the upgrade lives on `marathon/<run>` and keeps its
+  // state, questions document and worktrees under that run ID.
+  const taken = (branch: string): boolean => {
+    const name = branch.slice(branch.indexOf("/") + 1);
+    return (
+      RUN_BRANCH_PREFIXES.some((prefix) => refExists(root, `refs/heads/${prefix}/${name}`) || refExists(root, `refs/remotes/origin/${prefix}/${name}`)) ||
+      existsSync(runWorktrees(root, name, opts.config))
+    );
+  };
+  const { run, branch } = runName(opts.now, taken, RUN_PREFIX);
   const worktree = join(runWorktrees(root, run, opts.config), "integration");
   mkdirSync(dirname(worktree), { recursive: true });
   // `--no-track`: a branch cut from `origin/main` would otherwise track it and look like a branch to pull.

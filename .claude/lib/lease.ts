@@ -167,7 +167,7 @@ export function runningRun(path = RUN_FILE): string | null {
 }
 
 /**
- * The orchestrator run (`kataster run`) that is `running`, or null: `<state>/orchestrator/<run>/run.json`. A marathon
+ * The orchestrator run (`kataster staffellauf`) that is `running`, or null: `<state>/orchestrator/<run>/run.json`. A marathon
  * or an adopt run does not start while one is – both would work on the same stories and the same files.
  */
 export function runningOrchestratorRun(dir = join(STATE_DIR, "orchestrator")): string | null {

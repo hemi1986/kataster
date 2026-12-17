@@ -23,7 +23,7 @@ test("a push that fails stops the run with finish-failed; the same call again, a
   const r = await launch(p, [builds()]);
   assert.equal(r.result.status, "stopped");
   assert.equal(r.result.stop.reason, "finish-failed");
-  assert.match(r.result.stop.detail, /git push marathon\/2026-12-15 failed \(exit 1\).*no push today/s);
+  assert.match(r.result.stop.detail, /git push staffellauf\/2026-12-15 failed \(exit 1\).*no push today/s);
   assert.equal(r.state.status, "stopped");
   assert.equal(r.state.stories["ST-001"].phase, "done", "the stories are done and stay so");
   assert.equal(remoteBranch(bare).ok, false);
@@ -76,11 +76,14 @@ test("a rejected push is never forced: the branch of origin is as it was", async
   assert.deepEqual(gh.calls(), []);
 });
 
-test("the push is refused before it starts for the default branch and for a branch that is not the run's marathon/ branch", async () => {
+test("the push is refused before it starts for the default branch and for a branch that is not the run's staffellauf/ branch", async () => {
   assert.equal(pushRefusal("main", {}), "refusing to push 'main': it is the default branch");
   assert.equal(pushRefusal("develop", { repo: { defaultBranch: "develop" } }), "refusing to push 'develop': it is the default branch");
-  assert.match(pushRefusal("feature/x", {}), /refusing to push 'feature\/x': a run pushes only its own marathon\/ branch/);
-  assert.equal(pushRefusal("marathon/2026-12-15", {}), null);
+  assert.match(pushRefusal("feature/x", {}), /refusing to push 'feature\/x': a run pushes only its own staffellauf\/ branch/);
+  assert.equal(pushRefusal("staffellauf/2026-12-15", {}), null);
+  assert.equal(pushRefusal("marathon/2026-12-15", {}), null, "a run from before the rename is pushed on its own branch");
+  assert.match(pushRefusal("marathon", {}), /a run pushes only its own staffellauf\/ branch/);
+  assert.match(pushRefusal("staffellauf-x/1", {}), /a run pushes only its own staffellauf\/ branch/);
 
   const p = project();
   const bare = withOrigin(p);

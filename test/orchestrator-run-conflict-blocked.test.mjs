@@ -23,7 +23,7 @@ function assertLeft(p, r, kind) {
   const where = join(p.worktrees, "st-001");
   assert.equal(git(where, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok, false, "the merge was aborted");
   assert.equal(sh(where, "status", "--porcelain"), "");
-  assert.ok(story.notes.some((n) => /merge with marathon\/2026-12-15 was aborted: the story is blocked/.test(n)), story.notes.join("\n"));
+  assert.ok(story.notes.some((n) => /merge with staffellauf\/2026-12-15 was aborted: the story is blocked/.test(n)), story.notes.join("\n"));
   assert.ok(!subjects(p.dir, BRANCH).some((s) => s.startsWith("Merge ST-001")), "nothing of the story is on the integration branch");
 }
 

@@ -583,7 +583,7 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
             : null;
           if (refused) {
             afterReview();
-            return stop("harness-unavailable", `usage limit until ${at}: ${refused} – go on after that with \`kataster run resume\` (${reply.detail})`);
+            return stop("harness-unavailable", `usage limit until ${at}: ${refused} – go on after that with \`kataster staffellauf resume\` (${reply.detail})`);
           }
           // One reset time for the whole run (T16): another story that waits for it already goes first, and a later reset moves
           // it. The line goes to the terminal once per time, not once per story.

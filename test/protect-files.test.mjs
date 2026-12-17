@@ -171,7 +171,7 @@ test("the files of an adopt marathon are written by its scripts, never by hand",
   assert.equal(edit("docs/domain/adoption/2026-12-07-order.md").status, 0);
 });
 
-test("the state of an orchestrator run is written by `kataster run`, never by hand", () => {
+test("the state of an orchestrator run is written by `kataster staffellauf`, never by hand", () => {
   const edit = (path) => spawnSync(process.execPath, [join(dir, ".claude", "hooks", "protect-files.ts")], {
     input: JSON.stringify({ tool_name: "Write", tool_input: { file_path: join(dir, path), content: "{}" }, cwd: dir }),
     encoding: "utf8",
@@ -184,7 +184,7 @@ test("the state of an orchestrator run is written by `kataster run`, never by ha
   ]) {
     const r = edit(path);
     assert.equal(r.status, 2, path);
-    assert.match(r.stderr, /only `kataster run` writes it/);
+    assert.match(r.stderr, /only `kataster staffellauf` writes it/);
   }
   assert.equal(edit(".claude/state/other.json").status, 0);
 });
@@ -198,7 +198,7 @@ test("the run directory of another checkout is protected too: a builder works in
   for (const path of [join(other, ".claude/state/orchestrator/2026-12-15/run.json"), "../another-checkout/.claude/state/orchestrator/driver.json"]) {
     const r = edit(path);
     assert.equal(r.status, 2, path);
-    assert.match(r.stderr, /only `kataster run` writes it/);
+    assert.match(r.stderr, /only `kataster staffellauf` writes it/);
   }
   assert.equal(edit(join(other, ".claude/state/orchestrator-notes/x")).status, 0);
   assert.equal(edit("/.claude/state/orchestrator-notes/x").status, 0);
@@ -234,8 +234,8 @@ test("the OpenCode plugin runs the same hook – also for every file of a `patch
   const before = await opencodeBefore();
   const run = join(dirname(dir), "another-checkout", ".claude/state/orchestrator/2026-12-15/run.json");
   const patch = (...paths) => ({ patchText: ["*** Begin Patch", ...paths.map((p) => `*** Update File: ${p}`), "*** End Patch"].join("\n") });
-  await assert.rejects(before("write", { filePath: run, content: "{}" }), /only `kataster run` writes it/);
-  await assert.rejects(before("patch", patch("src/order.ts", run)), /only `kataster run` writes it/);
+  await assert.rejects(before("write", { filePath: run, content: "{}" }), /only `kataster staffellauf` writes it/);
+  await assert.rejects(before("patch", patch("src/order.ts", run)), /only `kataster staffellauf` writes it/);
   await before("patch", patch("src/order.ts"));
   // An accepted ADR cannot be judged without the old and new text: a patch of one passes, as before.
   writeFileSync(adrPath, ADR, "utf8");

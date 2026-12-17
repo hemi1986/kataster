@@ -1,21 +1,21 @@
 /**
- * `kataster run` (plan 5.10, T08): the command line of the orchestrator.
+ * `kataster staffellauf` (plan 5.10, T08): the command line of the orchestrator.
  *
- *   kataster run [--stories ST-001,ST-002] [--max-stories n] [--parallel n] [--harness opencode|claude]
+ *   kataster staffellauf [--stories ST-001,ST-002] [--max-stories n] [--parallel n] [--harness opencode|claude]
  *                [--budget-usd n] [--no-push]        a new run
- *   kataster run --check                              the checks before a run, no model call
- *   kataster run --dry-run [--stories …] [--max-stories n] [--budget-usd n] [--markdown]
+ *   kataster staffellauf --check                              the checks before a run, no model call
+ *   kataster staffellauf --dry-run [--stories …] [--max-stories n] [--budget-usd n] [--markdown]
  *                                                     the checks, then the rehearsal: the order, where the run
  *                                                     would end, what it leaves and the open questions on the way;
  *                                                     `--markdown` prints it as a document with the criteria of
  *                                                     every story, on stdout and nothing else (no file is written)
- *   kataster run status [--json]                      the latest run: story, phase, rounds, time, tokens, reason
- *   kataster run answers [<run>] [--budget-usd n]     apply what was typed into `.kataster/questions-<run>.md` and go
+ *   kataster staffellauf status [--json]                      the latest run: story, phase, rounds, time, tokens, reason
+ *   kataster staffellauf answers [<run>] [--budget-usd n]     apply what was typed into `.kataster/questions-<run>.md` and go
  *                                                     on (`answers.ts`); without a run: the latest with open questions
- *   kataster run resume [<run>] [--budget-usd n]      go on with a run that was cut off or stopped (`resume.ts`);
+ *   kataster staffellauf resume [<run>] [--budget-usd n]      go on with a run that was cut off or stopped (`resume.ts`);
  *                                                     without a run: the latest of those
- *   kataster run retry ST-NNN [--budget-usd n]        try a blocked story again without an answer (`resume.ts`)
- *   kataster run export <run> --out <dir>             the sessions of a run as `kataster.run` files and `index.json`
+ *   kataster staffellauf retry ST-NNN [--budget-usd n]        try a blocked story again without an answer (`resume.ts`)
+ *   kataster staffellauf export <run> --out <dir>             the sessions of a run as `kataster.run` files and `index.json`
  *                                                     (`export.ts`)
  *
  * Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped, `resume` possible – or finished with a story blocked or waiting
@@ -57,15 +57,15 @@ const ROOT = resolve(import.meta.dirname, "..", "..");
 const MIN_NODE = [22, 18] as const;
 
 const USAGE = `Usage:
-  kataster run [--stories ST-001,ST-002] [--max-stories <n>] [--parallel <n>] [--harness opencode|claude]
+  kataster staffellauf [--stories ST-001,ST-002] [--max-stories <n>] [--parallel <n>] [--harness opencode|claude]
                [--budget-usd <n>] [--no-push]
-  kataster run --check
-  kataster run --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>] [--markdown]
-  kataster run status [--json]
-  kataster run answers [<run>] [--budget-usd <n>]
-  kataster run resume [<run>] [--budget-usd <n>]
-  kataster run retry ST-NNN [--budget-usd <n>]
-  kataster run export <run> --out <dir>
+  kataster staffellauf --check
+  kataster staffellauf --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>] [--markdown]
+  kataster staffellauf status [--json]
+  kataster staffellauf answers [<run>] [--budget-usd <n>]
+  kataster staffellauf resume [<run>] [--budget-usd <n>]
+  kataster staffellauf retry ST-NNN [--budget-usd <n>]
+  kataster staffellauf export <run> --out <dir>
 
   resume [<run>]       go on with a run that was cut off or has stopped (the latest one without <run>); harness, limits
                        and delivery are the run's
@@ -88,7 +88,7 @@ const USAGE = `Usage:
                        if each of them ends done, where the run would end, which stories it leaves and why, and the
                        open questions of the model on the way; calls no model, creates no branch or worktree
   --markdown           with --dry-run: print the rehearsal as a Markdown document with the criteria of every story,
-                       and nothing else, to stdout (\`kataster run --dry-run --markdown > plan.md\`)
+                       and nothing else, to stdout (\`kataster staffellauf --dry-run --markdown > plan.md\`)
 
 At the end of a run that merged a story: a last check of the integration branch (no reuse of an earlier run), the summary in
 <run>/summary.md, a push of the integration branch (never the default branch, never --force) and a pull request through
@@ -97,8 +97,8 @@ gh – a draft when the last check is red. No remote 'origin': nothing is pushed
 Ctrl+C once: the step in hand ends, then the run stops. Twice: the step is stopped. A third one quits at once.
 
 Exit codes: 0 finished with every story merged (also with a red last check) · 1 error · 2 wrong use · 3 stopped
-(\`kataster run resume\` goes on; also when the push or the pull request failed) or finished with a story blocked or
-waiting for one (\`kataster run answers\` and \`kataster run retry\` go on; the run is finished, \`resume\` refuses it)`;
+(\`kataster staffellauf resume\` goes on; also when the push or the pull request failed) or finished with a story blocked or
+waiting for one (\`kataster staffellauf answers\` and \`kataster staffellauf retry\` go on; the run is finished, \`resume\` refuses it)`;
 
 const say = (line = ""): void => void process.stdout.write(`${line}\n`);
 const warn = (line: string): void => void process.stderr.write(`${line}\n`);
@@ -227,7 +227,7 @@ function usageLimitUntil(run: string): Date | null {
 function statusCommand(json: boolean): number {
   const run = listRuns(ROOT)[0];
   if (!run) {
-    say("No orchestrator run here yet – `kataster run` starts one.");
+    say("No orchestrator run here yet – `kataster staffellauf` starts one.");
     return 0;
   }
   const rows = Object.values(run.stories).map((s) => ({
@@ -319,10 +319,10 @@ async function driveRun(state: RunState, store: Store, adapter: HarnessAdapter, 
     for (const w of waiting) say(`  ${w.id}  ${w.why}`);
   }
   if (store.readQuestions()?.questions.some((q) => q.appliedAt === null)) {
-    say(`Questions: ${questionsDocPath(ROOT, state.run)} – answer them, then \`kataster run answers ${state.run}\`.`);
+    say(`Questions: ${questionsDocPath(ROOT, state.run)} – answer them, then \`kataster staffellauf answers ${state.run}\`.`);
   }
   if (result.status === "stopped") {
-    say(`Go on with \`kataster run resume ${state.run}${result.stop?.reason === "budget" ? " --budget-usd <n>" : ""}\`.`);
+    say(`Go on with \`kataster staffellauf resume ${state.run}${result.stop?.reason === "budget" ? " --budget-usd <n>" : ""}\`.`);
   }
   const baseRed = result.stop?.reason === "integration-red" && stories.every((s) => s.steps.length === 0);
   const code = exitCode(result, stories, waiting);
@@ -330,7 +330,7 @@ async function driveRun(state: RunState, store: Store, adapter: HarnessAdapter, 
   // goes on is `answers` and `retry`.
   if (code === 3 && result.status === "finished") {
     const blocked = stories.filter((s) => s.phase === "blocked");
-    say(`${blocked.length ? `${blocked.map((s) => s.id).join(", ")} ${blocked.length === 1 ? "is" : "are"} blocked` : "Stories wait"}. Go on with \`kataster run answers ${state.run}\` (when the questions are answered) or \`kataster run retry ST-NNN\` – not with \`resume\`: the run is finished.`);
+    say(`${blocked.length ? `${blocked.map((s) => s.id).join(", ")} ${blocked.length === 1 ? "is" : "are"} blocked` : "Stories wait"}. Go on with \`kataster staffellauf answers ${state.run}\` (when the questions are answered) or \`kataster staffellauf retry ST-NNN\` – not with \`resume\`: the run is finished.`);
   }
   return { code, baseRed };
 }
@@ -370,7 +370,7 @@ async function asDriver(adapter: HarnessAdapter, work: () => Promise<number>): P
 /** Refuses inside a harness session (plan E5): the run commits and merges. */
 function insideHarness(): boolean {
   if (!process.env.CLAUDECODE && !process.env.OPENCODE) return false;
-  warn("kataster run commits and merges for you: start it in a terminal of your own, not inside a Claude Code or OpenCode session.");
+  warn("kataster staffellauf commits and merges for you: start it in a terminal of your own, not inside a Claude Code or OpenCode session.");
   return true;
 }
 
@@ -474,7 +474,7 @@ async function resumeCommand(argv: string[]): Promise<number> {
     return 0;
   }
   if (run.status === "finished") {
-    warn(`error: run ${run.run} is finished – \`kataster run answers ${run.run}\` or \`kataster run retry ST-NNN\` continue blocked stories, \`kataster run\` starts a new run`);
+    warn(`error: run ${run.run} is finished – \`kataster staffellauf answers ${run.run}\` or \`kataster staffellauf retry ST-NNN\` continue blocked stories, \`kataster staffellauf\` starts a new run`);
     return 1;
   }
   return goOn(run, budgetUsd, resumeRun);
@@ -567,7 +567,7 @@ export async function main(argv: string[]): Promise<number> {
   const failed = report(issues);
   if (failed) return 1;
   if (args.flags.has("--check")) {
-    say("Checks passed – nothing was started. (The base is not verified here: that needs the integration worktree and a verify run; `kataster run` does it before the first story.)");
+    say("Checks passed – nothing was started. (The base is not verified here: that needs the integration worktree and a verify run; `kataster staffellauf` does it before the first story.)");
     return 0;
   }
   if (args.flags.has("--dry-run")) {
@@ -584,7 +584,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     for (const line of renderRehearsal(rehearsal, { probe: probed.probe, only, limits })) say(line);
     say("The order is the serial one: with --parallel, stories whose touches and aggregate do not overlap start together.");
-    say("The base is not verified by --dry-run; `kataster run` does it before the first story.");
+    say("The base is not verified by --dry-run; `kataster staffellauf` does it before the first story.");
     return 0;
   }
 

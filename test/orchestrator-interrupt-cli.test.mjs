@@ -9,7 +9,7 @@ import { listRuns } from "../.claude/orchestrator/store.ts";
 import { fakeOpencode, project } from "./fixtures/orchestrator/project.mjs";
 
 // --------------------------------------------------------------------------
-// T13: Ctrl+C on `kataster run`, as a terminal sends it: to the whole process group, the `kataster` command included
+// T13: Ctrl+C on `kataster staffellauf`, as a terminal sends it: to the whole process group, the `kataster` command included
 // --------------------------------------------------------------------------
 const cli = resolve(fileURLToPath(new URL(".", import.meta.url)), "..", "bin", "kataster.mjs");
 const until = async (condition, ms = 20_000) => {
@@ -21,7 +21,7 @@ const until = async (condition, ms = 20_000) => {
   return condition();
 };
 
-/** `kataster run` in a process group of its own, on a fake OpenCode server with `scenario`. */
+/** `kataster staffellauf` in a process group of its own, on a fake OpenCode server with `scenario`. */
 function start(scenario) {
   const p = project();
   const log = join(p.scratch, "opencode.jsonl");
@@ -48,7 +48,7 @@ describe("Ctrl+C through the command line", { concurrency: true }, () => {
     r.ctrlC();
     assert.deepEqual(await r.ended, { code: 3, signal: null }, `${r.out.stdout}${r.out.stderr}`);
     assert.match(r.out.stderr, /interrupted – finishing the step in hand/);
-    assert.match(r.out.stdout, /Go on with `kataster run resume \d{4}-\d\d-\d\d`\./);
+    assert.match(r.out.stdout, /Go on with `kataster staffellauf resume \d{4}-\d\d-\d\d`\./);
     const state = r.state();
     assert.deepEqual([state.status, state.stop.reason, state.stories["ST-001"].phase], ["stopped", "interrupted", "verifying"]);
     assert.equal(existsSync(r.driver), false);

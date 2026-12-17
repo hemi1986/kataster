@@ -38,12 +38,12 @@ test("a run that merged a story ends in a pushed branch and a pull request whose
   const flag = (name) => create.args[create.args.indexOf(name) + 1];
   assert.equal(flag("--base"), "main", "the default branch, not origin/main");
   assert.equal(flag("--head"), BRANCH);
-  assert.equal(flag("--title"), "Marathon 2026-12-15: 1 story");
+  assert.equal(flag("--title"), "Staffellauf 2026-12-15: 1 story");
   assert.ok(!create.args.includes("--draft"));
   assert.equal(create.prompt, "1");
   assert.equal(realpathSync(create.cwd), realpathSync(r.integration));
   assert.equal(create.body, summaryOf(r), "the text of the pull request is the summary");
-  assert.match(create.body, /^# Marathon 2026-12-15\n/);
+  assert.match(create.body, /^# Staffellauf 2026-12-15\n/);
   assert.match(create.body, /- ST-001 – extract helper/);
 
   assert.ok(existsSync(join(r.store.dir, "final-verify.log")), "the log of the last check");
@@ -76,7 +76,7 @@ test("a red final check: the run is finished, the pull request is a draft and th
   assert.equal(r.result.finish.verify, "red");
   const create = gh.calls().find((c) => c.args[1] === "create");
   assert.ok(create.args.includes("--draft"));
-  assert.match(summaryOf(r).split("\n")[0], /^\*\*The final check of `marathon\/2026-12-15` is red/);
+  assert.match(summaryOf(r).split("\n")[0], /^\*\*The final check of `staffellauf\/2026-12-15` is red/);
   assert.match(readFileSync(join(r.store.dir, "final-verify.log"), "utf8"), /final check: boom/);
   assert.ok(r.lines.some((l) => /the final check is red/.test(l)));
   assert.ok(originTip(bare).ok, "the branch is pushed all the same");

@@ -35,13 +35,13 @@ test("a merged integration branch: a new run of the continued stories, fresh fro
     assert.ok(!existsSync(join(request.cwd, "src/stock.ts")), "nothing of the earlier pass");
   })]);
   assert.equal(a.state.run, "2026-12-15-2");
-  assert.equal(a.state.integrationBranch, "marathon/2026-12-15-2");
+  assert.equal(a.state.integrationBranch, "staffellauf/2026-12-15-2");
   assert.deepEqual(a.state.only, ["ST-002"]);
   assert.deepEqual(Object.keys(a.state.stories), ["ST-002"]);
   assert.equal(a.state.stories["ST-002"].phase, "done", a.state.stories["ST-002"].blocked?.detail);
   assert.equal(lineOf(a, "Q-001"), "Q-001 ST-002: applied – ST-002 continues in run 2026-12-15-2");
   assert.ok(existsSync(join(a.store.dir, "base-verify.log")), "the new base is checked like the base of every run");
-  assert.equal(subjects(p.dir, "marathon/2026-12-15-2")[0], "ST-002: done");
+  assert.equal(subjects(p.dir, "staffellauf/2026-12-15-2")[0], "ST-002: done");
   assert.match(openQuestionsOf(a.state.integrationWorktree), /\| ST-002 \| Which rounding\? \| 2026-12-15 \| Round to the cent \|/);
 
   assert.equal(readFileSync(r.store.file, "utf8"), oldState, "the old run is unchanged");

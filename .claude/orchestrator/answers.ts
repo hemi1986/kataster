@@ -1,5 +1,5 @@
 /**
- * `kataster run answers` (plan T12): reads what the user typed into the questions document of a run and applies it.
+ * `kataster staffellauf answers` (plan T12): reads what the user typed into the questions document of a run and applies it.
  *
  *   1. read       each open question: applied, open, `talk` or an error; a blocked story goes on only when every
  *                 question that blocks it is answered
@@ -232,7 +232,7 @@ function sameRun(ctx: Applying): Answered {
   if (!applied.length) return ctx.out({ go: null });
   const budget = ctx.budgetUsd ?? run.limits.budgetUsd;
   if (decisions.some((d) => d.action !== "replan")) {
-    const refused = budgetRefusal(run, budget, `kataster run answers ${run.run}`, "nothing is applied");
+    const refused = budgetRefusal(run, budget, `kataster staffellauf answers ${run.run}`, "nothing is applied");
     if (refused) return { ok: false, detail: refused };
   }
   const written = record(where, rowsByStory(now));
@@ -364,14 +364,14 @@ export function applyAnswers(options: AnswersOptions): Answered {
   const store = openStore(root, run.run);
   const working = Object.values(run.stories).filter((s) => WORKING.includes(s.phase) || (s.phase === "planned" && run.status !== "finished"));
   if (working.length) {
-    return { ok: false, detail: `run ${run.run} is in the middle of ${working.map((s) => s.id).join(", ")} – \`kataster run resume ${run.run}\` goes on with it first, then the answers` };
+    return { ok: false, detail: `run ${run.run} is in the middle of ${working.map((s) => s.id).join(", ")} – \`kataster staffellauf resume ${run.run}\` goes on with it first, then the answers` };
   }
   const warnings: string[] = [];
   const docPath = questionsDocPath(root, run.run);
   if (!store.readQuestions()) return { ok: true, lines: [`Run ${run.run} asks nothing.`], warnings, go: null };
   if (!existsSync(docPath)) {
     warnings.push(...(writeQuestions(root, store, run, now())?.warnings ?? []));
-    return { ok: true, lines: [`${docPath} was missing and is written anew – answer it, then run \`kataster run answers ${run.run}\` again.`], warnings, go: null };
+    return { ok: true, lines: [`${docPath} was missing and is written anew – answer it, then run \`kataster staffellauf answers ${run.run}\` again.`], warnings, go: null };
   }
   const questions = store.updateQuestions((s) => syncQuestions(s, run, now().toISOString())).questions;
   const { typed, errors } = readTyped(docPath);

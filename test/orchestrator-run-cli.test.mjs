@@ -10,7 +10,7 @@ import { RUN, builds, launch, project, run, sh, storyFile, write } from "./fixtu
 // --------------------------------------------------------------------------
 // The command
 // --------------------------------------------------------------------------
-test("kataster run refuses inside a harness session, with one explaining line, and starts nothing", () => {
+test("kataster staffellauf refuses inside a harness session, with one explaining line, and starts nothing", () => {
   const p = project();
   for (const variable of ["CLAUDECODE", "OPENCODE"]) {
     for (const args of [[], ["--harness", "claude"]]) {
@@ -20,19 +20,19 @@ test("kataster run refuses inside a harness session, with one explaining line, a
     }
   }
   assert.ok(!existsSync(join(p.dir, ".claude", "state", "orchestrator")));
-  assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "");
+  assert.equal(sh(p.dir, "branch", "--list", "staffellauf/*"), "");
 });
 
-test("kataster run --check runs the checks without a model and without a run", () => {
+test("kataster staffellauf --check runs the checks without a model and without a run", () => {
   const p = project();
   const r = run(p, ["--check"]);
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
   assert.match(r.stdout, /Checks passed – nothing was started/);
   assert.ok(!existsSync(join(p.dir, ".claude", "state", "orchestrator")));
-  assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "");
+  assert.equal(sh(p.dir, "branch", "--list", "staffellauf/*"), "");
 });
 
-test("kataster run --check reports what keeps a run from starting", () => {
+test("kataster staffellauf --check reports what keeps a run from starting", () => {
   const p = project();
   writeFileSync(join(p.dir, ".claude", "project.json"), JSON.stringify({ ...p.profile, orchestrator: { limits: { maxFixRounds: "three" } } }));
   sh(p.dir, "commit", "-q", "-am", "bad config");
@@ -47,7 +47,7 @@ test("kataster run --check reports what keeps a run from starting", () => {
   assert.match(m.stderr, /the story marathon 2026-12-01 is running/);
 });
 
-test("kataster run --check warns about uncommitted stories and a missing check command", () => {
+test("kataster staffellauf --check warns about uncommitted stories and a missing check command", () => {
   const p = project();
   write(p.dir, "docs/stories/ST-009-new-thing.md", storyFile("ST-009", "new-thing"));
   const r = run(p, ["--check"]);
@@ -56,7 +56,7 @@ test("kataster run --check warns about uncommitted stories and a missing check c
   assert.match(r.stderr, /warning: no lint, typecheck or test command is configured/);
 });
 
-test("kataster run --dry-run lists the order and the lane of every story", () => {
+test("kataster staffellauf --dry-run lists the order and the lane of every story", () => {
   const p = project({ stories: [["ST-001", "extract-helper", {}], ["ST-002", "check-stock", { risk: "medium" }], ["ST-003", "use-helper", { dependsOn: ["ST-001"] }]] });
   const r = run(p, ["--dry-run"]);
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
@@ -66,10 +66,10 @@ test("kataster run --dry-run lists the order and the lane of every story", () =>
   // ST-003 waits for ST-001 today, but the rehearsal plays ST-001 first: it is in the order, and nothing is left.
   assert.match(r.stdout, /3\. ST-003 {2}use helper/);
   assert.doesNotMatch(r.stdout, /waits for|Not built by this run/);
-  assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "", "a dry run creates nothing");
+  assert.equal(sh(p.dir, "branch", "--list", "staffellauf/*"), "", "a dry run creates nothing");
 });
 
-test("kataster run: wrong use is exit 2 with the usage", () => {
+test("kataster staffellauf: wrong use is exit 2 with the usage", () => {
   const p = project();
   for (const args of [["--parallel", "5"], ["--parallel", "0"], ["--stories", "nope"], ["--max-stories", "0"], ["--harness", "gemini"], ["--budget-usd", "-1"], ["--bogus"], ["frobnicate"], ["retry"], ["retry", "nope"], ["resume", "--bogus"]]) {
     const r = run(p, args);
@@ -78,7 +78,7 @@ test("kataster run: wrong use is exit 2 with the usage", () => {
   }
 });
 
-test("kataster run --harness claude is no longer refused: the checks are the Claude adapter's, and nothing is started", () => {
+test("kataster staffellauf --harness claude is no longer refused: the checks are the Claude adapter's, and nothing is started", () => {
   const p = project();
   const config = join(p.scratch, "claude-config");
   mkdirSync(config);
@@ -92,7 +92,7 @@ test("kataster run --harness claude is no longer refused: the checks are the Cla
   assert.match(r.stdout, /Checks passed – nothing was started/);
   assert.doesNotMatch(r.stderr, /error:/, "the agents the installer ships list StructuredOutput");
   assert.ok(!existsSync(join(p.dir, ".claude", "state", "orchestrator")));
-  assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "");
+  assert.equal(sh(p.dir, "branch", "--list", "staffellauf/*"), "");
 });
 
 test("orchestrator.harness in the profile picks the adapter, and --harness wins over it", () => {
@@ -108,13 +108,13 @@ test("orchestrator.harness in the profile picks the adapter, and --harness wins 
   assert.equal(opencode.status, 0, `${opencode.stdout}${opencode.stderr}`);
 });
 
-test("kataster run status: no run, then the latest run as a table and as JSON", async () => {
+test("kataster staffellauf status: no run, then the latest run as a table and as JSON", async () => {
   const p = project();
   assert.match(run(p, ["status"]).stdout, /No orchestrator run here yet/);
   await launch(p, [builds()]);
   const table = run(p, ["status"]);
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /Run 2026-12-15 on marathon\/2026-12-15 – finished/);
+  assert.match(table.stdout, /Run 2026-12-15 on staffellauf\/2026-12-15 – finished/);
   assert.match(table.stdout, /Story\s+Phase\s+Rounds\s+Time\s+Tokens\s+Reason/);
   assert.match(table.stdout, /ST-001\s+done\s+0/);
   const json = JSON.parse(run(p, ["status", "--json"]).stdout);

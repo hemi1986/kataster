@@ -1,5 +1,5 @@
 /**
- * The rehearsal of a run (`kataster run --dry-run`, T09c): which stories the run would build, in which order, where
+ * The rehearsal of a run (`kataster staffellauf --dry-run`, T09c): which stories the run would build, in which order, where
  * it would end, what it leaves and where a builder could stop at a question – from the facts of one checkout, without a
  * model, a branch or a worktree.
  *
@@ -133,7 +133,7 @@ const CHECK_BY_READING = [
  */
 export function renderPlan(r: Rehearsal, opts: RehearsalOptions): string[] {
   const { probe, limits } = opts;
-  const out = ["# Run plan", "", "Rehearsal of `kataster run`. The order holds only if each story ends done.", "", "## Stories in order", ""];
+  const out = ["# Run plan", "", "Rehearsal of `kataster staffellauf`. The order holds only if each story ends done.", "", "## Stories in order", ""];
   if (!r.order.length) out.push("None.", "");
   r.order.forEach((e, i) => {
     out.push(`### ${i + 1}. ${e.id} – ${e.title}`, "");

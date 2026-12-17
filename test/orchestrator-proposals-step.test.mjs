@@ -108,7 +108,7 @@ test("a step that fails takes its proposal back and removes the patch: the gate 
 // The prompts
 // --------------------------------------------------------------------------
 const ASIDE = [{ paths: ["CONTEXT.md", "docs/adr/0002-new.md"], patch: "diff --git a/CONTEXT.md b/CONTEXT.md\n+- Helper\n" }];
-const FACTS = { id: "ST-001", title: "Extract the helper", base: "marathon/x", rules: "RULES", contextPack: "PACK", touched: [], untested: [], log: "", status: "", fromSiblings: [], decided: [], diff: { kind: "full", text: "" } };
+const FACTS = { id: "ST-001", title: "Extract the helper", base: "staffellauf/x", rules: "RULES", contextPack: "PACK", touched: [], untested: [], log: "", status: "", fromSiblings: [], decided: [], diff: { kind: "full", text: "" } };
 
 test("the section names the paths and the patch for the builder – in the short prompt too – and for the reviewers, each with its own words", () => {
   const builder = asidePart(ASIDE, "builder");

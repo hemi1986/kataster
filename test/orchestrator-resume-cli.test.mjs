@@ -4,7 +4,7 @@ import { failure, implemented } from "./fixtures/orchestrator/fake-harness.mjs";
 import { builds, launch, project, run } from "./fixtures/orchestrator/project.mjs";
 
 // --------------------------------------------------------------------------
-// T13: `kataster run resume` and `kataster run retry` on the command line
+// T13: `kataster staffellauf resume` and `kataster staffellauf retry` on the command line
 // --------------------------------------------------------------------------
 const one = () => project({ stories: [["ST-001", "extract-helper", {}]] });
 /** The fake OpenCode server: a builder that answers `ready` and changes nothing. */
@@ -27,7 +27,7 @@ test("a finished run: `resume` without a name finds nothing, with its name it po
   assert.match(run(p, ["resume"]).stdout, /No run to resume\./);
   const named = run(p, ["resume", "2026-12-15"]);
   assert.equal(named.status, 1);
-  assert.match(named.stderr, /run 2026-12-15 is finished – `kataster run answers 2026-12-15` or `kataster run retry ST-NNN`/);
+  assert.match(named.stderr, /run 2026-12-15 is finished – `kataster staffellauf answers 2026-12-15` or `kataster staffellauf retry ST-NNN`/);
 });
 
 test("`resume` takes the run up with its harness; inside a harness session both words refuse", async () => {
@@ -41,10 +41,10 @@ test("`resume` takes the run up with its harness; inside a harness session both 
   const resumed = run(p, ["resume"], SCENARIO);
   // The run ends `finished` with a blocked story: exit 3, and what goes on is `answers` and `retry`, not `resume`.
   assert.equal(resumed.status, 3, `${resumed.stdout}${resumed.stderr}`);
-  assert.match(resumed.stdout, /Run 2026-12-15 on marathon\/2026-12-15 goes on, harness opencode/);
+  assert.match(resumed.stdout, /Run 2026-12-15 on staffellauf\/2026-12-15 goes on, harness opencode/);
   assert.match(resumed.stdout, /ST-001\s+blocked/);
-  assert.match(resumed.stdout, /ST-001 is blocked\. Go on with `kataster run answers 2026-12-15`[^\n]*`kataster run retry ST-NNN` – not with `resume`: the run is finished\./);
-  assert.doesNotMatch(resumed.stdout, /Go on with `kataster run resume/);
+  assert.match(resumed.stdout, /ST-001 is blocked\. Go on with `kataster staffellauf answers 2026-12-15`[^\n]*`kataster staffellauf retry ST-NNN` – not with `resume`: the run is finished\./);
+  assert.doesNotMatch(resumed.stdout, /Go on with `kataster staffellauf resume/);
 });
 
 test("`retry` takes up the newest run in which the story is blocked", async () => {

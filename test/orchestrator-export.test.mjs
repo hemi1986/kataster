@@ -9,7 +9,7 @@ import { exportRunSessions, modelSteps, scriptExporter } from "../.claude/orches
 import { builds, launch, project, RUN, run } from "./fixtures/orchestrator/project.mjs";
 
 // --------------------------------------------------------------------------
-// `kataster run export` (T14): one file per session, `index.json` with every model step
+// `kataster staffellauf export` (T14): one file per session, `index.json` with every model step
 // --------------------------------------------------------------------------
 const here = dirname(fileURLToPath(import.meta.url));
 const toolkit = resolve(here, "..");
@@ -53,7 +53,7 @@ test("a session that goes on over two rounds is one file; a session that is not 
   assert.ok(!existsSync(join(out, "st-001-04-implement.json")), "one file per session, not per step");
 });
 
-test("`kataster run export`: refuses inside a harness session, names a missing run, and a session it cannot find is a warning", async () => {
+test("`kataster staffellauf export`: refuses inside a harness session, names a missing run, and a session it cannot find is a warning", async () => {
   const p = project();
   const r = await launch(p, [builds()]);
   assert.equal(r.state.stories["ST-001"].phase, "done");
@@ -76,7 +76,7 @@ test("`kataster run export`: refuses inside a harness session, names a missing r
   assert.deepEqual(index.steps.map((s) => [s.story, s.step, s.file]), [["ST-001", "implement", null]]);
 });
 
-test("`kataster run export --out` with a relative path belongs to the directory the command was called in", async () => {
+test("`kataster staffellauf export --out` with a relative path belongs to the directory the command was called in", async () => {
   const p = project();
   await launch(p, [builds()]);
   const sub = join(p.dir, "docs");

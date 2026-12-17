@@ -50,7 +50,7 @@ export function entryOf(story: Pick<StoryRun, "id">, run: string, step: StepReco
     tokens: u ? { ...zeroTokens(), input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite } : zeroTokens(),
     harnessCostUsd: u?.costUsd ?? null,
     agentMs: step.ms - waited,
-    // Nobody waited for the user: a question stops the story and `kataster run answers` starts a new step.
+    // Nobody waited for the user: a question stops the story and `kataster staffellauf answers` starts a new step.
     userWaitMs: 0,
     recorded,
   };

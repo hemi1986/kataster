@@ -85,7 +85,7 @@ npx kataster init . --yes --name "Acme" --ui-language de --artifacts en
   agents/               review agents, the read-only researcher and the on-demand UX utility (Claude Code)
   hooks/                plain-Node guardrails and validators
   lib/                  deterministic domain/story/backlog logic
-  orchestrator/         `kataster run`: state machine, gates, merge queue, harness adapters (started by the CLI, not by an agent)
+  orchestrator/         `kataster staffellauf`: state machine, gates, merge queue, harness adapters (started by the CLI, not by an agent)
 .opencode/
   commands/             the slash commands
   agents/               the same agents for OpenCode
@@ -420,7 +420,7 @@ for under the new name, and its branch is not found.
 English. `## Editorial changes` stays valid next to it, so older ADRs keep their log; `init` and `upgrade` never write the key,
 and `doctor` names a value that is not a single line of text without a leading `#`.
 
-`orchestrator` configures `kataster run` (`docs/plans/deterministic-orchestrator.md`, built step by step – see *The
+`orchestrator` configures `kataster staffellauf` (`docs/plans/deterministic-orchestrator.md`, built step by step – see *The
 orchestrator* below for what runs today). The block names only what differs from the defaults in
 `.claude/orchestrator/config.ts`; an unknown key or a value of the wrong type is an error with its path
 (`orchestrator.limits.maxFixRounds: …`), and `doctor` reports it. Its state lives in `.claude/state/orchestrator/`,
@@ -460,7 +460,7 @@ The Claude Code agents run on their own model and effort level, **not** on the o
 | Agent | Model | Effort | Why |
 |---|---|---|---|
 | `story-worker` | `sonnet` | `high` | Builds a story test-first; fixed instead of inherited, so a cheap orchestrator does not make it weaker |
-| `story-builder` | `sonnet` | `high` | Builds a story test-first for `kataster run`, which keeps the books itself; the same cut as the worker |
+| `story-builder` | `sonnet` | `high` | Builds a story test-first for `kataster staffellauf`, which keeps the books itself; the same cut as the worker |
 | `code-reviewer` | `opus` | `high` | The quality gate before a merge |
 | `acceptance-tester` | `sonnet` | `high` | A gate too: checks that each test really checks its scenario |
 | `domain-architect` | `opus` | `high` | Model and ADR decisions; a mistake runs through every later story |
@@ -575,23 +575,24 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
   orchestrator reviews and sends findings back to the same branch. The cut is identical in Claude Code and OpenCode
   and enforced by the agent (no subagent tool, no questions).
 
-## The orchestrator (`kataster run`, in progress)
+## The orchestrator (`kataster staffellauf`, in progress)
 
-`kataster run` is the marathon without a model steering it: a program in your terminal picks the stories, makes a
+`kataster staffellauf` (*Staffellauf* is German for relay race: every story hands the baton to the next; `kataster run` is an alias
+from 0.15.0 and behaves the same) is the marathon without a model steering it: a program in your terminal picks the stories, makes a
 worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
 Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
 it is built in tasks, and this is what runs today (T01–T16, apart from what is named below):
 
 ```bash
-kataster run --check                # the checks before a run, no model call
-kataster run --dry-run              # … then the rehearsal: order, end of the run, stories left, open questions
-kataster run --dry-run --markdown > plan.md   # the same as a document with the criteria of every story
-kataster run --stories ST-001 --no-push
-kataster run status [--json]        # the latest run: story, phase, rounds, time, tokens, reason
-kataster run answers [<run>]        # apply your answers to the run's questions and go on (--budget-usd <n>)
-kataster run resume [<run>]         # go on with a run that was cut off or has stopped (--budget-usd <n>)
-kataster run retry ST-001           # try a blocked story again without an answer (--budget-usd <n>)
-kataster run export <run> --out <dir>   # the sessions of a run as kataster.run files, plus index.json
+kataster staffellauf --check                # the checks before a run, no model call
+kataster staffellauf --dry-run              # … then the rehearsal: order, end of the run, stories left, open questions
+kataster staffellauf --dry-run --markdown > plan.md   # the same as a document with the criteria of every story
+kataster staffellauf --stories ST-001 --no-push
+kataster staffellauf status [--json]        # the latest run: story, phase, rounds, time, tokens, reason
+kataster staffellauf answers [<run>]        # apply your answers to the run's questions and go on (--budget-usd <n>)
+kataster staffellauf resume [<run>]         # go on with a run that was cut off or has stopped (--budget-usd <n>)
+kataster staffellauf retry ST-001           # try a blocked story again without an answer (--budget-usd <n>)
+kataster staffellauf export <run> --out <dir>   # the sessions of a run as kataster.run files, plus index.json
 ```
 
 - **One harness per run.** `--harness opencode` (the default) or `--harness claude`, also
@@ -608,8 +609,8 @@ kataster run export <run> --out <dir>   # the sessions of a run as kataster.run 
 - **Rate limits and usage limits.** A rate limit is waited out (the harness's hint, else 1, 2, 4 … minutes) up to
   `orchestrator.limits.rateLimitWaitMinutes` (60) in all. A limit whose reset is further away than that is a subscription's
   usage limit: the run waits until the reset, up to `usageLimitWaitMinutes` (330; `0` never waits), says so in the terminal
-  and in `run status`, and Ctrl+C ends the wait at once. A later reset, or a limit that is back right after the wait, stops
-  the run with the reset time – go on with `kataster run resume`. After either limit a step that had reached a session
+  and in `staffellauf status`, and Ctrl+C ends the wait at once. A later reset, or a limit that is back right after the wait, stops
+  the run with the reset time – go on with `kataster staffellauf resume`. After either limit a step that had reached a session
   starts in a new one with the full prompt: the builder finds its work in the worktree, a review begins again.
 - **Cost and budget.** `--budget-usd` (`limits.budgetUsd`) is checked before a new story starts, not between the steps of
   one. Where the harness reports no cost, or 0 for tokens it used (OpenCode with a subscription), the cost is computed
@@ -629,7 +630,7 @@ kataster run export <run> --out <dir>   # the sessions of a run as kataster.run 
   shell (`cat > file <<EOF`) is refused too; the builder then uses the Write tool, which `Edit(/**)` covers – the rule for edits applies to Write as well, so it needs no rule beyond that one. A step loads
   no MCP server of yours except the `.mcp.json` of the repository. The adapter never writes a permission or a setting. `orchestrator.claude.permissionMode` is `dontAsk` (default) or `acceptEdits`;
   `orchestrator.limits.budgetUsd` is enforced per call by `--max-budget-usd`, with what is left of it.
-- **Every lane.** A story goes from `ready` to `done` on the integration branch `marathon/<date>`: worktree, builder
+- **Every lane.** A story goes from `ready` to `done` on the integration branch `staffellauf/<date>`: worktree, builder
   step, the five gates (protected paths, committed, spec unchanged, criteria, verify), the reviews of its lane, rebase,
   gates again, `git merge --no-ff`, bookkeeping (`done`, backlog, repository map) in the commit `ST-NNN: done`. The
   `fast` lane (`chore`/`task` with `risk: low`) has no review; `light` has the code reviewer, `full` the code reviewer
@@ -654,24 +655,24 @@ kataster run export <run> --out <dir>   # the sessions of a run as kataster.run 
   `product` questions of every review round (merged stories too) and, for a story a review or the round limit stopped, a
   question of the orchestrator's own: `A` one more fix round, `B` accept the finding and merge – with a merge blocker, or
   where there is nothing to accept (red checks, a conflict), `B` sends the story back to planning instead. Write after
-  `**Answer:**` (`ok`, a letter, your own words or `talk`), then run `kataster run answers` in a terminal of your own
+  `**Answer:**` (`ok`, a letter, your own words or `talk`), then run `kataster staffellauf answers` in a terminal of your own
   (`answers <run>` for another run than the latest with open questions). A story goes on when every question that blocks
   it is answered; `spec` blocks are never continued (`/review-stories`), and a story blocked by a crashed step or a
-  failed setup waits for `kataster run retry ST-NNN`. While the pull request is open the same run goes on; once the integration branch is
+  failed setup waits for `kataster staffellauf retry ST-NNN`. While the pull request is open the same run goes on; once the integration branch is
   merged, the continued stories are built afresh in a new run from the new base. Applied answers land in
   `docs/stories/OPEN_QUESTIONS.md` on the integration branch; where a merged branch continues no story, the rows are
   printed for you to paste. What you decided stands in every later full prompt of the story, the reviewers' included, and
   an accepted finding is not raised again. A new run keeps the cost budget and counts from zero; in the same run a
   used-up budget refuses the answers that would continue a story until `--budget-usd <n>` raises the limit of the run.
 - **Interrupting and going on.** Ctrl+C once: the step in hand ends, its result is kept, nothing new starts. Twice: the
-  step is stopped. A third time the command quits at once. Either way `kataster run resume` goes on where the run is –
+  step is stopped. A third time the command quits at once. Either way `kataster staffellauf resume` goes on where the run is –
   also after a crash, a `kill -9`, an expired login or a failed push. It takes the run's harness and limits, ends the
   processes a killed run left behind, aborts a half-done merge and stashes what a cut-off step left in a worktree (it
   never resets or cleans one). A story that is merged already is not merged again. `resume` refuses once the integration
   branch is merged, and while a story is under way with the cost budget used up (`--budget-usd <n>` raises it).
-- **Retrying a story.** `kataster run retry ST-NNN` takes the newest run in which the story is blocked and tries it
+- **Retrying a story.** `kataster staffellauf retry ST-NNN` takes the newest run in which the story is blocked and tries it
   again: after a failed setup or step, a red gate, or findings that stayed open – the builder is told again what it still
-  owes. A story that waits for an answer goes through `answers`; one blocked as `spec` is reworked with `/review-stories`. A story you finished by hand on its branch goes through the gates, the merge and the books with `kataster run retry ST-NNN`;
+  owes. A story that waits for an answer goes through `answers`; one blocked as `spec` is reworked with `/review-stories`. A story you finished by hand on its branch goes through the gates, the merge and the books with `kataster staffellauf retry ST-NNN`;
   protected changes belong on the integration branch then, not on the story branch.
 - **The base is checked first.** Before the first story the integration worktree is set up like a story's and `verify.ts`
   runs there. A red base (or a failing install) ends the run at once – no story, no model call, exit 1 – because every
@@ -694,7 +695,7 @@ kataster run export <run> --out <dir>   # the sessions of a run as kataster.run 
   story's `docs/stories/metrics/ST-NNN.json` itself, with the books of the merge (`ST-NNN: done`): one entry per model
   step, a `steps` list with the gates and the merge as well, and the reviews. `story-metrics.ts report` shows a story's steps
   and, over all stories, cost, tokens and time per kind of step with their share, the stories that needed no fix round and
-  the time spent waiting for a limit. `kataster run export <run> --out <dir>` writes the sessions of the run in the
+  the time spent waiting for a limit. `kataster staffellauf export <run> --out <dir>` writes the sessions of the run in the
   `kataster.run` format (*Run export*) – one file per session, a builder's session over several rounds is one – and an
   `index.json` that names story, step, round and file of every model step; a session that is not found is a warning. With
   `artifacts.commitMetrics: false` the file stays in your checkout.
@@ -708,11 +709,11 @@ kataster run export <run> --out <dir>   # the sessions of a run as kataster.run 
   finishes with `git commit --no-edit`; the gates then refuse a merge that is not finished (`committed` is red, the
   open files are named) and committed conflict markers. A story whose branch holds a merge commit is updated by merge from then on, never rebased again. A conflict counts as a fix round; when the rounds are used up the story is blocked, the merge
   is aborted and the worktree stays.
-- **The finish.** When the run ends with at least one merged story and a green base, `kataster run` checks the
+- **The finish.** When the run ends with at least one merged story and a green base, `kataster staffellauf` checks the
   integration branch once more (`verify.ts` without `--reuse`, log `final-verify.log`), writes `summary.md` next to
   `run.json` (merged and blocked stories, open questions, decisions made with a default, interactions found, minors,
   flaky tests, time, tokens and cost per story and step; paths and secrets are redacted, `@name` and `#12` are defused),
-  pushes `marathon/<date>` with `git push -u origin` (never `--force`, never the default branch) and opens a pull request
+  pushes `staffellauf/<date>` with `git push -u origin` (never `--force`, never the default branch) and opens a pull request
   with `gh` – or edits the open one of the branch – whose text is the summary (cut at 60 000 characters; the file stays
   whole). The pull request is never merged. A red final check does not stop the run: the status is still *finished*,
   the pull request is a **draft**, and the first line of the summary says so. Without a remote `origin`
@@ -727,7 +728,7 @@ kataster run export <run> --out <dir>   # the sessions of a run as kataster.run 
 - **A run that leaves something open.** The run's end names every blocked story and, under *Waiting*, every ready story
   that was not started because it waits – directly or through others – for a blocked story or one that another story
   proposes to change (a story that is only beyond a limit is not one of them). Such a run is `finished`, pushes and opens its
-  pull request for what merged, and exits 3: go on with `kataster run answers` or `kataster run retry ST-NNN`, not
+  pull request for what merged, and exits 3: go on with `kataster staffellauf answers` or `kataster staffellauf retry ST-NNN`, not
   `resume`, which refuses a finished run.
 - **Exit codes:** 0 finished with every story merged · 1 error · 2 wrong use · 3 stopped – or finished with a story blocked
   or waiting for one. A run stops, rather than blocking a story, when the

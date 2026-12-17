@@ -1,6 +1,6 @@
 /**
  * Reading a questions document and what a person typed into it – shared by the adopt marathon (`adopt-questions.ts`,
- * which re-exports these) and `kataster run` (`orchestrator/questions.ts`). Both documents have the same shape: a
+ * which re-exports these) and `kataster staffellauf` (`orchestrator/questions.ts`). Both documents have the same shape: a
  * heading `### Q-001 · …` per question and the text after `**Answer:**`. Nothing else is read back.
  *
  * Pure functions: text in, text out.

@@ -13,7 +13,7 @@ import { launch, NOW } from "./fixtures/orchestrator/project.mjs";
 const phases = (state) => Object.fromEntries(Object.values(state.stories).map((s) => [s.id, s.phase]));
 const asks = () => ok(implemented({ result: "blocked", summary: "A decision is open.", criteria: [], questions: [question()] }), { session: "ses_b" });
 
-/** `kataster run answers` on the run of `r`, then the loop with `adapter` – the part of `main.ts` the test needs. */
+/** `kataster staffellauf answers` on the run of `r`, then the loop with `adapter` – the part of `main.ts` the test needs. */
 async function answeredWith(p, r, adapter) {
   let t = NOW.getTime() + 100_000;
   const now = () => new Date((t += 1000));

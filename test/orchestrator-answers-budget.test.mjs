@@ -21,7 +21,7 @@ test("a used-up budget refuses before anything is applied; a higher --budget-usd
   for (const budgetUsd of [undefined, 2]) {
     const out = applyAnswers({ root: p.dir, config: p.config, profile: p.profile, now: at, run: r.state, budgetUsd });
     assert.equal(out.ok, false);
-    assert.match(out.detail, new RegExp(`\\$2\\.00 of \\$${budgetUsd ?? 1}\\.00.*kataster run answers 2026-12-15 --budget-usd <n>`));
+    assert.match(out.detail, new RegExp(`\\$2\\.00 of \\$${budgetUsd ?? 1}\\.00.*kataster staffellauf answers 2026-12-15 --budget-usd <n>`));
   }
   assert.equal(r.store.read().stories["ST-001"].phase, "blocked");
   assert.equal(storeOf(p).questions[0].appliedAt, null);
@@ -48,11 +48,11 @@ test("a new run keeps the budget of the old one", async () => {
   assert.equal(a.state.limits.budgetUsd, 7);
 });
 
-test("kataster run answers --budget-usd: checked like the flag of run", () => {
+test("kataster staffellauf answers --budget-usd: checked like the flag of run", () => {
   const p = project();
   const wrong = run(p, ["answers", "--budget-usd", "0"]);
   assert.equal(wrong.status, 2, wrong.stderr);
   assert.match(wrong.stderr, /--budget-usd must be a number above 0/);
   assert.equal(run(p, ["answers", "--budget-usd", "5"]).status, 0);
-  assert.match(run(p, ["--help"]).stdout, /kataster run answers \[<run>\] \[--budget-usd <n>\]/);
+  assert.match(run(p, ["--help"]).stdout, /kataster staffellauf answers \[<run>\] \[--budget-usd <n>\]/);
 });

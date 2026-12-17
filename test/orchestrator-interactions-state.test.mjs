@@ -1,4 +1,4 @@
-// T09b: a run state written before the fields `feature` and `interactions` stays valid and `kataster run status` shows it.
+// T09b: a run state written before the fields `feature` and `interactions` stays valid and `kataster staffellauf status` shows it.
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +34,7 @@ test("runStateErrors: a story without feature and interactions is valid; one tha
   }
 });
 
-test("kataster run status still shows a run written before T09b", async () => {
+test("kataster staffellauf status still shows a run written before T09b", async () => {
   const { p, r } = await finishedRun();
   const file = join(r.store.dir, "run.json");
   const state = JSON.parse(readFileSync(file, "utf8"));
@@ -45,7 +45,7 @@ test("kataster run status still shows a run written before T09b", async () => {
   writeFileSync(file, `${JSON.stringify(state, null, 2)}\n`);
   const table = run(p, ["status"]);
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /Run 2026-12-15 on marathon\/2026-12-15 – finished/);
+  assert.match(table.stdout, /Run 2026-12-15 on staffellauf\/2026-12-15 – finished/);
   assert.match(table.stdout, /ST-001\s+done/);
   assert.equal(JSON.parse(run(p, ["status", "--json"]).stdout).stories[0].story, "ST-001");
 });

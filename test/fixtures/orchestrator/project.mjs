@@ -23,7 +23,7 @@ const opencodeFixture = resolve(here, "opencode-server.mjs");
 export const claudeFixture = resolve(here, "claude");
 export const NOW = new Date(2026, 11, 15, 10, 0, 0);
 export const RUN = "2026-12-15";
-export const BRANCH = `marathon/${RUN}`;
+export const BRANCH = `staffellauf/${RUN}`;
 
 // --------------------------------------------------------------------------
 // The project: stories of the fast lane, a check the builder has to satisfy, a real verify.ts
@@ -149,11 +149,12 @@ export function fakeOpencode(scratch) {
   return bin;
 }
 
-export function run(p, args, env = {}) {
+/** `kataster <command> <args>`; `command` is `run` for the alias of `staffellauf`. */
+export function run(p, args, env = {}, command = "staffellauf") {
   // A test must not be stopped by the session that runs it (E5); the ones that mean it set the variable themselves.
   const base = { ...process.env, PATH: `${fakeOpencode(p.scratch)}${delimiter}${process.env.PATH}` };
   delete base.CLAUDECODE;
   delete base.OPENCODE;
   Object.assign(base, env);
-  return spawnSync(process.execPath, [cli, "run", ...args], { cwd: p.dir, encoding: "utf8", env: base });
+  return spawnSync(process.execPath, [cli, command, ...args], { cwd: p.dir, encoding: "utf8", env: base });
 }

@@ -13,7 +13,7 @@ const done = (id, over = {}) => story(id, { phase: "done", mergeCommit: "0123456
 const step = (kind, over = {}) => ({ step: kind, n: 1, round: 0, harness: "claude", session: null, model: null, startedAt: "2026-12-16T10:00:00.000Z", ms: 60_000, usage: null, result: "ok", ...over });
 const usage = (over = {}) => ({ input: 1000, output: 200, cacheRead: 50_000, cacheWrite: 300, costUsd: 0.5, ...over });
 const run = (stories, over = {}) => ({
-  version: 1, run: "2026-12-16", integrationBranch: "marathon/2026-12-16", integrationWorktree: "/w/integration", base: "origin/main", baseCommit: "abc",
+  version: 1, run: "2026-12-16", integrationBranch: "staffellauf/2026-12-16", integrationWorktree: "/w/integration", base: "origin/main", baseCommit: "abc",
   harness: "claude", parallel: 1, limits: {}, status: "running", startedAt: "2026-12-16T10:00:00.000Z", only: null,
   stories: Object.fromEntries(stories.map((s) => [s.id, s])), consecutiveBlocked: 0, stop: null, pr: null, ...over,
 });
@@ -24,7 +24,7 @@ const headings = (text) => [...text.matchAll(/^## (.*)$/gm)].map((m) => m[1]);
 test("empty sections are not there at all; a run with one merged story has the heading, the story and the first-pass line", () => {
   const text = render([done("ST-001")]);
   assert.deepEqual(headings(text), ["Merged stories"]);
-  assert.match(text, /^# Marathon 2026-12-16\n/);
+  assert.match(text, /^# Staffellauf 2026-12-16\n/);
   assert.match(text, /- ST-001 – Story ST-001 \(merge `0123456789`, light lane\)/);
   assert.match(text, /\nfirst pass: 1 of 1 merged stories\n/);
   assert.match(text, /1 of 1 story merged\./);
@@ -34,8 +34,8 @@ test("empty sections are not there at all; a run with one merged story has the h
 
 test("a red final check is said in the first line", () => {
   const text = render([done("ST-001")], { verify: { ok: false, summary: "test red" } });
-  assert.match(text.split("\n")[0], /^\*\*The final check of `marathon\/2026-12-16` is red \(test red\) – the pull request is a draft/);
-  assert.equal(text.split("\n")[2], "# Marathon 2026-12-16");
+  assert.match(text.split("\n")[0], /^\*\*The final check of `staffellauf\/2026-12-16` is red \(test red\) – the pull request is a draft/);
+  assert.equal(text.split("\n")[2], "# Staffellauf 2026-12-16");
 });
 
 test("every note lands in the section its prefix names; what no prefix names is `Other notes` – nothing falls out", () => {
@@ -178,8 +178,8 @@ test("text of a model: one line, `@name` and `#12` made harmless, an address and
 });
 
 test("the title of the pull request and its body: the whole text up to 60 000 characters, then a part cut at a line with a note", () => {
-  assert.equal(prTitle(run([done("ST-001"), done("ST-002"), story("ST-003")])), "Marathon 2026-12-16: 2 stories");
-  assert.equal(prTitle(run([done("ST-001")])), "Marathon 2026-12-16: 1 story");
+  assert.equal(prTitle(run([done("ST-001"), done("ST-002"), story("ST-003")])), "Staffellauf 2026-12-16: 2 stories");
+  assert.equal(prTitle(run([done("ST-001")])), "Staffellauf 2026-12-16: 1 story");
   assert.deepEqual(prBody("short\n", "x/summary.md"), { body: "short\n", cut: false });
   const long = `${Array.from({ length: 4000 }, (_, i) => `- line ${i} ${"x".repeat(40)}`).join("\n")}\n`;
   assert.ok(long.length > PR_BODY_MAX);

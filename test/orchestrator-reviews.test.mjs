@@ -99,7 +99,7 @@ test("renderReview: countTagged, countFixNow and countStillOpen count in the fil
     story({ reviews: [first] }),
   );
   for (const record of [first, re]) {
-    const text = renderReview(record, STORY, "marathon/2026-12-15");
+    const text = renderReview(record, STORY, "staffellauf/2026-12-15");
     const tagged = record.findings.filter((f) => f.mergeBlocker !== null).length;
     const fixNow = record.findings.filter((f) => f.severity === "minor" && f.fixNow).length;
     // `countStillOpen` leaves out a minor nobody was to fix – the file and the JSON agree on that too.
@@ -113,8 +113,8 @@ test("renderReview: countTagged, countFixNow and countStillOpen count in the fil
 
 test("renderReview: the table of the agents, a heading per reviewer, the verdict in the agents' words", () => {
   const record = rec("code-reviewer", 1, { verdict: "fix", summary: "One security finding.", findings: [finding({ severity: "blocker", mergeBlocker: "security", area: "login" })] });
-  const text = renderReview(record, STORY, "marathon/2026-12-15");
-  assert.match(text, /^# Code review – ST-001: extract helper\nBase: marathon\/2026-12-15 · Round: 1 · Reviewed commit: 0123456789ab · Date: 2026-12-15\n/);
+  const text = renderReview(record, STORY, "staffellauf/2026-12-15");
+  assert.match(text, /^# Code review – ST-001: extract helper\nBase: staffellauf\/2026-12-15 · Round: 1 · Reviewed commit: 0123456789ab · Date: 2026-12-15\n/);
   assert.match(text, /\| # \| Severity \| Area \| File:line \| Finding \| Source \(ADR, rule, glossary, smell\) \| Suggested direction \|\n\|---\|/);
   assert.match(text, /\| CR-1 \| blocker \| merge-blocker: security – login \| src\/helper\.ts:3 \| The name says nothing\./);
   assert.match(text, /\nVerdict: fix blockers first\n\nOne security finding\.\n$/);
@@ -216,7 +216,7 @@ test("writeReviews: a failure is a value with the reason, not an exception", () 
 // The re-review prompt
 // --------------------------------------------------------------------------
 const facts = (over = {}) => ({
-  id: "ST-001", title: "extract helper", base: "marathon/2026-12-15", rules: "RULES", contextPack: "PACK", touched: [], untested: [],
+  id: "ST-001", title: "extract helper", base: "staffellauf/2026-12-15", rules: "RULES", contextPack: "PACK", touched: [], untested: [],
   log: "abc ST-001: start", status: "", diff: { kind: "full", text: "diff --git a/x b/x\n+whole" }, ...over,
 });
 const OUT = { harness: "claude", schema: REVIEW_SCHEMA };
@@ -234,7 +234,7 @@ test("fixDiffPart: the note word for word, the diff in a fence; nothing for an e
 test("reviewPrompt: a re-review has the whole diff and, after the old findings, the changes since; a first review has no such part", () => {
   const re = reviewPrompt("code-reviewer", facts({ fixDiff: "diff --git a/y b/y\n+only the fix" }), { ...OUT, previous: [{ finding: old, says: { action: "fixed", note: "escaped" } }] });
   const heads = [...re.matchAll(/^## (.+)$/gm)].map((m) => m[1]).filter((h) => !/^(Rules|Context pack)$/.test(h));
-  assert.deepEqual(heads, ["Task", "State of the branch", "Diff against marathon/2026-12-15", "Earlier findings", "Changes since your last review", "Output"]);
+  assert.deepEqual(heads, ["Task", "State of the branch", "Diff against staffellauf/2026-12-15", "Earlier findings", "Changes since your last review", "Output"]);
   assert.match(re, /\+whole/, "the whole diff stays");
   assert.match(re, /\+only the fix/);
   assert.ok(re.indexOf("Earlier findings") < re.indexOf("Changes since your last review"), "behind the old findings");

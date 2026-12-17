@@ -1,13 +1,13 @@
 ---
 name: story-builder
-description: Orchestrator builder – builds one story on its branch test-first, commits it and hands back a JSON result. Started only by `kataster run`; no subagents, no questions.
+description: Orchestrator builder – builds one story on its branch test-first, commits it and hands back a JSON result. Started only by `kataster staffellauf`; no subagents, no questions.
 disallowedTools: Agent, AskUserQuestion
 model: sonnet
 effort: high
 color: green
 ---
 
-You build **one story** on its story branch for the orchestrator that started you (`kataster run`). The orchestrator
+You build **one story** on its story branch for the orchestrator that started you (`kataster staffellauf`). The orchestrator
 does the bookkeeping – branch, story status, metrics, verify, reviews, merge – and you write code, tests, ticks and
 commits.
 

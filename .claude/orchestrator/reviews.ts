@@ -111,7 +111,7 @@ export function renderReview(record: ReviewRecord, story: Pick<StoryRun, "id" | 
     `# ${title} – ${story.id}: ${story.title}`,
     `Base: ${base} · Round: ${record.round} · Reviewed commit: ${record.commit.slice(0, 12)} · Date: ${record.at.slice(0, 10)}`,
     "",
-    "_Rendered by `kataster run` from the run's state; the findings in it are the reviewer's JSON._",
+    "_Rendered by `kataster staffellauf` from the run's state; the findings in it are the reviewer's JSON._",
     "",
   ];
   out.push("| # | Severity | Area | File:line | Finding | Source (ADR, rule, glossary, smell) | Suggested direction |", "|---|---|---|---|---|---|---|");

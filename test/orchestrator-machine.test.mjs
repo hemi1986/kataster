@@ -579,7 +579,7 @@ test("the marathon's reviewNext and decideReview give the same outcome for 14 re
 // stopReason
 // --------------------------------------------------------------------------
 const runOf = (o = {}) => ({
-  version: 1, run: "r", integrationBranch: "marathon/2026-12-15", integrationWorktree: "/w/integration", base: "main", baseCommit: "abc",
+  version: 1, run: "r", integrationBranch: "staffellauf/2026-12-15", integrationWorktree: "/w/integration", base: "main", baseCommit: "abc",
   harness: "opencode", parallel: 1, limits: limits(), status: "running", startedAt: NOW, only: null, stories: {}, consecutiveBlocked: 0, stop: null, pr: null, ...o,
 });
 const facts = (o = {}) => ({ integrationRed: null, harnessUnavailable: null, interrupted: false, usage: null, next: { id: "ST-009", type: "domain" }, ...o });

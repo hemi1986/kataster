@@ -211,10 +211,11 @@ own, versioned and described by a JSON schema; see *Run export* in the README.
 
 ## A program that steers the run
 
-`/marathon` lets a model follow a loop of scripts. `kataster run` moves that loop into code: a program in the terminal
+`/marathon` lets a model follow a loop of scripts. `kataster staffellauf` (*Staffellauf* is German for relay race: every story
+hands the baton to the next) moves that loop into code: a program in the terminal
 starts a headless session per step, checks what it returns against a schema, runs the gates and merges – the model only
 writes code and tests. Because the run's state is a file only this program writes, a run that was cut off goes on with
-`kataster run resume`, and a blocked story is tried again with `kataster run retry`. It is built in tasks (see *The
+`kataster staffellauf resume`, and a blocked story is tried again with `kataster staffellauf retry`. It is built in tasks (see *The
 orchestrator* in the README); today it builds one story at a time or, with `--parallel`, several whose `touches` do not overlap, with OpenCode or Claude Code.
 
 ## Why a local mirror

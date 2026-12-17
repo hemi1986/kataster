@@ -8,7 +8,7 @@
  *   write them, a session that edits them could make itself the orchestrator.
  * - The same files of an adopt marathon (.claude/state/adopt-marathon*) → blocked; adopt-state.ts is their writer.
  * - The state of an orchestrator run (.claude/state/orchestrator/: run.json, log, steps, gate logs, the driver's claim) →
- *   blocked; `kataster run` is its only writer, and a session that edits it could make a blocked story look done.
+ *   blocked; `kataster staffellauf` is its only writer, and a session that edits it could make a blocked story look done.
  *   Judged by the absolute path: a builder works in a worktree, and the run's directory is in the main checkout.
  * - The result of the last verify run (.claude/state/last-verify.json) → blocked; verify.ts is its only writer, and a hand
  *   edit would fake a green gate.
@@ -85,7 +85,7 @@ if (r.startsWith(".claude/state/adopt-marathon")) {
   block(`'${r}' is the state of an adopt marathon – it changes only through \`node .claude/skills/adopt/scripts/adopt-state.ts\` (locked, atomic, validated).`);
 }
 if (resolve(path).replaceAll("\\", "/").includes("/.claude/state/orchestrator/")) {
-  block(`'${r}' is the state of an orchestrator run – only \`kataster run\` writes it (locked, atomic, validated).`);
+  block(`'${r}' is the state of an orchestrator run – only \`kataster staffellauf\` writes it (locked, atomic, validated).`);
 }
 if (r === ".claude/state/last-verify.json") {
   block(`'${r}' is the result of the last verify run – only \`node .claude/skills/implement/scripts/verify.ts\` writes it; a hand edit would fake a green gate.`);

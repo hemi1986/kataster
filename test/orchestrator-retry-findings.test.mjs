@@ -7,7 +7,7 @@ import { builds, launch, project } from "./fixtures/orchestrator/project.mjs";
 import { again } from "./fixtures/orchestrator/resume.mjs";
 
 // --------------------------------------------------------------------------
-// T13: `kataster run retry ST-NNN` – what the builder still owes is asked for again
+// T13: `kataster staffellauf retry ST-NNN` – what the builder still owes is asked for again
 // --------------------------------------------------------------------------
 const one = (opts = {}, story = {}) => project({ stories: [["ST-001", "extract-helper", story]], ...opts });
 const reviewedStory = () => one({}, { risk: "medium" });
@@ -50,7 +50,7 @@ describe("retry after a review or the round limit", { concurrency: true }, () =>
     const next = await retried(p, [builds(), nothing, nothing, nothing], "fix-rounds", { adapter: undefined, script: [fixes] });
     assert.match(next.adapter.calls[0].prompt, /ok\.txt is missing/);
     const [asked] = next.store.readQuestions().questions;
-    assert.deepEqual([asked.source, asked.answer, asked.appliedAt !== null], ["orchestrator", "kataster run retry", true]);
+    assert.deepEqual([asked.source, asked.answer, asked.appliedAt !== null], ["orchestrator", "kataster staffellauf retry", true]);
   });
 
   test("still-open: the finding goes to the builder again and the reviewer looks at it again", async () => {
