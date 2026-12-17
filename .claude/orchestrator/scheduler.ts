@@ -1,0 +1,144 @@
+/**
+ * The scheduler (plan T16): which story starts next when others are under way. Pure – no file, no process, no clock;
+ * the driver reads the facts (the backlog, the stories that run) and passes them in.
+ *
+ * A story holds its conflict keys from the moment it starts until it is `done` or `blocked`. Two stories whose keys
+ * overlap never run at the same time. `pickNext` is the one place that chooses: with nothing running it is the first
+ * story in backlog order that may start (what `nextEntry` was), so a serial run (`--parallel 1`) and `--dry-run` choose
+ * as before.
+ */
+import { matchesAny } from "../lib/glob.ts";
+import type { BacklogEntry } from "./types.ts";
+
+/** Every other story overlaps with it: it runs alone. */
+export const ANY = "*";
+
+/** The tech task that sets up the foundation touches what it wants – it runs alone. */
+const ALONE_TYPE = "tech-task";
+
+/** An aggregate ID (`AGG-…`); every other key is a path or a glob. */
+const isAggregate = (key: string): boolean => key.startsWith("AGG-");
+
+/** What a story holds while it runs: the facts `conflictKeys` needs. */
+export interface Keyed {
+  type: string;
+  aggregate: string | null;
+  touches: readonly string[];
+}
+
+/**
+ * The aggregate, if there is one, and every path of `touches`. A tech task and a story without `touches` (missing or
+ * empty) hold `["*"]`: nothing is known about what they change, so they run alone.
+ */
+export function conflictKeys(story: Keyed): string[] {
+  if (story.type === ALONE_TYPE || !story.touches.length) return [ANY];
+  return [...new Set([...(story.aggregate ? [story.aggregate] : []), ...story.touches])];
+}
+
+/** The part of a pattern in front of its first wildcard, cut back to a `/`; a path without a wildcard is its own. */
+const fixedPart = (pattern: string): string => {
+  const at = pattern.search(/[*?[{]/);
+  return at === -1 ? pattern : pattern.slice(0, at).replace(/[^/]*$/, "");
+};
+
+/** `a` is `b` or lies below it. */
+const below = (a: string, b: string): boolean => a === b || b === "" || a.startsWith(b.endsWith("/") ? b : `${b}/`);
+
+function keysOverlap(a: string, b: string): boolean {
+  if (a === ANY || b === ANY) return true;
+  if (isAggregate(a) || isAggregate(b)) return a === b;
+  const [x, y] = [fixedPart(a), fixedPart(b)];
+  return below(x, y) || below(y, x);
+}
+
+/**
+ * Whether two sets of keys overlap. `*` meets everything, the same aggregate meets itself, and two paths or globs meet
+ * when the fixed part in front of the first wildcard of one begins like the fixed part of the other, at a `/` (an empty
+ * one meets everything). That is a superset of "a file satisfies both" – in doubt it is a conflict.
+ */
+export function overlaps(a: readonly string[], b: readonly string[]): boolean {
+  return a.some((x) => b.some((y) => keysOverlap(x, y)));
+}
+
+/** A story of the run that is `planned` again (after `answers` or `retry`) and waits to start. */
+export interface WaitingStory {
+  id: string;
+  conflictKeys: readonly string[];
+}
+
+/** A story that holds its keys: it has started, or the driver is setting it up. */
+export interface RunningStory {
+  id: string;
+  conflictKeys: readonly string[];
+}
+
+export interface PickInput {
+  /** The `ready` stories of the integration branch in backlog order. */
+  entries: readonly BacklogEntry[];
+  /** The stories of the run that wait to start again, in the run's order: they go before every new story. */
+  waiting: readonly WaitingStory[];
+  running: readonly RunningStory[];
+  /** Every story ID the run has (a new story is none of them). */
+  taken: ReadonlySet<string>;
+  /** `--stories`, or null. */
+  only: readonly string[] | null;
+  /** Stories at the same time at most (`run.parallel`). */
+  parallel: number;
+  /** How often a story with `*` has been passed by a later one; the caller keeps it between two calls. */
+  passed?: ReadonlyMap<string, number>;
+}
+
+export type Picked =
+  | { kind: "waiting"; id: string; passed: Map<string, number> }
+  | { kind: "new"; entry: BacklogEntry; passed: Map<string, number> };
+
+/**
+ * The story that starts next, or null: the run is full, or nothing can start now.
+ *
+ * Candidates are the waiting stories of the run, then the entries that no run has taken, that have no open dependency,
+ * no checklist item that only a person can do (`human`, I3) and – when `only` is set – are named in it. The first one
+ * that overlaps with no running story starts. A story with `*` waits until nothing runs; one that waits for that may be
+ * passed by later ones, but at most `parallel` times – after that nothing starts in front of it.
+ *
+ * `passed` in the answer is the counter with this choice taken in; the caller keeps it for the next call.
+ */
+export function pickNext(input: PickInput): Picked | null {
+  const { running, parallel } = input;
+  if (running.length >= parallel) return null;
+  const candidates: ({ kind: "waiting"; id: string; keys: readonly string[] } | { kind: "new"; id: string; keys: readonly string[]; entry: BacklogEntry })[] = [
+    ...input.waiting.map((w) => ({ kind: "waiting" as const, id: w.id, keys: w.conflictKeys.length ? w.conflictKeys : [ANY] })),
+    ...input.entries
+      .filter((e) => !input.taken.has(e.id) && !e.openDeps.length && !e.human.length && (!input.only || input.only.includes(e.id)))
+      .map((entry) => ({ kind: "new" as const, id: entry.id, keys: conflictKeys(entry), entry })),
+  ];
+  const skipped: string[] = [];
+  for (const c of candidates) {
+    if (!running.some((r) => overlaps(r.conflictKeys.length ? r.conflictKeys : [ANY], c.keys))) {
+      const passed = new Map(input.passed ?? []);
+      for (const id of skipped) passed.set(id, (passed.get(id) ?? 0) + 1);
+      return c.kind === "waiting" ? { kind: "waiting", id: c.id, passed } : { kind: "new", entry: c.entry, passed };
+    }
+    if (c.keys.includes(ANY)) {
+      if ((input.passed?.get(c.id) ?? 0) >= parallel) return null;
+      skipped.push(c.id);
+    }
+  }
+  return null;
+}
+
+// --------------------------------------------------------------------------
+// What a story changed that its `touches` did not name
+// --------------------------------------------------------------------------
+/** Files the scripts of the workflow write for every story: the backlog, the repo map, the reviews, the metrics. */
+const GENERATED = [/^docs\/stories\/(BACKLOG|DONE)\.md$/, /^docs\/architecture\/repo-map\./, /^docs\/reviews\//, /^docs\/stories\/metrics\//];
+
+/**
+ * The changed files of a story that no entry of its `touches` covers – planning only, it stops nothing. Files that scripts
+ * write (`GENERATED`) and the story's own file do not count; a story without `touches` has no plan to deviate from. An entry
+ * covers a file when the glob matches it or the file lies below the entry (a directory written without `/**`).
+ */
+export function touchDeviations(changed: readonly string[], touches: readonly string[], id: string): string[] {
+  if (!touches.length) return [];
+  const own = new RegExp(`^docs/stories/${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(-[^/]*)?\\.md$`, "i");
+  return changed.filter((file) => !GENERATED.some((g) => g.test(file)) && !own.test(file) && !matchesAny(file, [...touches]) && !touches.some((t) => file.startsWith(t.endsWith("/") ? t : `${t}/`)));
+}

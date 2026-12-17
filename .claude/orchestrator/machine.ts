@@ -6,6 +6,7 @@
  */
 import { LANE_REVIEWERS } from "../lib/lane.ts";
 import { currentRound, decideReview, isMinorRound, openFindings } from "./decide.ts";
+import { conflictKeys } from "./scheduler.ts";
 import type {
   AnsweredQuestion, BlockKind, Candidate, Finding, FollowUp, GateReport, ImplementOutput, Interaction, Limits, ReviewerName, ReviewRecord, StepName, StepQuestion,
   StoryRun, WorkOrder,
@@ -40,7 +41,8 @@ export class TransitionError extends Error {}
 const laneReviewers = (lane: StoryRun["lane"]): ReviewerName[] => REVIEWERS.filter((r) => LANE_REVIEWERS[lane].includes(r));
 
 /**
- * A story the run has not started yet. `conflictKeys` stays empty until the scheduler (T16) computes them.
+ * A story the run has not started yet. Its conflict keys are fixed here (`conflictKeys`, T16): they stay what they were when
+ * the story entered the run, whatever the file says later.
  */
 export function newStory(candidate: Candidate): StoryRun {
   return {
@@ -54,7 +56,7 @@ export function newStory(candidate: Candidate): StoryRun {
     worktree: null,
     slot: null,
     touches: [...candidate.touches],
-    conflictKeys: [],
+    conflictKeys: conflictKeys(candidate),
     order: { kind: "build" },
     fixRounds: 0,
     minorRound: false,

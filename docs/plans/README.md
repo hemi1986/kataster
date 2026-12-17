@@ -26,7 +26,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **T13b** – usage limit, rate limit, cost without a harness price (shortened)
 - [x] **T14** – metrics and run export
 - [x] **T15** – `touches` in story and skills
-- [ ] **T16** – parallel stories
+- [x] **T16** – parallel stories
 - [ ] **T17** – measurement; the user approves the cost first
 - [ ] **D1, second look** – with the blocked stories counted in T17
 - [ ] **T18** – migration of `/marathon` and docs

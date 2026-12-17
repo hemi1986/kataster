@@ -1,6 +1,7 @@
 /**
- * The driver (plan 5.5, T08): the loop that starts stories, runs their steps, applies the events and saves. One
- * runner for now – a story is taken from `planned` to `done` or `blocked` before the next one starts.
+ * The driver (plan 5.5, T08, T16): the loop that starts stories, runs their steps, applies the events and saves. Up to
+ * `run.parallel` stories run at the same time, each in a runner of its own (`runStory`); with 1 a story is taken from
+ * `planned` to `done` or `blocked` before the next one starts.
  *
  * What it decides is never decided here: the next phase is `transition`, whether a story may start is `stopReason`,
  * what a step may return is `runStep`, what a gate says is `runGates`. The driver only builds the event and saves.
@@ -22,26 +23,33 @@
  * gate that uses `spawnSync` can fail because of it – while draining, such a failure is no event and the story stays
  * in its phase. `resume` and `retry` (`resume.ts`) prepare a run and start this loop again.
  *
- * Not yet (later tasks): metrics (T14), parallelism and the scheduler (T16).
+ * Parallel (T16): `pickNext` (`scheduler.ts`) chooses which story starts while others run – one whose conflict keys overlap
+ * with none that runs. The runners share the process: the merge of a story is one at a time (`merge` lock), the gates too
+ * when `gates.exclusive` is set (`gates` lock, always taken after the merge lock), the usage limit is one reset time for all
+ * (`UsageGate`), and a halt (`stopped.halt`) lets every other runner end its step and start no new one. `stopReason` keeps
+ * only new stories from starting: while any runs, the loop waits for the next to end and chooses again.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OrchestratorConfig } from "./config.ts";
-import { nextEntry, runLimits, stopReason } from "./decide.ts";
+import { runLimits, stopReason } from "./decide.ts";
 import type { StopFacts } from "./decide.ts";
 import { newStory, type StoryEvent, transition } from "./machine.ts";
 import { finishRun, type FinishReport } from "./finish.ts";
 import { abortMerge, mergeStory } from "./merge.ts";
+import { Mutex } from "./mutex.ts";
 import { writeQuestions } from "./questions.ts";
 import { nextRound, recordReview, writeReviews } from "./reviews.ts";
 import { resetFlakyLog, runGates, runVerify } from "./gates.ts";
 import type { FlakyEntry } from "../lib/flaky.ts";
 import { loadPrices } from "../lib/metrics.ts";
 import type { HarnessAdapter } from "./harness/types.ts";
-import { runStep, settle, type StepDone } from "./step.ts";
+import { defaultSleep, runStep, settle, type StepDone, type UsageGate } from "./step.ts";
+import { pickNext, touchDeviations } from "./scheduler.ts";
 import type { Store } from "./store.ts";
 import type { BacklogEntry, CriterionEvidence, GateReport, ImplementOutput, RunState, StepRecord, StopReason, StoryRun } from "./types.ts";
-import { createIntegration, createStoryWorktree, markStarted, type Outcome, prepareWorktree, probeBacklog, removeWorktree } from "./worktree.ts";
+import { createIntegration, createStoryWorktree, markStarted, type Outcome, prepareWorktree, prepareWorktreeAsync, probeBacklog, removeWorktree } from "./worktree.ts";
+import { git, lines } from "./git.ts";
 
 export interface DriverDeps {
   adapter: HarnessAdapter;
@@ -96,7 +104,7 @@ export interface StartOptions {
   now: Date;
   only: string[] | null;
   /** Flags of the command line, over the configuration. */
-  overrides?: { maxStories?: number; budgetUsd?: number };
+  overrides?: { maxStories?: number; budgetUsd?: number; parallel?: number };
 }
 
 export type Started = { ok: true; state: RunState; warnings: string[] } | { ok: false; detail: string };
@@ -121,7 +129,8 @@ export function startRun(opts: StartOptions): Started {
     base: made.base,
     baseCommit: made.baseCommit,
     harness: config.harness,
-    parallel: 1,
+    // `--parallel` over `orchestrator.maxParallel`; fixed for the run, a `resume` goes on with it.
+    parallel: opts.overrides?.parallel ?? config.maxParallel,
     limits,
     status: "running",
     startedAt: opts.now.toISOString(),
@@ -180,9 +189,33 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
   /** Why the run cannot go on; set by a step, a merge or the integration worktree, read by the loop. */
   const stopped: { halt: Halt | null } = { halt: null };
 
-  const interrupt = (detail = "the run was interrupted"): void => {
-    stopped.halt ??= { reason: "interrupted", detail };
+  /** Fires with the first halt: waits that nothing else ends (a lock, a usage limit, a rate limit) end with it. */
+  const haltAbort = new AbortController();
+  /** The first halt counts. Every runner ends the step in hand and starts no new one (T16). */
+  const setHalt = (halt: Halt): void => {
+    if (stopped.halt) return;
+    stopped.halt = halt;
+    haltAbort.abort();
   };
+  const interrupt = (detail = "the run was interrupted"): void => setHalt({ reason: "interrupted", detail });
+  /** What ends a wait of a step: Ctrl+C once, or a halt. The call to the model itself goes on to its end. */
+  const stepDrain = AbortSignal.any([drain, haltAbort.signal]);
+  const sleep = deps.sleep ?? defaultSleep;
+
+  // ---- what the runners share (T16) ---------------------------------------
+  /** The merge of one story at a time; the gates too when `gates.exclusive` (always after the merge lock). */
+  const mergeLock = new Mutex();
+  const gatesLock = new Mutex();
+  /** One reset time of a usage limit for all steps. */
+  const usageGate: UsageGate = { until: null };
+  /** The runners: a story from where it is to `done`, `blocked` or the halt. */
+  const active = new Map<string, Promise<void>>();
+  /** The slot of each runner (`KATASTER_SLOT`): 0 to `parallel - 1`, none twice. */
+  const slots = new Map<string, number>();
+  /** How often a story with `*` was passed by a later one (`pickNext`); kept in memory – a restart begins at 0. */
+  let passed = new Map<string, number>();
+  /** The first error a runner threw: the others finish their step, then it goes on. */
+  let fatal: { error: unknown } | null = null;
   /**
    * A failure that Ctrl+C may have caused is none: it is no event, the story stays where it is. The signal has to reach
    * its handler first (`settle`).
@@ -279,11 +312,74 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     result: report.ok ? "ok" : `red: ${report.results.filter((r) => !r.ok).map((r) => r.name).join(", ")}`,
   });
 
+  // ---- sharing the process (T16) ---------------------------------------------
+  /**
+   * Waits until the reset of a usage limit that a step is waiting for: no model step and no story starts before. Gates and
+   * merges do not call it. False when the run is halted or interrupted meanwhile – the caller does not go on.
+   */
+  const waitForUsageLimit = async (): Promise<boolean> => {
+    const began = now().getTime();
+    let slept = 0;
+    while (usageGate.until !== null && !stopped.halt && !interrupted()) {
+      // Against the clock and in slices (as the step does): a clock that stands still ends it once the slices add up.
+      const rest = Math.min(usageGate.until - now().getTime(), usageGate.until - began - slept);
+      if (rest <= 0) break;
+      const slice = Math.min(60_000, rest);
+      await sleep(slice, AbortSignal.any([signal, stepDrain]));
+      slept += slice;
+    }
+    return !stopped.halt && !interrupted();
+  };
+
+  /**
+   * `work` with the locks, the merge lock first and the gates lock second. After the wait the halt and the abort are looked
+   * at again – `work` reads the story anew. Null: the wait was cut short or the run is halted; `work` did not run.
+   */
+  const withLocks = async <T>(merge: boolean, gates: boolean, work: () => Promise<T>): Promise<{ value: T } | null> => {
+    const releases: (() => void)[] = [];
+    try {
+      for (const lock of [merge ? mergeLock : null, gates ? gatesLock : null]) {
+        if (!lock) continue;
+        const release = await lock.acquire(stepDrain);
+        if (!release) return null;
+        releases.push(release);
+      }
+      if (stopped.halt || interrupted()) return null;
+      return { value: await work() };
+    } finally {
+      for (const release of releases.reverse()) release();
+    }
+  };
+
+  /**
+   * The backlog of the integration branch. A merge writes into that worktree, so a read that fails while one is under way is
+   * made again when it is done.
+   */
+  const probeEntries = async (worktree: string): Promise<ReturnType<typeof probeBacklog>> => {
+    const first = probeBacklog(worktree);
+    if (first.ok || !mergeLock.busy) return first;
+    const again = await mergeLock.run(() => probeBacklog(worktree), stepDrain);
+    return again ? again.value : first;
+  };
+
+  /** A line in the story's notes for the files its builder changed that `touches` did not name (planning – it stops nothing). */
+  const noteDeviations = (id: string): void => {
+    const run = read();
+    const story = run.stories[id];
+    if (!story.touches.length || !story.worktree) return;
+    const diff = git(story.worktree, ["diff", "--name-only", `${run.integrationBranch}...HEAD`]);
+    if (!diff.ok) return;
+    const extra = touchDeviations(lines(diff.stdout), story.touches, id);
+    if (!extra.length) return;
+    apply(id, null, { notes: [`also changed outside touches (${story.touches.join(", ")}): ${extra.slice(0, 5).join(", ")}${extra.length > 5 ? `, … (${extra.length} files)` : ""}`] });
+  };
+
   // ---- starting a story ---------------------------------------------------
   /** The story's worktree, ready to work in, and the event `started` – or `setup-failed` with the reason. */
   const setUp = async (entry: BacklogEntry): Promise<void> => {
     const run = read();
-    const env = stepEnv(run.run, entry.id, 0);
+    const slot = slots.get(entry.id) ?? 0;
+    const env = stepEnv(run.run, entry.id, slot);
     say(`${entry.id}: ${entry.title} – setting up`);
     const failed = async (detail: string): Promise<void> => {
       if (!(await brokenByInterrupt(`the setup of ${entry.id}`))) apply(entry.id, { type: "setup-failed", detail });
@@ -291,11 +387,12 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     const made = createStoryWorktree({ root, run, story: { id: entry.id, branch: entry.branch } });
     if (!made.ok) return failed(made.detail);
     const left = (detail: string): string => `${detail} (the worktree stays at ${made.worktree})`;
-    const prepared = prepareWorktree({ root, worktree: made.worktree, config, profile, env });
+    // Asynchronous: the stories that run meanwhile are not held up by an install.
+    const prepared = await prepareWorktreeAsync({ root, worktree: made.worktree, config, profile, env });
     if (!prepared.ok) return failed(left(prepared.detail));
     const marked = markStarted(made.worktree, entry.id, env);
     if (!marked.ok) return failed(left(marked.detail));
-    apply(entry.id, { type: "started", branch: made.branch, worktree: made.worktree, slot: 0 }, {
+    apply(entry.id, { type: "started", branch: made.branch, worktree: made.worktree, slot }, {
       notes: made.renamedTo ? [`an earlier branch '${made.branch}' had work of its own and was renamed to '${made.renamedTo}'`] : [],
     });
   };
@@ -315,11 +412,11 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     const run = read();
     const story = run.stories[id];
     const env = stepEnv(run.run, id, story.slot);
-    const deps2 = { adapter, store, config, now, signal, drain, say, sleep: deps.sleep, prices };
+    const deps2 = { adapter, store, config, now, signal, drain: stepDrain, say, sleep: deps.sleep, prices, usageGate };
 
     switch (story.phase) {
       case "planned": {
-        const probed = probeBacklog(run.integrationWorktree);
+        const probed = await probeEntries(run.integrationWorktree);
         const found = probed.ok ? probed.entries.find((e) => e.id === id) : undefined;
         if (!found) {
           if (await brokenByInterrupt(`the setup of ${id}`)) return;
@@ -331,6 +428,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
       }
 
       case "implementing": {
+        if (!(await waitForUsageLimit())) return;
         say(`${id}: building (round ${story.fixRounds})`);
         const result = await runStep(deps2, { step: "implement", run, story });
         const extra = { record: result.record, notes: leftovers(result) };
@@ -342,6 +440,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
             const open = result.output.questions.map((q) => `open question (${q.kind}): ${q.question}`);
             apply(id, { type: "implemented", output: result.output, session: result.session }, { ...extra, notes: [...extra.notes, ...(result.output.result === "ready" ? [] : open)] });
             if (inConflict) abortStandingMerge(id, worktree, run.integrationBranch);
+            if (result.output.result === "ready") noteDeviations(id);
             return;
           }
           case "failed":
@@ -350,33 +449,40 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
             return;
           case "stop":
             apply(id, null, extra);
-            stopped.halt = { reason: result.reason, detail: result.detail };
+            setHalt({ reason: result.reason, detail: result.detail });
             return;
         }
         return;
       }
 
       case "verifying": {
-        const n = nextN(story);
-        say(`${id}: running the gates`);
-        const report = await runGates({
-          story,
-          worktree: story.worktree ?? "",
-          base: run.integrationBranch,
-          criteria: criteriaOf(story),
-          env,
-          timeoutMs: run.limits.gateTimeoutMinutes * 60_000,
-          logFile: store.gateLog(id, n),
-          signal,
-          e2e: config.gates.e2e,
-          reuse: false,
-          ownVerify: store.path(`verify-${id}.json`),
+        // The wait for the lock is no part of the gates' time: the clock of `runGates` starts after it.
+        const locked = await withLocks(false, config.gates.exclusive, async () => {
+          const now2 = read();
+          const current = now2.stories[id];
+          if (current.phase !== "verifying") return;
+          const n = nextN(current);
+          say(`${id}: running the gates`);
+          const report = await runGates({
+            story: current,
+            worktree: current.worktree ?? "",
+            base: now2.integrationBranch,
+            criteria: criteriaOf(current),
+            env,
+            timeoutMs: now2.limits.gateTimeoutMinutes * 60_000,
+            logFile: store.gateLog(id, n),
+            signal,
+            e2e: config.gates.e2e,
+            reuse: false,
+            ownVerify: store.path(`verify-${id}.json`),
+          });
+          if (signal.aborted) return interrupt("the run was interrupted during the gates");
+          // `verify` runs in a group of its own and a red one is real; the gates before it use `spawnSync`.
+          if (!report.ok && report.results.at(-1)?.name !== "verify" && (await brokenByInterrupt("the gates"))) return;
+          store.log({ type: "gates", story: id, n, ok: report.ok, results: report.results.map((r) => `${r.name}: ${r.ok ? "ok" : r.summary}`) });
+          apply(id, { type: "gates", report }, { record: gatesRecord(current, n, report) });
         });
-        if (signal.aborted) return interrupt("the run was interrupted during the gates");
-        // `verify` runs in a group of its own and a red one is real; the gates before it use `spawnSync`.
-        if (!report.ok && report.results.at(-1)?.name !== "verify" && (await brokenByInterrupt("the gates"))) return;
-        store.log({ type: "gates", story: id, n, ok: report.ok, results: report.results.map((r) => `${r.name}: ${r.ok ? "ok" : r.summary}`) });
-        apply(id, { type: "gates", report }, { record: gatesRecord(story, n, report) });
+        if (!locked) interrupt("the run was interrupted while the gates waited for their turn");
         return;
       }
 
@@ -387,6 +493,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
           return;
         }
         const round = nextRound(story);
+        if (!(await waitForUsageLimit())) return;
         say(`${id}: ${agent} (review round ${round})`);
         const result = await runStep(deps2, { step: agent, run, story, round, resolved: resolvedOf(story, agent) });
         const extra = { record: result.record, notes: leftovers(result) };
@@ -406,77 +513,86 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
             return;
           case "stop":
             apply(id, null, extra);
-            stopped.halt = { reason: result.reason, detail: result.detail };
+            setHalt({ reason: result.reason, detail: result.detail });
             return;
         }
         return;
       }
 
       case "merging": {
-        const n = nextN(story);
-        say(`${id}: merging into ${run.integrationBranch}`);
-        const worktree = story.worktree ?? "";
-        const merged = await mergeStory({
-          root,
-          baseFlaky,
-          run,
-          story,
-          n,
-          worktree,
-          criteria: criteriaOf(story),
-          env,
-          gateTimeoutMs: run.limits.gateTimeoutMinutes * 60_000,
-          gateLog: store.gateLog(id, n),
-          e2e: config.gates.e2e,
-          ownVerify: store.path(`verify-${id}.json`),
-          noTracker,
-          commitReviews,
-          signal,
+        // A merge is one at a time, and the gates inside it too when they are exclusive. The wait is no part of its time.
+        const locked = await withLocks(true, config.gates.exclusive, async () => {
+          const run2 = read();
+          const story2 = run2.stories[id];
+          // The story is read anew after the wait: `merging` is all that counts.
+          if (story2.phase !== "merging") return;
+          const n = nextN(story2);
+          say(`${id}: merging into ${run2.integrationBranch}`);
+          const worktree = story2.worktree ?? "";
+          const merged = await mergeStory({
+            root,
+            baseFlaky,
+            run: run2,
+            story: story2,
+            n,
+            worktree,
+            criteria: criteriaOf(story2),
+            env,
+            gateTimeoutMs: run2.limits.gateTimeoutMinutes * 60_000,
+            gateLog: store.gateLog(id, n),
+            e2e: config.gates.e2e,
+            ownVerify: store.path(`verify-${id}.json`),
+            noTracker,
+            commitReviews,
+            signal,
+          });
+          const record: StepRecord = {
+            step: "merge",
+            n,
+            round: story2.fixRounds,
+            harness: null,
+            session: null,
+            model: null,
+            startedAt: iso(),
+            ms: merged.ms,
+            usage: null,
+            result: merged.outcome.kind,
+          };
+          store.log({ type: "merge", story: id, n, outcome: merged.outcome.kind });
+          const outcome = merged.outcome;
+          const broken = outcome.kind === "failed" || outcome.kind === "integration-red" || (outcome.kind === "gates" && outcome.report.results.at(-1)?.name !== "verify");
+          if (broken && (await brokenByInterrupt("the merge"))) return;
+          switch (outcome.kind) {
+            case "merged": {
+              baseFlaky = [];
+              apply(id, { type: "merged", commit: outcome.commit }, { record });
+              const removed = removeWorktree(root, worktree);
+              if (!removed.ok) apply(id, null, { notes: [`the worktree ${worktree} stays: ${removed.detail}`] });
+              return;
+            }
+            case "gates":
+              apply(id, { type: "gates", report: outcome.report }, { record });
+              return;
+            case "conflict": {
+              // The merge stands in the story's worktree with its markers: the builder resolves it (the order `conflict`).
+              apply(id, { type: "merge-conflict", files: outcome.files }, { record });
+              // No more fix rounds: the story is blocked.
+              abortStandingMerge(id, worktree, run2.integrationBranch);
+              return;
+            }
+            case "failed":
+              apply(id, { type: "step-failed", step: "implement", kind: "step-failed", detail: outcome.detail }, { record });
+              return;
+            case "integration-red":
+              apply(id, null, { record });
+              setHalt({ reason: "integration-red", detail: outcome.detail });
+              return;
+            case "aborted":
+              return interrupt("the run was interrupted during the merge");
+          }
+          return;
         });
-        const record: StepRecord = {
-          step: "merge",
-          n,
-          round: story.fixRounds,
-          harness: null,
-          session: null,
-          model: null,
-          startedAt: iso(),
-          ms: merged.ms,
-          usage: null,
-          result: merged.outcome.kind,
-        };
-        store.log({ type: "merge", story: id, n, outcome: merged.outcome.kind });
-        const outcome = merged.outcome;
-        const broken = outcome.kind === "failed" || outcome.kind === "integration-red" || (outcome.kind === "gates" && outcome.report.results.at(-1)?.name !== "verify");
-        if (broken && (await brokenByInterrupt("the merge"))) return;
-        switch (outcome.kind) {
-          case "merged": {
-            baseFlaky = [];
-            apply(id, { type: "merged", commit: outcome.commit }, { record });
-            const removed = removeWorktree(root, worktree);
-            if (!removed.ok) apply(id, null, { notes: [`the worktree ${worktree} stays: ${removed.detail}`] });
-            return;
-          }
-          case "gates":
-            apply(id, { type: "gates", report: outcome.report }, { record });
-            return;
-          case "conflict": {
-            // The merge stands in the story's worktree with its markers: the builder resolves it (the order `conflict`).
-            apply(id, { type: "merge-conflict", files: outcome.files }, { record });
-            // No more fix rounds: the story is blocked.
-            abortStandingMerge(id, worktree, run.integrationBranch);
-            return;
-          }
-          case "failed":
-            apply(id, { type: "step-failed", step: "implement", kind: "step-failed", detail: outcome.detail }, { record });
-            return;
-          case "integration-red":
-            apply(id, null, { record });
-            stopped.halt = { reason: "integration-red", detail: outcome.detail };
-            return;
-          case "aborted":
-            return interrupt("the run was interrupted during the merge");
-        }
+        if (!locked) interrupt("the run was interrupted while the merge waited for its turn");
         return;
       }
 
@@ -507,14 +623,6 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     const end = read().stories[id];
     say(end.phase === "done" ? `${id}: done` : `${id}: blocked (${end.blocked?.kind}) – ${end.blocked?.detail}`);
     if (end.phase === "blocked") questions();
-  };
-
-  // ---- the next story -------------------------------------------------------
-  /** The first story that can start. */
-  const pickNext = (run: RunState): { entry: BacklogEntry | null; red: string | null } => {
-    const probed = probeBacklog(run.integrationWorktree);
-    if (!probed.ok) return { entry: null, red: `the backlog of ${run.integrationBranch} cannot be read: ${probed.detail}` };
-    return { entry: nextEntry(probed.entries, new Set(Object.keys(run.stories)), run.only), red: null };
   };
 
   let reason: { reason: StopReason; detail: string } | null = null;
@@ -571,49 +679,112 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     return base === "green";
   };
 
+  // ---- the runners ---------------------------------------------------------------
+  /** The lowest slot no runner has. */
+  const freeSlot = (parallel: number): number => {
+    for (let slot = 0; slot < parallel; slot += 1) if (![...slots.values()].includes(slot)) return slot;
+    return 0;
+  };
+
+  /** A story from where it is on, in a runner of its own. An error that escapes it halts the run; the others end their step first. */
+  const startRunner = (id: string, slot: number): void => {
+    slots.set(id, slot);
+    const runner = runStory(id)
+      .catch((error: unknown) => {
+        fatal ??= { error };
+        setHalt({ reason: "interrupted", detail: `a runner failed: ${error instanceof Error ? error.message : String(error)}` });
+      })
+      .finally(() => {
+        slots.delete(id);
+        active.delete(id);
+      });
+    active.set(id, runner);
+  };
+
+  /**
+   * Starts every story that may start now: first those a `resume` found under way, with the slot they had, then what the
+   * scheduler picks (`pickNext`) until the run is full or nothing is left to pick. Why nothing more starts is `reason` – it
+   * counts only when no story runs any more (the loop below), since a story that ends can make another one startable.
+   */
+  const startMore = async (): Promise<void> => {
+    reason = null;
+    for (;;) {
+      if (interrupted()) return interrupt();
+      if (stopped.halt) return;
+      const run = read();
+      if (active.size >= run.parallel) return;
+      const stories = Object.values(run.stories);
+
+      // A story that is under way (after `resume`, T13) goes on before a new one starts – with the slot it has.
+      const resumed = stories.find((s) => WORK_PHASES.includes(s.phase) && s.phase !== "planned" && !active.has(s.id));
+      if (resumed) {
+        if (!(await baseIsGood(run))) return;
+        if (interrupted()) continue;
+        const taken = [...slots.values()];
+        startRunner(resumed.id, resumed.slot !== null && !taken.includes(resumed.slot) ? resumed.slot : freeSlot(run.parallel));
+        continue;
+      }
+
+      // No story starts while the run waits for a usage limit.
+      if (!(await waitForUsageLimit())) continue;
+
+      const probed = await probeEntries(run.integrationWorktree);
+      // A backlog that Ctrl+C kept from being read is not a red integration branch.
+      if (!probed.ok && (await brokenByInterrupt("the reading of the backlog"))) return;
+      const running = [...active.keys()].map((id) => run.stories[id]).filter((s) => s && WORK_PHASES.includes(s.phase));
+      const picked = probed.ok
+        ? pickNext({
+            entries: probed.entries,
+            waiting: stories.filter((s) => s.phase === "planned" && !active.has(s.id)),
+            running,
+            taken: new Set(Object.keys(run.stories)),
+            only: run.only,
+            parallel: run.parallel,
+            passed,
+          })
+        : null;
+      const next = picked ? (picked.kind === "new" ? picked.entry : run.stories[picked.id]) : null;
+      const facts: StopFacts = {
+        integrationRed: probed.ok ? null : `the backlog of ${run.integrationBranch} cannot be read: ${probed.detail}`,
+        harnessUnavailable: null,
+        interrupted: interrupted(),
+        usage: run.limits.budgetTokens !== null || run.limits.budgetUsd !== null ? usageOf(run) : null,
+        next: next ? { id: next.id, type: next.type } : null,
+      };
+      const stop = stopReason(run, facts);
+      if (stop || !picked) {
+        reason = stop ?? { reason: "nothing-left", detail: "no story is left that can start" };
+        return;
+      }
+      if (!(await baseIsGood(run))) return;
+      if (interrupted()) continue;
+      passed = picked.passed;
+      if (picked.kind === "new") register(picked.entry);
+      startRunner(picked.kind === "new" ? picked.entry.id : picked.id, freeSlot(run.parallel));
+    }
+  };
+
   // ---- the loop ---------------------------------------------------------------
   try {
     try {
       await adapter.open(root, { KATASTER_ORCHESTRATED: "1", KATASTER_RUN: initial.run });
     } catch (error) {
-      stopped.halt = { reason: "harness-unavailable", detail: `the harness did not start: ${error instanceof Error ? error.message : String(error)}` };
+      setHalt({ reason: "harness-unavailable", detail: `the harness did not start: ${error instanceof Error ? error.message : String(error)}` });
     }
-    while (!stopped.halt) {
-      if (interrupted()) {
-        interrupt();
-        break;
+    for (;;) {
+      if (!stopped.halt) {
+        try {
+          await startMore();
+        } catch (error) {
+          fatal ??= { error };
+          setHalt({ reason: "interrupted", detail: `the loop failed: ${error instanceof Error ? error.message : String(error)}` });
+        }
       }
-      const run = read();
-      // A story that is under way (after `resume`, T13) is finished before a new one starts.
-      const working = Object.values(run.stories).find((s) => WORK_PHASES.includes(s.phase));
-      if (working) {
-        if (!(await baseIsGood(run))) break;
-        if (interrupted()) continue;
-        await runStory(working.id);
-        if (stopped.halt) break;
-        continue;
-      }
-      const picked = pickNext(run);
-      // A backlog that Ctrl+C kept from being read is not a red integration branch.
-      if (picked.red !== null && (await brokenByInterrupt("the reading of the backlog"))) break;
-      const facts: StopFacts = {
-        integrationRed: picked.red,
-        harnessUnavailable: null,
-        interrupted: interrupted(),
-        usage: run.limits.budgetTokens !== null || run.limits.budgetUsd !== null ? usageOf(run) : null,
-        next: picked.entry ? { id: picked.entry.id, type: picked.entry.type } : null,
-      };
-      const stop = stopReason(run, facts);
-      if (stop || !picked.entry) {
-        reason = stop ?? { reason: "nothing-left", detail: "no story is left that can start" };
-        break;
-      }
-      if (!(await baseIsGood(run))) break;
-      if (interrupted()) continue;
-      register(picked.entry);
-      await runStory(picked.entry.id);
-      if (stopped.halt) break;
+      if (!active.size) break;
+      // A halt lets the others end their step; they are waited for either way, so no runner is left behind a thrown error.
+      await Promise.race(active.values());
     }
+    if (fatal) throw (fatal as { error: unknown }).error;
   } finally {
     await adapter.close();
   }

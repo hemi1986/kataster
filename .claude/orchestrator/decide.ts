@@ -6,6 +6,7 @@
  * gives can only make the outcome stricter than the findings do, never milder.
  */
 import type { BacklogEntry, BlockKind, Finding, Limits, ReviewerName, ReviewRecord, RunState, SiblingFinding, StopReason, StoryRun } from "./types.ts";
+import { pickNext } from "./scheduler.ts";
 import { REVIEWERS } from "./types.ts";
 
 export type ReviewDecision =
@@ -162,12 +163,14 @@ export function runLimits(config: Limits, overrides: { maxStories?: number; budg
 }
 
 /**
- * The story that starts next: the first entry in backlog order that no run has taken (`taken`), that has no open
- * dependency, no checklist item that only a person can do (`human`, I3) and – when `only` is set – is named in it. The
- * driver and the rehearsal both choose with this; T16 replaces it by the scheduler.
+ * The story that starts next when nothing runs: the first entry in backlog order that no run has taken (`taken`), that has
+ * no open dependency, no checklist item that only a person can do (`human`, I3) and – when `only` is set – is named in it.
+ * It is `pickNext` (`scheduler.ts`) with an empty run, kept for callers that have nothing running; the driver and the
+ * rehearsal choose with `pickNext` itself.
  */
 export function nextEntry(entries: readonly BacklogEntry[], taken: ReadonlySet<string>, only: readonly string[] | null): BacklogEntry | null {
-  return entries.find((e) => !taken.has(e.id) && !e.openDeps.length && !e.human.length && (!only || only.includes(e.id))) ?? null;
+  const picked = pickNext({ entries, waiting: [], running: [], taken, only, parallel: 1 });
+  return picked?.kind === "new" ? picked.entry : null;
 }
 
 /**

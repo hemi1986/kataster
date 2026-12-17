@@ -746,14 +746,15 @@ const WILDCARD = /[*?[{]/;
  * What a story's `touches:` gets wrong – the paths and globs, relative to the repository, that the story is expected to
  * change. Planning, not specification (no review holds a story to it). Errors: not a list of strings, an entry that is
  * empty, absolute (`/…`, `C:…`), has a `..` segment or a backslash. Warnings, only while the story is being written
- * (`draft`, `review`, `ready-for-human-review`): the field is missing, or the directory in front of the first wildcard (of a
+ * (`draft`, `review`, `ready-for-human-review`): the field is missing or an empty list, or the directory in front of the first wildcard (of a
  * concrete path that does not exist yet: the directory it goes into) does not exist – a new module is allowed, so it is a warning. A story that is `ready` or further gets no new warning.
  */
 export function touchesProblems(meta: Obj, status: string, dirExists: (dir: string) => boolean = (dir) => existsSync(join(ROOT, dir))): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
   const writing = status === "draft" || status === "review" || status === "ready-for-human-review";
-  if (meta.touches === undefined) {
+  // An empty list (the template's `touches: []`) says nothing, like a missing field.
+  if (meta.touches === undefined || (Array.isArray(meta.touches) && !meta.touches.length)) {
     if (writing) warnings.push("no 'touches' – the paths or globs the story is expected to change, e.g. src/orders/** (planning, not a specification)");
     return { errors, warnings };
   }

@@ -1804,34 +1804,52 @@ story branch.
 
 **Depends on:** –.
 
-### T16 – Parallelität
+### T16 – Parallel stories
 
-**Ziel:** Bis zu vier Stories ohne Überschneidung laufen gleichzeitig, gemergt wird nacheinander.
-**Dateien:** neu `.claude/orchestrator/scheduler.ts`, `test/orchestrator-scheduler.test.mjs`,
-`test/orchestrator-parallel.test.mjs`; geändert `driver.ts`, `merge.ts`, `main.ts`.
+**Built (2026-12-17).**
 
-**Schritte:**
-1. `conflictKeys`: `AGG-…`, falls gesetzt, plus alle `touches`. Ohne `touches` oder bei `type: tech-task`: `["*"]`.
-2. `overlaps`: `*` trifft alles. Gleiche `AGG-` treffen sich. Zwei Pfadmuster überschneiden sich, wenn der feste Teil vor
-   dem ersten Platzhalter des einen am `/` beginnt wie der des anderen (leer trifft alles) **oder** eine vorhandene Datei
-   beide erfüllt (`matchesAny`). Im Zweifel also Konflikt.
-3. `pickNext`: Backlog-Reihenfolge; eine Story belegt ihre Schlüssel von `started` bis `done` oder `blocked`. Eine
-   Story mit `*` wartet, bis nichts läuft. Wartet die vorderste schon, weil etwas läuft, dürfen hintere vorbei, aber eine
-   `*`-Story höchstens `maxParallel` Mal überholen; danach startet nichts mehr vor ihr.
-   **[Nachtrag]** Der Scheduler übernimmt aus `nextEntry` auch die Regel aus I3: Eine Story mit einem Punkt `(human)` wird nie vergeben.
-4. Slots 0 bis `parallel - 1` vergeben und zurückgeben. Mutex für Merge, dazu für Gates bei `gates.exclusive`.
-   **[Nachtrag]** Ein Nutzungslimit gilt für alle Läufer: Solange einer darauf wartet (T13b, Schritt 3), startet kein neuer
-   Schritt und keine neue Story; Gates und Merges laufen weiter. Alle warten auf dieselbe Zeit, im Terminal steht eine Zeile.
-5. Nach jedem Implement-Schritt geänderte Dateien mit `touches` vergleichen; Abweichungen in `notes` und in die
-   Zusammenfassung („ST-007 also changed src/shared/…").
-6. `--parallel` nimmt 1 bis 4; Default bleibt 1 bis T17.
+**Goal:** up to four stories without overlap run at the same time; they are merged one after the other.
+**Files:** new `orchestrator/scheduler.ts` (pure), `orchestrator/mutex.ts`, `test/orchestrator-scheduler.test.mjs`,
+`test/orchestrator-parallel*.test.mjs`, `test/orchestrator-worktree-async.test.mjs`, `test/fixtures/orchestrator/parallel.mjs`;
+changed `driver.ts`, `step.ts`, `worktree.ts`, `machine.ts`, `decide.ts`, `rehearsal.ts`, `main.ts`.
 
-**Akzeptanzkriterien:** Überschneidende Stories laufen nie gleichzeitig · zwei gleichzeitig fertige Stories werden
-nacheinander gemergt, die zweite nach Rebase mit eigenem Gate-Lauf · `kill` und `resume` mit drei laufenden Stories
-verliert keine.
-**Tests:** Tabelle für `overlaps` · 200 zufällige Backlogs mit festem Startwert: nie Überschneidung, keine Story
-verhungert · Ablauf mit drei Stories und verzögertem Fake-Adapter · **[Nachtrag]** Nutzungslimit bei einem von drei Läufern.
-**Abhängigkeiten:** T13b, T15.
+1. **Keys.** `conflictKeys`: the aggregate (`AGG-…`) if set, plus every `touches` entry. No `touches` (missing or `[]`) or
+   `type: tech-task`: `["*"]`. `newStory` stores them in `StoryRun.conflictKeys` when the story enters the run.
+2. **`overlaps`.** `*` meets everything, the same aggregate meets itself, an aggregate and a path never meet. Two paths or
+   globs meet when the fixed part in front of the first wildcard (`*?[{`), cut back to a `/`, of one begins like the other's,
+   compared at a `/`; an empty one meets everything. *Deviation from the first plan:* the second clause "or an existing file
+   satisfies both (`matchesAny`)" is left out – a file that satisfies both patterns starts with both fixed parts, so the
+   prefix rule already holds for it and the file list would add nothing.
+3. **`pickNext`** (one place; `nextEntry` is it with nothing running and stays for callers that run nothing; the rehearsal
+   uses `pickNext`). Candidates: the stories of the run that are `planned` again (after `answers` or `retry`), then the
+   entries nobody has taken, without an open dependency or a `(human)` item, named in `--stories` if set. The first that
+   overlaps with no running story starts; at most `run.parallel` run. A story with `*` waits until nothing runs; later ones may
+   pass it, `parallel` times at most, then nothing starts in front of it (the counter lives in the driver's memory – a restart
+   begins at 0). A story holds its keys from `started` (the driver's runner, setup included) to `done` or `blocked`.
+4. **Runners.** One runner (`runStory`) per story, `startMore` fills the run: first the stories a `resume` found under way, each
+   with its stored slot, then what `pickNext` chooses. `stopReason` keeps only *new* stories from starting – while any runs,
+   the loop waits for the next to end and chooses again; the reason counts when nothing runs. A halt (`setHalt`, first wins)
+   lets every runner end its step and start none; waits of steps (rate limit, lock, usage limit) end with it, calls to the model
+   do not. A runner that throws halts the run; the others are waited for, then `adapter.close()`, then the error goes on.
+5. **Slots.** The lowest free one of `0 … parallel-1`, given when the runner starts, kept in the story until `done`.
+6. **Locks** (`Mutex`, in the process): the merge always, the gates when `gates.exclusive`, in that order. After the wait halt
+   and abort are checked again and the story is read anew; the wait is no part of a step's time. The backlog is probed without
+   a lock; a probe that fails while a merge is under way is made again after it.
+7. **Setup.** `prepareWorktreeAsync` (an asynchronous `spawn`, same shell, directory, environment, timeout and message) sets a
+   story up. The blocking `prepareWorktree` stays for the integration worktree, `resume` and `answers`, where nothing else runs.
+8. **Usage limit.** One reset time for the run (`UsageGate`): no model step and no story starts before it; gates and merges go
+   on; one line in the terminal per reset time. Short rate limits stay with each step.
+9. **`touches` compared.** After a finished implement step the files changed against the integration branch are compared with
+   `touches` (`touchDeviations`): a note on the story, which the summary lists under *Other notes*. Backlog, repo map, reviews,
+   metrics and the story's own file do not count; no `touches`, no comparison. It stops nothing – also with `--parallel 1`.
+10. **`--parallel n`** (1 to 4) over `orchestrator.maxParallel`; the value is `run.parallel`. Default 1: everything behaves as before.
+
+**Tests:** table for `overlaps` · 200 random backlogs with a fixed seed (never overlapping, every story starts, a `*` story is
+passed at most `parallel` times) · runs with a harness whose calls the test lets end: overlapping stories run one after the
+other, `touches: []` runs alone, two stories that end together are merged one after the other (the second after a rebase, with a
+gate run of its own, gates never two at a time), one runner halts and `resume` loses neither, Ctrl+C with three builders under
+way and `resume`, a runner that throws, a usage limit at one of four runners · the setup of two stories at the same time.
+**Depends on:** T13b, T15.
 
 ### T17 – Messung
 

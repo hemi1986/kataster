@@ -3,12 +3,13 @@
  * it would end, what it leaves and where a builder could stop at a question – from the facts of one checkout, without a
  * model, a branch or a worktree.
  *
- * Pure: no file, no process. `rehearse` plays the run's own loop with the run's own decisions – `nextEntry` picks the story,
+ * Pure: no file, no process. `rehearse` plays the run's own loop with the run's own decisions – `pickNext` picks the story (with nothing running: the rehearsal is serial),
  * `stopReason` says whether it may start – and lets each story end `done`; no limit is rebuilt here. A story that ends
  * otherwise changes what follows, so the order holds only "if each of them ends done". It is a hint, never a gate.
  */
-import { nextEntry, stopReason } from "./decide.ts";
+import { stopReason } from "./decide.ts";
 import { newStory } from "./machine.ts";
+import { pickNext } from "./scheduler.ts";
 import type { BacklogEntry, Limits, RehearsalProbe, StopReason, StoryRun } from "./types.ts";
 
 export interface Rehearsal {
@@ -41,7 +42,8 @@ export function rehearse(opts: RehearsalOptions): Rehearsal {
   for (;;) {
     // What the rehearsal has built is done, so it is no open dependency any more.
     const entries = probe.entries.map((e) => ({ ...e, openDeps: e.openDeps.filter((id) => !stories[id]) }));
-    const next = nextEntry(entries, new Set(Object.keys(stories)), only);
+    const picked = pickNext({ entries, waiting: [], running: [], taken: new Set(Object.keys(stories)), only, parallel: 1 });
+    const next = picked?.kind === "new" ? picked.entry : null;
     const reason = stopReason(
       { limits, stories, consecutiveBlocked: 0 },
       { integrationRed: null, harnessUnavailable: null, interrupted: false, usage: null, next: next ? { id: next.id, type: next.type } : null },

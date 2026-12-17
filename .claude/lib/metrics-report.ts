@@ -58,8 +58,10 @@ function sumEntries(entries: Entry[], prices: PriceTable, priced: Priced): Sum {
   const passes = new Set<string>();
   for (const x of entries) {
     const { price, builtin } = resolvePrice(prices, x.model, x.provider);
-    // An entry without a model (the orchestrator's step on the harness's default model) has the harness's own figure, when there is one.
-    const cost = x.model === null && x.harnessCostUsd !== null ? x.harnessCostUsd : costOf(x.tokens, price);
+    // An entry without a model (the orchestrator's step on the harness's default model) has the harness's own figure, when
+    // there is one. A 0 for tokens that were used is no figure (a subscription): it has no price, never "$0" (as in `summary.ts`).
+    const own = x.model === null && x.harnessCostUsd !== null && !(x.harnessCostUsd === 0 && totalTokens(x.tokens) > 0);
+    const cost = own ? x.harnessCostUsd : costOf(x.tokens, price);
     if (cost === null) priced.unpriced.add(x.provider && x.model ? `${x.provider}/${x.model}` : x.model ?? "?");
     else if (builtin && x.model && totalTokens(x.tokens) > 0) priced.builtin.add(canonicalModel(x.model));
     passes.add(x.phase === UNASSIGNED ? x.key : x.key.split("|").slice(0, 6).join("|"));

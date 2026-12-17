@@ -594,9 +594,17 @@ kataster run retry ST-001           # try a blocked story again without an answe
 kataster run export <run> --out <dir>   # the sessions of a run as kataster.run files, plus index.json
 ```
 
-- **One story at a time, one harness per run.** `--harness opencode` (the default) or `--harness claude`, also
-  `orchestrator.harness` in `.claude/project.json`. `--parallel` above 1 (T16) is named when asked for and does
-  nothing yet.
+- **One harness per run.** `--harness opencode` (the default) or `--harness claude`, also
+  `orchestrator.harness` in `.claude/project.json`.
+- **Stories side by side.** `--parallel n` (1 to 4; `orchestrator.maxParallel`, default 1) builds up to n stories at the
+  same time, each in a worktree of its own. A story's **`touches:`** (paths or globs) and its aggregate decide what may run
+  together: stories whose paths overlap wait for each other, and a story without `touches` – and every `tech-task` – runs
+  alone. Say what a story changes, a module folder rather than single files; what it changes beyond that is a note in the
+  summary. Merges go one after the other, each after a rebase and a gate run of its own. Every story runs in a **slot**
+  (`KATASTER_SLOT`, 0 to n-1, in the environment of its steps and gates): use it for ports and test databases of your
+  own; `orchestrator.gates.exclusive` (default `true`) keeps the gates from running two at a time, and a project with one
+  fixed test database stays at `--parallel 1`. A usage limit holds up all of them until the reset; Ctrl+C lets every
+  step in hand end.
 - **Rate limits and usage limits.** A rate limit is waited out (the harness's hint, else 1, 2, 4 … minutes) up to
   `orchestrator.limits.rateLimitWaitMinutes` (60) in all. A limit whose reset is further away than that is a subscription's
   usage limit: the run waits until the reset, up to `usageLimitWaitMinutes` (330; `0` never waits), says so in the terminal

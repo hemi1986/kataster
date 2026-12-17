@@ -22,7 +22,8 @@
  *
  * Ctrl+C: the first lets the step in hand end, the second ends the children, a third one quits at once.
  *
- * Not in this version: `--parallel` above 1 (T16); it is named when asked for. `--harness` (or `orchestrator.harness`)
+ * `--parallel n` (1 to 4, over `orchestrator.maxParallel`) builds up to n stories at the same time (`scheduler.ts`): those whose
+ * `touches` and aggregate overlap never run together. `--harness` (or `orchestrator.harness`)
  * picks the adapter: OpenCode (`harness/opencode.ts`) or Claude Code (`harness/claude.ts`); one harness serves the whole
  * run.
  *
@@ -76,7 +77,7 @@ const USAGE = `Usage:
                        without <run>) and go on: a story continues when every question that blocks it is answered
   --stories <ids>      build only these stories (comma separated)
   --max-stories <n>    stories the run may start (default: orchestrator.limits.maxStories)
-  --parallel <n>       stories at the same time (this version: 1)
+  --parallel <n>       stories at the same time, 1 to 4 (default: orchestrator.maxParallel, 1)
   --harness <name>     opencode (default) or claude (orchestrator.harness) – one harness for the whole run
   --budget-usd <n>     stop starting stories when the steps have cost this much. With answers, resume and retry: the new
                        limit for the whole run that goes on; a used-up limit refuses to continue a story
@@ -503,7 +504,6 @@ export async function main(argv: string[]): Promise<number> {
   };
   const maxStories = int("--max-stories", 1);
   const parallel = int("--parallel", 1, 4);
-  if (parallel !== undefined && parallel > 1) usage("--parallel above 1 comes with T16 of docs/plans/deterministic-orchestrator.md – this version builds one story at a time.");
   const budgetUsd = budgetOf(args.values.get("--budget-usd"));
   const harness = args.values.get("--harness");
   if (harness !== undefined && harness !== "opencode" && harness !== "claude") usage(`--harness must be opencode or claude, is '${harness}'.`);
@@ -539,14 +539,14 @@ export async function main(argv: string[]): Promise<number> {
       return 0;
     }
     for (const line of renderRehearsal(rehearsal, { probe: probed.probe, only, limits })) say(line);
-    say("Conflict keys come with the scheduler (T16); this version builds one story at a time.");
+    say("The order is the serial one: with --parallel, stories whose touches and aggregate do not overlap start together.");
     say("The base is not verified by --dry-run; `kataster run` does it before the first story.");
     return 0;
   }
 
   // ---- the run ----------------------------------------------------------------
   return asDriver(adapter, async () => {
-    const started = startRun({ root: ROOT, config, profile, now: new Date(), only, overrides: { maxStories, budgetUsd } });
+    const started = startRun({ root: ROOT, config, profile, now: new Date(), only, overrides: { maxStories, budgetUsd, parallel } });
     if (!started.ok) {
       warn(`error: ${started.detail}`);
       return 1;
