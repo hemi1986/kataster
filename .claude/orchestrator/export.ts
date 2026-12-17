@@ -1,5 +1,5 @@
 /**
- * `kataster run export <run> --out <dir>` (plan T14): the sessions of a run as `kataster.run` files, one file per session
+ * `kataster staffellauf export <run> --out <dir>` (plan T14): the sessions of a run as `kataster.run` files, one file per session
  * and `index.json` with every model step of the run.
  *
  * A step is no session: a builder's session goes on over the rounds, so a run holds fewer sessions than model steps.

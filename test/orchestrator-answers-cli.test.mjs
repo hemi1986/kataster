@@ -9,9 +9,9 @@ import { fakeGh, withOrigin } from "./fixtures/orchestrator/remote.mjs";
 import { BRANCH, builds, fakeOpencode, launch, project, run, sh } from "./fixtures/orchestrator/project.mjs";
 
 // --------------------------------------------------------------------------
-// T12: `kataster run answers` as a command
+// T12: `kataster staffellauf answers` as a command
 // --------------------------------------------------------------------------
-test("kataster run answers: refuses inside a harness session, knows no unknown run, and says when nothing is open", () => {
+test("kataster staffellauf answers: refuses inside a harness session, knows no unknown run, and says when nothing is open", () => {
   const p = project();
   for (const variable of ["CLAUDECODE", "OPENCODE"]) {
     const r = run(p, ["answers"], { [variable]: "1" });
@@ -26,10 +26,10 @@ test("kataster run answers: refuses inside a harness session, knows no unknown r
   assert.match(unknown.stderr, /no run '2026-01-01' here/);
   const wrong = run(p, ["answers", "--stories", "ST-001"]);
   assert.equal(wrong.status, 2);
-  assert.match(run(p, ["--help"]).stdout, /kataster run answers \[<run>\]/);
+  assert.match(run(p, ["--help"]).stdout, /kataster staffellauf answers \[<run>\]/);
 });
 
-test("kataster run answers: one line per question, nothing applied means exit 0 and no run", async () => {
+test("kataster staffellauf answers: one line per question, nothing applied means exit 0 and no run", async () => {
   const p = project();
   await launch(p, [() => ok(implemented({ result: "blocked", summary: "open", criteria: [], questions: [question()] }))]);
   const r = run(p, ["answers"]);
@@ -45,7 +45,7 @@ test("kataster run answers: one line per question, nothing applied means exit 0 
   assert.match(held.stderr, /another driver is at work/);
 });
 
-test("kataster run answers after a merge, red base: exit 1 and the answers are not marked as applied", async () => {
+test("kataster staffellauf answers after a merge, red base: exit 1 and the answers are not marked as applied", async () => {
   const p = project({ stories: [["ST-001", "extract-helper", {}], ["ST-002", "check-stock", {}]], commands: { test: "node scripts/check.mjs" }, files: { "scripts/check.mjs": 'import { existsSync } from "node:fs";\nif (existsSync("boom")) { console.error("boom"); process.exit(1); }\n' } });
   withOrigin(p);
   fakeGh(p, { createUrl: "https://github.example/shop/pull/1" });

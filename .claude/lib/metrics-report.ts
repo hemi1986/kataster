@@ -131,7 +131,7 @@ export interface ReportData {
     phases: { phase: string; sum: Sum; models: string[] }[];
     /** Reviews recorded for the story (`story-metrics.ts review`), oldest first. */
     reviews: ReviewRecord[];
-    /** The steps of the orchestrator's runs (`kataster run`) in the order they ran; empty for a story that was not built by one. */
+    /** The steps of the orchestrator's runs (`kataster staffellauf`) in the order they ran; empty for a story that was not built by one. */
     steps: StepRow[];
   }[];
   /** What the orchestrator's steps cost, over every story that has steps in the report; null when none has. */
@@ -478,7 +478,7 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
     }
     if (r.runs && !opts.feature) {
       out.push(
-        "## Steps of `kataster run`",
+        "## Steps of `kataster staffellauf`",
         "",
         `${r.runs.stories} ${r.runs.stories === 1 ? "story" : "stories"}, ${r.runs.withoutFixRound} of them without a fix round (${Math.round((r.runs.withoutFixRound / r.runs.stories) * 100)}%). Time is without the wait for a limit.`,
         "",

@@ -7,7 +7,7 @@
  *   writeQuestions   both, keeping what the user typed
  *   addOpenQuestions the applied answers as rows of the table, in a worktree
  *
- * The store is the source, the document a view of it. `kataster run answers` (`answers.ts`) reads the document and
+ * The store is the source, the document a view of it. `kataster staffellauf answers` (`answers.ts`) reads the document and
  * applies what it finds; this module never changes a story.
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -163,7 +163,7 @@ function questionBlock(question: StoreQuestion, story: StoryRun | undefined, typ
     ...question.options.flatMap((o) => [`- **${o.key}** – ${oneLine(o.answer)}`, `  → ${oneLine(o.consequence)}`]),
     "",
     ...(question.blocking && story?.blocked?.kind === "spec"
-      ? ["This story is blocked as `spec`: `kataster run answers` does not resume it – rework it with `/review-stories`. Your answer is recorded in OPEN_QUESTIONS.md.", ""]
+      ? ["This story is blocked as `spec`: `kataster staffellauf answers` does not resume it – rework it with `/review-stories`. Your answer is recorded in OPEN_QUESTIONS.md.", ""]
       : []),
     ...(question.earlier?.length ? [`Earlier answer: ${question.earlier.map(oneLine).join(" · ")}`, ""] : []),
     `**Answer:**${answer ? ` ${answer}` : ""}`,
@@ -180,8 +180,8 @@ function withoutQuestion(store: QuestionStore, run: Pick<RunState, "stories">): 
     .filter((s) => !store.questions.some((q) => q.story === s.id && q.blocking && (q.appliedAt === null || q.continuedIn !== undefined)))
     .map((s) => {
       const after = s.blocked!.kind === "spec"
-        ? "Rework it with `/review-stories`; `kataster run answers` does not resume it."
-        : `\`kataster run retry ${s.id}\` starts it again; \`kataster run answers\` does not.`;
+        ? "Rework it with `/review-stories`; `kataster staffellauf answers` does not resume it."
+        : `\`kataster staffellauf retry ${s.id}\` starts it again; \`kataster staffellauf answers\` does not.`;
       return `- ${code(s.id)} – blocked (${s.blocked!.kind}): ${oneLine(s.blocked!.detail)}. ${after}`;
     });
 }
@@ -215,7 +215,7 @@ export function renderQuestions(store: QuestionStore, run: Pick<RunState, "stori
     "- `ok` accepts the recommendation. A letter (`B`) picks that option. Anything else is your own answer.",
     "- `talk` (with a note if you like) leaves the question open.",
     "- Empty stays open. Questions that block a story come first; a story goes on when all of them are answered.",
-    `- Then run \`kataster run answers ${store.run}\` in a terminal of your own. It can run as often as you like.`,
+    `- Then run \`kataster staffellauf answers ${store.run}\` in a terminal of your own. It can run as often as you like.`,
     "",
     "## Open",
     "",

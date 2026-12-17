@@ -101,7 +101,7 @@ criteria – it is neither the user's language nor a testable outcome, and it hi
 observable behaviour, at most 4 scenarios. They do not need `aggregate`, `command`, `context` or `events`.
 
 Work only a person can do (a check on a real device, a contract, a deployment by hand, content) is a story of its own:
-mark each such checklist item `- [ ] (human) …`, and let the stories that need the result depend on it. `kataster run`
+mark each such checklist item `- [ ] (human) …`, and let the stories that need the result depend on it. `kataster staffellauf`
 never starts a story with the marker; a person finishes it with `/implement`. The marker is `(human)` in every language, at
 the start of the item – nothing else is recognised.
 

@@ -247,7 +247,7 @@ const hook = (dir, script, input, env = {}) =>
     env: clean({ CLAUDE_PROJECT_DIR: dir, ...env }),
   });
 
-test("stop-gate.ts: red as before, silent in a step of kataster run", () => {
+test("stop-gate.ts: red as before, silent in a step of kataster staffellauf", () => {
   const dir = project();
   write(dir, "tsconfig.json", "{}");
   write(dir, "node_modules/.bin/tsc", "#!/bin/sh\necho 'error TS0000: red'\nexit 1\n");
@@ -267,7 +267,7 @@ test("stop-gate.ts: red as before, silent in a step of kataster run", () => {
   assert.equal(hook(dir, "stop-gate.ts", {}, { KATASTER_ORCHESTRATED: "0" }).status, 2, "only 1 switches it off");
 });
 
-test("session-start.ts: reports what is missing as before, nothing in a step of kataster run", () => {
+test("session-start.ts: reports what is missing as before, nothing in a step of kataster staffellauf", () => {
   const dir = project({}, { deps: false });
   const plain = hook(dir, "session-start.ts", {});
   assert.equal(plain.status, 0);
@@ -277,7 +277,7 @@ test("session-start.ts: reports what is missing as before, nothing in a step of 
   assert.equal(orchestrated.stdout, "");
 });
 
-test("metrics.ts: rewrites a mark call as before, leaves it alone in a step of kataster run", () => {
+test("metrics.ts: rewrites a mark call as before, leaves it alone in a step of kataster staffellauf", () => {
   const dir = project();
   const input = {
     hook_event_name: "PreToolUse",

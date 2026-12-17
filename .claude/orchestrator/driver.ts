@@ -16,7 +16,7 @@
  * integration branch once more, writes the summary, pushes and opens the pull request (`finish.ts`).
  *
  * Questions (T12): when a story blocks and when the run ends, the store and the document of the questions are written
- * anew (`questions.ts`); `kataster run answers` (`answers.ts`) reads them and starts this loop again.
+ * anew (`questions.ts`); `kataster staffellauf answers` (`answers.ts`) reads them and starts this loop again.
  *
  * Interrupting (T13): `drain` (Ctrl+C once) lets the step in hand end and applies its event, then the run stops as
  * `interrupted`; `signal` (twice) ends the children. Ctrl+C reaches the whole process group, so a setup, a merge or a
@@ -698,7 +698,7 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     for (const line of r.result.excerpt.split("\n").slice(-40)) say(`  ${line}`);
     say(`log: ${logFile}`);
     const removed = removeWorktree(root, run.integrationWorktree);
-    say(`no story was started; fix ${run.base} and start \`kataster run\` again${removed.ok ? "" : ` (the worktree ${run.integrationWorktree} stays: ${removed.detail})`}`);
+    say(`no story was started; fix ${run.base} and start \`kataster staffellauf\` again${removed.ok ? "" : ` (the worktree ${run.integrationWorktree} stays: ${removed.detail})`}`);
     reason = { reason: "integration-red", detail };
     return "red";
   };

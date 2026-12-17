@@ -8,7 +8,7 @@ import { launch, project } from "./fixtures/orchestrator/project.mjs";
 import { again } from "./fixtures/orchestrator/resume.mjs";
 
 // --------------------------------------------------------------------------
-// T13: `kataster run retry ST-NNN` – the blocks of a step or a setup, and what is refused
+// T13: `kataster staffellauf retry ST-NNN` – the blocks of a step or a setup, and what is refused
 // --------------------------------------------------------------------------
 const one = (opts = {}, story = {}) => project({ stories: [["ST-001", "extract-helper", story]], ...opts });
 /** Runs to the block, retries with `script` (or the harness that does what is missing) and expects the story done. */
@@ -44,7 +44,7 @@ describe("retry", { concurrency: true }, () => {
 
   test("question and spec blocks are refused with what to do instead; nothing is changed", async () => {
     for (const [output, kind, instead] of [
-      [implemented({ result: "blocked", questions: [question()] }), "question", /answer it and run `kataster run answers 2026-12-15`/],
+      [implemented({ result: "blocked", questions: [question()] }), "question", /answer it and run `kataster staffellauf answers 2026-12-15`/],
       [implemented({ result: "spec-wrong", questions: [question()] }), "spec", /rework it with \/review-stories and start a new run/],
     ]) {
       const p = one();
@@ -63,6 +63,6 @@ describe("retry", { concurrency: true }, () => {
     assert.equal(r.state.stories["ST-002"].phase, "implementing", JSON.stringify(r.result));
     const next = await again(p, r, { story: "ST-001" });
     assert.equal(next.prepared.ok, false);
-    assert.match(next.prepared.detail, /in the middle of ST-002 – `kataster run resume 2026-12-15` first/);
+    assert.match(next.prepared.detail, /in the middle of ST-002 – `kataster staffellauf resume 2026-12-15` first/);
   });
 });

@@ -302,7 +302,7 @@ export function openStore(root: string, run: string, options: StoreOptions = {})
   const dir = join(stateDir(root), safe("run", run));
   const file = join(dir, "run.json");
   const now = options.now ?? (() => new Date());
-  const lock: LockOptions = { owner: "kataster run", ...options.lock };
+  const lock: LockOptions = { owner: "kataster staffellauf", ...options.lock };
 
   const readFile = (): RunState | null => {
     if (!existsSync(file)) return null;
@@ -475,7 +475,7 @@ export function takeDriver(root: string, options: { now?: () => Date; lock?: Loc
     };
     process.on("exit", release);
     return { warning, orphans, release };
-  }, { owner: "kataster run", ...options.lock });
+  }, { owner: "kataster staffellauf", ...options.lock });
 }
 
 // --------------------------------------------------------------------------
@@ -544,7 +544,7 @@ export function readChildren(root: string): ChildRecord[] {
 function changeChildren(root: string, change: (list: ChildRecord[]) => ChildRecord[]): void {
   const file = childrenFile(root);
   try {
-    withStateLock(file, () => writeJson(file, change(readChildren(root))), { owner: "kataster run" });
+    withStateLock(file, () => writeJson(file, change(readChildren(root))), { owner: "kataster staffellauf" });
   } catch (error) {
     // Losing a record must not end a step; it only means an orphan would not be found.
     process.stderr.write(`warning: ${file} could not be written: ${error instanceof Error ? error.message : String(error)}\n`);

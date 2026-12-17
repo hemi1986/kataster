@@ -208,7 +208,7 @@ export function renderSummary(run: RunState, facts: SummaryFacts): string {
     parts.push(`**The final check of \`${run.integrationBranch}\` is red (${free(facts.verify.summary)}) – the pull request is a draft. Do not merge before it is green.**\n`);
   }
   const status = [
-    `# Marathon ${run.run}`,
+    `# Staffellauf ${run.run}`,
     "",
     `Branch \`${run.integrationBranch}\` from \`${run.base}\` · harness ${run.harness} · ${done.length} of ${stories.length} ${stories.length === 1 ? "story" : "stories"} merged${open.length ? `, ${open.length} not` : ""}.`,
   ];
@@ -327,10 +327,10 @@ export function renderSummary(run: RunState, facts: SummaryFacts): string {
 // --------------------------------------------------------------------------
 // The pull request
 // --------------------------------------------------------------------------
-/** `Marathon <run>: <n> stories` – n counts the merged ones. */
+/** `Staffellauf <run>: <n> stories` – n counts the merged ones. */
 export function prTitle(run: Pick<RunState, "run" | "stories">): string {
   const n = Object.values(run.stories).filter((s) => s.phase === "done").length;
-  return `Marathon ${run.run}: ${n} ${n === 1 ? "story" : "stories"}`;
+  return `Staffellauf ${run.run}: ${n} ${n === 1 ? "story" : "stories"}`;
 }
 
 /** The body of the pull request: the whole text, or – above `max` – the part up to a line boundary, with a note where the rest is. */

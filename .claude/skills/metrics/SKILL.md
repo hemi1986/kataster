@@ -122,7 +122,7 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --since 2026-11-01 -
 and were green on their own, with how often and when last. `verify.ts` appends them to
 `docs/stories/metrics/flaky.jsonl` – committed and kept local like the metrics files.
 
-### Runs of `kataster run`
+### Runs of `kataster staffellauf`
 
 The orchestrator sets no marker and reads no transcript: it knows the model, session, time, wait and tokens of every
 step, so it writes the story's file itself with the books of the merge (`ST-NNN: done`, on the integration branch).
@@ -131,7 +131,7 @@ always 0) and `reviews`, the file has `steps`: every step of the run, the gates 
 rate limit, a usage limit or a provider outage was waited out. Files without `steps` stay valid. The report shows a
 story's steps in a table and, in the overview, cost, tokens and time per kind of step (build, fix, each reviewer, gates,
 merge) with their share, the stories without a fix round and the wait on its own line. An entry without a model counts
-the harness's own cost figure. A person exports the sessions of a run with `kataster run export <run> --out <dir>` (not
+the harness's own cost figure. A person exports the sessions of a run with `kataster staffellauf export <run> --out <dir>` (not
 from inside a session).
 
 ## Where the data comes from

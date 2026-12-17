@@ -328,7 +328,7 @@ try {
       }
       const orchestrated = runningOrchestratorRun();
       if (orchestrated) {
-        throw new m.MarathonError(`The orchestrator run ${orchestrated} is running (\`kataster run\`) – end it first: \`kataster run status\`.`);
+        throw new m.MarathonError(`The orchestrator run ${orchestrated} is running (\`kataster staffellauf\`) – end it first: \`kataster staffellauf status\`.`);
       }
       const base = args.values.get("--base") ?? m.defaultBranch();
       if (gitRaw(d.ROOT, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]) === null) throw new m.MarathonError(`The base '${base}' does not exist in this checkout.`);

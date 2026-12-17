@@ -73,7 +73,7 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   derives its dependencies, `hasScenarios` says its scenarios need tests, and it is always the full lane. `checkFeature`
   decides the rules: always errors, pending ones (warnings while every story is `draft`/`review`) and a closed feature that
   is only checked for late stories; where the file is missing there is a warning at most (D8). A builder of the manual mode and
-  the worker never edit the spec (D10); the builder of `kataster run` may write the change in a commit of its own, which the
+  the worker never edit the spec (D10); the builder of `kataster staffellauf` may write the change in a commit of its own, which the
   orchestrator sets aside for the user (*Proposals*). `interactions.ts` (rules in `lib/interactions.ts`) proposes candidates from the model, read-only – its
   directory is pre-approved. Plan: `docs/plans/feature-spec.md`.
 - **Honest aggregates:** `status: target` (default when missing), `as-is` with evidence, or `unresolved` with an
@@ -166,12 +166,12 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   that story (files from before 2026-12-06 keep the old rule, the report says so). The worker's first action is
   `mark ST-NNN kontext start`; `marathon-state.ts` marks `orchestration` for the calling session from `claim` to `result`,
   `escalate` or `release` (`callerMarker`), so a story's number holds its orchestrator work and nothing else.
-- **Orchestrator metrics:** `kataster run` sets no marker and reads no transcript. `orchestrator/metrics.ts` builds the
+- **Orchestrator metrics:** `kataster staffellauf` sets no marker and reads no transcript. `orchestrator/metrics.ts` builds the
   entries (model steps, key `<run>|<n>`) and `steps` (`RunStep`, every step) of a story from `story.steps` and `merge.ts`
   writes them in `books()` – the commit `ST-NNN: done`, never the story branch; an ignored file goes to the main checkout
   like the flaky log. Every part skips what is there (`run|n`, review `agent|at`), so a resumed run writes nothing twice.
   `lib/` imports nothing from `orchestrator/`: the shared shapes and rules (`RunStep`, `stepKind`, `withoutFixRound`) live
-  in `lib/metrics.ts`. `kataster run export` is the one reader of the run's sessions and calls `export-run.ts` per session.
+  in `lib/metrics.ts`. `kataster staffellauf export` is the one reader of the run's sessions and calls `export-run.ts` per session.
 - **`touches`:** a story's planned paths (`touchesProblems`, `lib/discovery.ts`): errors for a malformed entry, warnings
   only while the story is written (a missing field and `touches: []` are the same). Planning – no review holds a story to it.
 - **Parallel stories:** `pickNext` (`orchestrator/scheduler.ts`) is the one place that chooses which story starts while
@@ -182,7 +182,7 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   for the gates (`gates.exclusive`), always in that order, re-reading story, halt and abort after the wait. A usage limit is
   one `UsageGate` for all steps. The story setup is `prepareWorktreeAsync`; the blocking `prepareWorktree` stays for the
   integration worktree, `resume` and `answers`. A halt ends the others' steps, never their calls. Plan: `docs/plans/deterministic-orchestrator.md`, T16.
-- **Proposals:** what a builder of `kataster run` changes that is not its to change – `isProtected` paths and the story files
+- **Proposals:** what a builder of `kataster staffellauf` changes that is not its to change – `isProtected` paths and the story files
   of other stories (`isProposed`, `orchestrator/proposals.ts`) – is taken off the branch before the gates: `setAside` runs in
   `verifying` before `runGates`, unless a merge stands open. The order survives a crash – patch (`<run>/proposals/st-nnn-<n>.patch`),
   `story.proposals` (one entry per patch file), then the branch (`git restore --source=<merge base>`, commit `ST-NNN: set

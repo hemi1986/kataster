@@ -1,5 +1,5 @@
 /**
- * What the tests of `kataster run answers` share: typing into the questions document like a user does, and running the
+ * What the tests of `kataster staffellauf answers` share: typing into the questions document like a user does, and running the
  * command – `applyAnswers`, then the loop with a fake harness for what it returns.
  */
 import assert from "node:assert/strict";

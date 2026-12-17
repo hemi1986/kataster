@@ -74,7 +74,7 @@ describe("usage limit", { concurrency: true }, () => {
       const r = await launch(one(limits), Array.from({ length: script }, () => limit(hours)), c);
       assert.deepEqual([r.result.status, r.result.stop.reason], ["stopped", "harness-unavailable"]);
       assert.match(r.result.stop.detail, message);
-      assert.match(r.result.stop.detail, /usage limit until \d{4}-\d\d-\d\d \d\d:\d\d: .*`kataster run resume`/);
+      assert.match(r.result.stop.detail, /usage limit until \d{4}-\d\d-\d\d \d\d:\d\d: .*`kataster staffellauf resume`/);
       assert.equal(c.slept.length > 0, waits);
       assert.equal(r.adapter.calls.length, script);
       assert.equal(r.state.stories["ST-001"].phase, "implementing");

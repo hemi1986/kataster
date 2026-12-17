@@ -20,7 +20,7 @@ test("a red base ends the run as finished without a model call; after the repair
   assert.match(readFileSync(join(r.store.dir, "base-verify.log"), "utf8"), /check: ok\.txt is missing/);
   assert.ok(r.lines.some((l) => /check: ok\.txt is missing/.test(l)), "the end of the excerpt is on the terminal");
   assert.ok(r.lines.includes(`log: ${join(r.store.dir, "base-verify.log")}`));
-  assert.ok(r.lines.some((l) => l === "no story was started; fix main and start `kataster run` again"), r.lines.join("\n"));
+  assert.ok(r.lines.some((l) => l === "no story was started; fix main and start `kataster staffellauf` again"), r.lines.join("\n"));
   assert.ok(!existsSync(r.integration), "the integration worktree is gone");
   assert.ok(git(p.dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${r.branch}`]).ok, "the branch stays");
   assert.match(sh(p.dir, "show", `${r.branch}:docs/stories/ST-001-extract-helper.md`), /^status: ready$/m, "the story is still ready");
@@ -40,7 +40,7 @@ test("the command exits 1 on a red base and has started nothing", () => {
   const r = run(p, []);
   assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
   assert.match(r.stdout, /the base is red before the first story/);
-  assert.match(r.stdout, /no story was started; fix main and start `kataster run` again/);
+  assert.match(r.stdout, /no story was started; fix main and start `kataster staffellauf` again/);
   assert.match(r.stdout, /finished – integration-red/);
   assert.equal(JSON.parse(run(p, ["status", "--json"]).stdout).status, "finished");
 });

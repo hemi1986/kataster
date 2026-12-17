@@ -239,7 +239,7 @@ test("backoffMs: 1, 2, 4, 8 minutes", () => {
 // Prompt parts (5.9)
 // --------------------------------------------------------------------------
 const facts = (over = {}) => ({
-  id: "ST-001", title: "extract helper", base: "marathon/2026-12-15", rules: "RULES TEXT", contextPack: "# Context pack – ST-001\n\nPACK",
+  id: "ST-001", title: "extract helper", base: "staffellauf/2026-12-15", rules: "RULES TEXT", contextPack: "# Context pack – ST-001\n\nPACK",
   touched: ["src/a.ts", "src/b.ts"], untested: ["src/b.ts"], log: "abc123 ST-001: start", status: " M src/a.ts",
   diff: { kind: "full", text: "diff --git a/x b/x\n+line" }, ...over,
 });
@@ -271,7 +271,7 @@ test("prompt: build has task, rules, pack, files and output – and no state", (
 test("prompt: resume and answers carry the state of the branch; answers also the decisions", () => {
   const resume = implementPrompt({ kind: "resume" }, facts(), { ...OUT, full: true });
   assert.deepEqual(sections(resume), ["Task", "Rules", "Context pack", "Files", "State of the branch", "Output"]);
-  assert.match(resume, /Commits since `marathon\/2026-12-15`/);
+  assert.match(resume, /Commits since `staffellauf\/2026-12-15`/);
   assert.match(resume, /abc123 ST-001: start/);
   const answers = implementPrompt({ kind: "answers", answers: [{ id: "Q-001", question: "Which rounding?", answer: "A – round up" }] }, facts(), { ...OUT, full: true });
   assert.deepEqual(sections(answers), ["Task", "Rules", "Context pack", "Files", "State of the branch", "Answers", "Output"]);
@@ -312,7 +312,7 @@ test("prompt: without a session every order gets the full prompt, state and deta
 
 test("prompt: a review has task, rules, pack, state, diff and output; a re-review adds the earlier findings and the builder's say", () => {
   const first = reviewPrompt("code-reviewer", facts({ rules: "REVIEW RULES" }), { harness: "claude", schema: REVIEW_SCHEMA, previous: [] });
-  assert.deepEqual(sections(first), ["Task", "Rules", "Context pack", "State of the branch", "Diff against marathon/2026-12-15", "Output"]);
+  assert.deepEqual(sections(first), ["Task", "Rules", "Context pack", "State of the branch", "Diff against staffellauf/2026-12-15", "Output"]);
   assert.match(first, /Review story ST-001 – extract helper as the code reviewer/);
   assert.match(first, /```diff\ndiff --git a\/x b\/x\n\+line\n```/);
 
@@ -321,7 +321,7 @@ test("prompt: a review has task, rules, pack, state, diff and output; a re-revie
     { finding: FINDING({ id: "CR-2", severity: "blocker" }), says: null },
   ];
   const again = reviewPrompt("acceptance-tester", facts(), { harness: "claude", schema: REVIEW_SCHEMA, previous });
-  assert.deepEqual(sections(again), ["Task", "Rules", "Context pack", "State of the branch", "Diff against marathon/2026-12-15", "Earlier findings", "Output"]);
+  assert.deepEqual(sections(again), ["Task", "Rules", "Context pack", "State of the branch", "Diff against staffellauf/2026-12-15", "Earlier findings", "Output"]);
   assert.match(again, /Re-review story ST-001/);
   assert.match(again, /The builder says: fixed – renamed/);
   assert.match(again, /The builder says: nothing \(not reported\)/);

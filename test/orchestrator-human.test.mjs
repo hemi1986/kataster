@@ -99,7 +99,7 @@ test("renderPlan: the whole document, once", () => {
   assert.deepEqual(renderPlan(r, { probe: p, only: null, limits }), [
     "# Run plan",
     "",
-    "Rehearsal of `kataster run`. The order holds only if each story ends done.",
+    "Rehearsal of `kataster staffellauf`. The order holds only if each story ends done.",
     "",
     "## Stories in order",
     "",
@@ -163,7 +163,7 @@ const checkout = () => {
   return p;
 };
 
-test("kataster run --dry-run --markdown: stdout is only the document, no file changes, the marker story is left out", () => {
+test("kataster staffellauf --dry-run --markdown: stdout is only the document, no file changes, the marker story is left out", () => {
   const p = checkout();
   const status = sh(p.dir, "status", "--porcelain");
   const head = sh(p.dir, "rev-parse", "HEAD");
@@ -180,14 +180,14 @@ test("kataster run --dry-run --markdown: stdout is only the document, no file ch
   assert.ok(!existsSync(p.worktrees));
 });
 
-test("kataster run --dry-run without --markdown names the story as not built", () => {
+test("kataster staffellauf --dry-run without --markdown names the story as not built", () => {
   const r = run(checkout(), ["--dry-run"]);
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
   assert.doesNotMatch(r.stdout, /# Run plan/);
   assert.match(r.stdout, /Not built by this run:\n {2}ST-001 {2}needs a person: Check it on two devices\n {2}ST-002 {2}waits for ST-001 \(needs a person\)/);
 });
 
-test("kataster run --markdown without --dry-run is wrong use, exit 2, nothing on stdout", () => {
+test("kataster staffellauf --markdown without --dry-run is wrong use, exit 2, nothing on stdout", () => {
   const p = checkout();
   for (const args of [["--markdown"], ["--check", "--markdown"]]) {
     const r = run(p, args);
@@ -197,7 +197,7 @@ test("kataster run --markdown without --dry-run is wrong use, exit 2, nothing on
   }
 });
 
-test("kataster run --dry-run --markdown: an error before the plan writes nothing to stdout", () => {
+test("kataster staffellauf --dry-run --markdown: an error before the plan writes nothing to stdout", () => {
   const p = checkout();
   write(p.dir, ".claude/state/marathon.json", JSON.stringify({ run: "2026-12-01", status: "running" }));
   const r = run(p, ["--dry-run", "--markdown"]);

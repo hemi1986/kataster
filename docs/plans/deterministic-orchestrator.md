@@ -1854,6 +1854,8 @@ way and `resume`, a runner that throws, a usage limit at one of four runners · 
 
 ### T16b – One name: `kataster staffellauf`
 
+**Built (2026-12-17).**
+
 **Goal:** the unattended run has one name, *Staffellauf* (German for relay race: every story hands the baton to the next). It replaces
 `kataster run` now and the name *marathon* for building stories with T18.
 

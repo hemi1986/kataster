@@ -1,5 +1,5 @@
 /**
- * `kataster run resume` and `kataster run retry` (plan T13): make a run ready so that the loop (`drive`) can go on with
+ * `kataster staffellauf resume` and `kataster staffellauf retry` (plan T13): make a run ready so that the loop (`drive`) can go on with
  * it, and what `answers.ts` shares with them – whether the run's branch is merged, the integration worktree, the budget.
  *
  *   resume   a run that is `stopped`, or `running` with a dead driver. The worktrees are brought back to what the state
@@ -275,7 +275,7 @@ function closed(opts: ResumeOptions, warnings: string[]): string | null {
   const merged = isMerged(opts.root, opts.run, opts.profile, warnings);
   if (!merged.ok) return merged.detail;
   return merged.merged
-    ? `the integration branch ${opts.run.integrationBranch} of run ${opts.run.run} is merged or gone – nothing is changed; start a new run with \`kataster run\``
+    ? `the integration branch ${opts.run.integrationBranch} of run ${opts.run.run} is merged or gone – nothing is changed; start a new run with \`kataster staffellauf\``
     : null;
 }
 
@@ -287,13 +287,13 @@ const working = (run: RunState): StoryRun[] => Object.values(run.stories).filter
 export function resumeRun(opts: ResumeOptions): Resumed {
   const { root, run, now } = opts;
   const warnings: string[] = [];
-  if (run.status === "finished") return fail(`run ${run.run} is finished – \`kataster run answers ${run.run}\` or \`kataster run retry ST-NNN\` continue blocked stories, \`kataster run\` starts a new run`);
+  if (run.status === "finished") return fail(`run ${run.run} is finished – \`kataster staffellauf answers ${run.run}\` or \`kataster staffellauf retry ST-NNN\` continue blocked stories, \`kataster staffellauf\` starts a new run`);
   const merged = closed(opts, warnings);
   if (merged) return fail(merged);
   const under = working(run);
   const budget = opts.budgetUsd ?? run.limits.budgetUsd;
   if (under.length) {
-    const refused = budgetRefusal(run, budget, `kataster run resume ${run.run}`, "nothing is changed");
+    const refused = budgetRefusal(run, budget, `kataster staffellauf resume ${run.run}`, "nothing is changed");
     if (refused) return fail(refused);
   }
   for (const story of under) {
@@ -356,7 +356,7 @@ function closeQuestions(opts: ResumeOptions, store: Store, state: RunState, id: 
   const at = opts.now().toISOString();
   store.updateQuestions((s) => ({
     ...s,
-    questions: s.questions.map((q) => (q.story === id && q.source === "orchestrator" && q.appliedAt === null ? { ...q, answer: "kataster run retry", appliedAt: at } : q)),
+    questions: s.questions.map((q) => (q.story === id && q.source === "orchestrator" && q.appliedAt === null ? { ...q, answer: "kataster staffellauf retry", appliedAt: at } : q)),
   }));
   return writeQuestions(opts.root, store, state, opts.now())?.warnings ?? [];
 }
@@ -367,14 +367,14 @@ export function retryStory(opts: ResumeOptions & { story: string }): Resumed {
   const story = run.stories[id];
   if (!story || story.phase !== "blocked") return fail(`${id} is not blocked in run ${run.run}`);
   const kind = story.blocked!.kind;
-  if (kind === "question") return fail(`${id} waits for an answer: answer it and run \`kataster run answers ${run.run}\``);
+  if (kind === "question") return fail(`${id} waits for an answer: answer it and run \`kataster staffellauf answers ${run.run}\``);
   if (kind === "spec") return fail(`${id} is blocked as \`spec\`: rework it with /review-stories and start a new run`);
   const half = working(run);
-  if (half.length) return fail(`run ${run.run} is in the middle of ${half.map((s) => s.id).join(", ")} – \`kataster run resume ${run.run}\` first`);
+  if (half.length) return fail(`run ${run.run} is in the middle of ${half.map((s) => s.id).join(", ")} – \`kataster staffellauf resume ${run.run}\` first`);
   const merged = closed(opts, warnings);
   if (merged) return fail(merged);
   const budget = opts.budgetUsd ?? run.limits.budgetUsd;
-  const refused = budgetRefusal(run, budget, `kataster run retry ${id}`, "nothing is changed");
+  const refused = budgetRefusal(run, budget, `kataster staffellauf retry ${id}`, "nothing is changed");
   if (refused) return fail(refused);
   const lost = lostBranch(root, story);
   if (lost) return fail(lost);

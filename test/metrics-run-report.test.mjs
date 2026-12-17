@@ -88,7 +88,7 @@ test("report: cost, tokens and time per kind of step with their share, the stori
   assert.equal(kind("merge").sum.agentMs, 60_000);
 
   const text = report(dir, []);
-  assert.match(text, /## Steps of `kataster run`/);
+  assert.match(text, /## Steps of `kataster staffellauf`/);
   assert.match(text, /2 stories, 1 of them without a fix round \(50%\)/);
   assert.match(text, /\| build\s+\|\s+2 \|\s+\$1\.75 \|\s+37% \|/);
   assert.match(text, /\| code-reviewer\s+\|\s+1 \|\s+\$2\.00 \|\s+42% \|/);
@@ -112,7 +112,7 @@ test("report: without an orchestrator run there is no section for it", () => {
   write(dir, "docs/stories/ST-003-x.md", "---\nid: ST-003\ntitle: Old\ntype: chore\npriority: should\nstatus: done\n---\n\n## Acceptance Criteria\n- [x] one\n");
   write(dir, "docs/stories/metrics/ST-003.json", file("ST-003", { entries: [{ ...entry("ST-003", 1, "implementierung", "m1", { input: 1000 }, 1000), key: "old|1" }] }));
   assert.equal(JSON.parse(report(dir, ["--json"])).runs, null);
-  assert.doesNotMatch(report(dir, []), /kataster run/);
+  assert.doesNotMatch(report(dir, []), /kataster staffellauf/);
 });
 
 test("report: an entry without a model whose harness cost is 0 for tokens that were used has no price, never $0", () => {

@@ -173,14 +173,14 @@ test("createIntegration: cut from origin/main after a fetch, outside the reposit
   const before = snapshot(p.dir);
   const r = integration(p);
   assert.equal(r.run, DAY);
-  assert.equal(r.branch, `marathon/${DAY}`);
+  assert.equal(r.branch, `staffellauf/${DAY}`);
   assert.equal(r.base, "origin/main");
   assert.equal(r.baseCommit, pushed);
   assert.deepEqual(r.warnings, []);
   assert.equal(r.worktree, join(p.scratch, ".shop-worktrees", DAY, "integration"));
   assert.equal(run(r.worktree, "rev-parse", "HEAD"), pushed);
-  assert.equal(run(r.worktree, "rev-parse", "--abbrev-ref", "HEAD"), `marathon/${DAY}`);
-  assert.equal(git(p.dir, ["config", "branch.marathon/2026-12-15.merge"]).ok, false, "the branch does not track origin/main");
+  assert.equal(run(r.worktree, "rev-parse", "--abbrev-ref", "HEAD"), `staffellauf/${DAY}`);
+  assert.equal(git(p.dir, ["config", "branch.staffellauf/2026-12-15.merge"]).ok, false, "the branch does not track origin/main");
   assert.deepEqual(snapshot(p.dir), { ...before }, "branch, index, files and stash of the main checkout are as they were");
 });
 
@@ -191,9 +191,32 @@ test("createIntegration: a second run on the same day is `-2`, a run without ori
   assert.equal(first.baseCommit, run(p.dir, "rev-parse", "main"));
   const second = integration(p);
   assert.equal(second.run, `${DAY}-2`);
-  assert.equal(second.branch, `marathon/${DAY}-2`);
+  assert.equal(second.branch, `staffellauf/${DAY}-2`);
   assert.equal(second.worktree, join(p.scratch, ".shop-worktrees", `${DAY}-2`, "integration"));
   assert.equal(integration(p).run, `${DAY}-3`);
+});
+
+test("createIntegration: a run name taken on the old prefix is taken – the new run is `<day>-2` on `staffellauf/<day>-2`", () => {
+  const p = project();
+  run(p.dir, "branch", `marathon/${DAY}`, "main");
+  const r = integration(p);
+  assert.equal(r.run, `${DAY}-2`);
+  assert.equal(r.branch, `staffellauf/${DAY}-2`);
+  assert.equal(r.worktree, join(p.scratch, ".shop-worktrees", `${DAY}-2`, "integration"));
+});
+
+test("createIntegration: the old prefix counts on origin and by its worktree directory as well", () => {
+  const p = project();
+  // only on origin: pushed from a branch that is deleted locally again
+  run(p.dir, "branch", `marathon/${DAY}`, "main");
+  run(p.dir, "push", "-q", "origin", `marathon/${DAY}`);
+  run(p.dir, "branch", "-q", "-D", `marathon/${DAY}`);
+  assert.equal(integration(p).run, `${DAY}-2`);
+  // only a worktree directory of a run whose branch is gone
+  mkdirSync(join(p.scratch, ".shop-worktrees", `${DAY}-3`), { recursive: true });
+  const r = integration(p);
+  assert.equal(r.run, `${DAY}-4`);
+  assert.equal(r.branch, `staffellauf/${DAY}-4`);
 });
 
 test("createIntegration: an unreachable origin falls back to the last fetched state, with a warning", () => {

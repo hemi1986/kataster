@@ -34,6 +34,6 @@ test("a merged branch with nothing to continue records nothing and starts no run
   type(p, "Q-001", "ok");
   const a = await answers(p, r);
   assert.equal(a.applied.go, null);
-  assert.match(lineOf(a, "Q-001"), /not recorded: marathon\/2026-12-15 is merged/);
+  assert.match(lineOf(a, "Q-001"), /not recorded: staffellauf\/2026-12-15 is merged/);
   assert.equal(storeOf(p).questions[0].appliedAt, null);
 });

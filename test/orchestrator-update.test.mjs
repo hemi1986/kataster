@@ -97,7 +97,7 @@ test("a merge that fails for another reason is aborted and is `failed`, not a co
     writeFileSync(join(w.worktree, `src/new-${w.id}.ts`), "an untracked file in the way\n");
     const out = updateBranch(ctx(w, { mergedIn }));
     assert.equal(out?.kind, "failed", JSON.stringify(out));
-    assert.match(out.detail, /git (merge|rebase) marathon\//);
+    assert.match(out.detail, /git (merge|rebase) staffellauf\//);
     assert.equal(standing(w), false);
     assert.equal(rebasing(w), false);
     assert.equal(sh(w.worktree, "log", "-1", "--format=%s"), `${w.id}: own`, "the branch is as it was");

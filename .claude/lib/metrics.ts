@@ -418,7 +418,7 @@ export interface ReviewRecord {
 }
 
 /**
- * One step of an orchestrator run (`kataster run`), as the run's state holds it plus the run's name – model steps, the
+ * One step of an orchestrator run (`kataster staffellauf`), as the run's state holds it plus the run's name – model steps, the
  * gates and the merge alike. Written with the books of a merged story; the model steps are also `entries`
  * (`orchestrator/metrics.ts`), key `<run>|<n>` in both. `lib/` knows nothing of the orchestrator: this is the shape, not its type.
  */
@@ -460,7 +460,7 @@ export interface MetricsFile {
   entries: Entry[];
   /** Reviews of the story, oldest first. Missing in files written before reviews were recorded. */
   reviews?: ReviewRecord[];
-  /** The steps of the orchestrator's runs, in the order they were written. Missing in files written before `kataster run` recorded them. */
+  /** The steps of the orchestrator's runs, in the order they were written. Missing in files written before `kataster staffellauf` recorded them. */
   steps?: RunStep[];
 }
 

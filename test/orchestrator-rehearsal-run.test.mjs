@@ -75,7 +75,7 @@ test("probe rehearsal: a checkout the probe cannot read is an error with the rea
 // --------------------------------------------------------------------------
 // The command
 // --------------------------------------------------------------------------
-test("kataster run --dry-run: the whole chain, what it leaves, the open questions – exit 0, and nothing is created", () => {
+test("kataster staffellauf --dry-run: the whole chain, what it leaves, the open questions – exit 0, and nothing is created", () => {
   const p = project({ stories: [] });
   write(p.dir, "docs/domain/events.yaml", EVENTS);
   add(p, "ST-001", "first-step", { body: "See HS-1." });
@@ -101,14 +101,14 @@ test("kataster run --dry-run: the whole chain, what it leaves, the open question
   assert.match(r.stdout, /The order is the serial one: with --parallel/);
   assert.match(r.stdout, /The base is not verified by --dry-run/);
 
-  assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "", "no branch");
+  assert.equal(sh(p.dir, "branch", "--list", "staffellauf/*"), "", "no branch");
   assert.ok(!existsSync(p.worktrees) && !existsSync(join(p.scratch, ".shop-worktrees")), "no worktree");
   assert.ok(!existsSync(join(p.dir, ".claude", "state", "orchestrator")), "no run state");
   assert.equal(sh(p.dir, "status", "--porcelain"), status, "no file changed");
   assert.deepEqual({ head: sh(p.dir, "rev-parse", "HEAD"), index: sh(p.dir, "ls-files", "-s"), refs: sh(p.dir, "for-each-ref") }, before, "HEAD, index and refs are as they were");
 });
 
-test("kataster run --dry-run --max-stories and --stories play the run's own limits", () => {
+test("kataster staffellauf --dry-run --max-stories and --stories play the run's own limits", () => {
   const p = project({ stories: [["ST-001", "story-one", {}], ["ST-002", "story-two", {}], ["ST-003", "story-three", {}]] });
   const limited = run(p, ["--dry-run", "--max-stories", "2"]);
   assert.equal(limited.status, 0, `${limited.stdout}${limited.stderr}`);
@@ -126,10 +126,10 @@ test("kataster run --dry-run --max-stories and --stories play the run's own limi
   const budget = run(p, ["--dry-run", "--budget-usd", "3"]);
   assert.match(budget.stdout, /The budget \(\$3\) cannot be predicted/);
   assert.match(budget.stdout, /3\. ST-003/, "a budget does not shorten the order");
-  assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "");
+  assert.equal(sh(p.dir, "branch", "--list", "staffellauf/*"), "");
 });
 
-test("kataster run --dry-run without a ready story says so", () => {
+test("kataster staffellauf --dry-run without a ready story says so", () => {
   const p = project({ stories: [] });
   const r = run(p, ["--dry-run"]);
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);

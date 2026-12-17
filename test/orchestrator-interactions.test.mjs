@@ -171,7 +171,7 @@ test("siblingsPart: 25 entries are 20 lines and '… 5 more'", () => {
 });
 
 const facts = (over = {}) => ({
-  id: "ST-044", title: "pay", base: "marathon/2026-12-16", rules: "RULES TEXT", contextPack: "# Context pack – ST-044\n\nPACK",
+  id: "ST-044", title: "pay", base: "staffellauf/2026-12-16", rules: "RULES TEXT", contextPack: "# Context pack – ST-044\n\nPACK",
   touched: ["src/a.ts"], untested: [], log: "abc ST-044: start", status: "", fromSiblings: [], diff: { kind: "full", text: "diff --git a/x b/x\n+line" }, ...over,
 });
 const headings = (prompt) => prompt.split("\n").filter((l) => /^## /.test(l));

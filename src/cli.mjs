@@ -25,11 +25,12 @@ Usage:
   kataster export-run --session <id|file> --out <file>
                            Write one agent session (Claude Code or OpenCode) as a redacted JSON file;
                            \`kataster export-run --help\` lists its options
-  kataster run [--stories ST-001,…] [--no-push]
+  kataster staffellauf [--stories ST-001,…] [--no-push]
                            Build the ready stories without an agent steering: a program starts a headless
                            session per step, checks its JSON, runs the gates and merges (OpenCode or Claude Code);
-                           \`kataster run --check|--dry-run|status\`, \`kataster run --help\`
-  kataster run answers [<run>]
+                           \`kataster staffellauf --check|--dry-run|status\`, \`kataster staffellauf --help\`;
+                           \`kataster run\` is an alias (same behaviour)
+  kataster staffellauf answers [<run>]
                            Apply what you typed into .kataster/questions-<run>.md and go on
   kataster doctor [dir]    Check the installation
   kataster --version
@@ -323,7 +324,7 @@ function exportRun(args) {
 }
 
 /**
- * `kataster run …` – delegates to the installed orchestrator with the arguments as they are. It runs the installed
+ * `kataster staffellauf …` (alias: `kataster run …`) – delegates to the installed orchestrator with the arguments as they are. It runs the installed
  * copy for the same reason as the exporter (Node does not strip types below `node_modules`), in the repository that
  * holds it: the run works on that checkout. It is the one command that commits and merges for the user, so it is
  * neither in `ALLOW` nor started from inside a harness session (the script refuses that itself).
@@ -335,7 +336,7 @@ function runOrchestrator(args) {
   }
   // Not `spawnSync`: Ctrl+C reaches this process too, and by default it would die and hand the terminal back while the
   // run goes on. The orchestrator counts the signals; this process waits for it. SIGTERM is passed on.
-  // The child works in the repository; `KATASTER_CALLER_CWD` is where the user stands, for a relative path (`run export --out`).
+  // The child works in the repository; `KATASTER_CALLER_CWD` is where the user stands, for a relative path (`staffellauf export --out`).
   const child = spawn(process.execPath, [join(root, RUN), ...args], { cwd: root, stdio: "inherit", env: { ...process.env, KATASTER_CALLER_CWD: process.cwd() } });
   const wait = () => {};
   const forward = () => child.kill("SIGTERM");
@@ -769,8 +770,8 @@ function doctor(options) {
 export async function main(argv) {
   // The exporter parses its own arguments (`--session <id>` is no option of the installer).
   if (argv[0] === "export-run") return exportRun(argv.slice(1));
-  // `run` parses its own arguments (`--stories` and `--check` are no installer options).
-  if (argv[0] === "run") return runOrchestrator(argv.slice(1));
+  // `staffellauf` (alias `run`, from 0.15.0) parses its own arguments (`--stories` and `--check` are no installer options).
+  if (argv[0] === "staffellauf" || argv[0] === "run") return runOrchestrator(argv.slice(1));
   // `q` parses its own arguments (`--status` and `--find` are no installer options).
   if (argv[0] === "q") return query(argv.slice(1));
   const options = parse(argv);

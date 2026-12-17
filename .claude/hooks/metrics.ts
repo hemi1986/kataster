@@ -18,7 +18,7 @@
  * The PreToolUse path imports only the quote-aware command splitter, so it stays fast and works before
  * `npm install --prefix .claude`.
  *
- * Does nothing in a step of `kataster run` (`KATASTER_ORCHESTRATED=1`): the orchestrator marks the phases and collects
+ * Does nothing in a step of `kataster staffellauf` (`KATASTER_ORCHESTRATED=1`): the orchestrator marks the phases and collects
  * the usage itself, so no call is rewritten and no session is finalised here.
  */
 import { readFileSync } from "node:fs";
@@ -28,7 +28,7 @@ import { callerOf } from "../lib/lease.ts";
 import { ruleLostByRewrite } from "../lib/permission-rules.ts";
 import { segments } from "../lib/shell.ts";
 
-// A step of `kataster run`: the orchestrator sets the markers and collects the usage (T14).
+// A step of `kataster staffellauf`: the orchestrator sets the markers and collects the usage (T14).
 if (process.env.KATASTER_ORCHESTRATED === "1") process.exit(0);
 
 let data: Record<string, any>;

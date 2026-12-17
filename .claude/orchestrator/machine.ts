@@ -27,9 +27,9 @@ export type StoryEvent =
   | { type: "accepted" }
   /** The user sends a blocked story back to planning: it stays blocked, as `spec`. */
   | { type: "replanned"; detail: string }
-  /** `kataster run resume`: a story under way is taken up again where it is. */
+  /** `kataster staffellauf resume`: a story under way is taken up again where it is. */
   | { type: "resumed" }
-  /** `kataster run retry`: a blocked story is tried again without an answer. */
+  /** `kataster staffellauf retry`: a blocked story is tried again without an answer. */
   | { type: "retry" };
 
 /** The blocks in which a review or a round limit stopped the story – an answer there is one more round, not a new start. */

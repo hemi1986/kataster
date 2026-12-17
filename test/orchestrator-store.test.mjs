@@ -21,7 +21,7 @@ const scratch = (name) => mkdtempSync(join(tmpdir(), `kataster-orch-${name}-`));
 const limits = (o = {}) => ({ ...structuredClone(DEFAULT_ORCHESTRATOR_CONFIG.limits), ...o });
 const candidate = (o = {}) => ({ id: "ST-001", title: "Place an order", type: "domain", status: "ready", lane: "full", aggregate: "AGG-ORDER", touches: ["src/orders/**"], openDeps: [], ...o });
 const runState = (o = {}) => ({
-  version: 1, run: "2026-12-15", integrationBranch: "marathon/2026-12-15", integrationWorktree: "/w/integration", base: "main", baseCommit: "abc123",
+  version: 1, run: "2026-12-15", integrationBranch: "staffellauf/2026-12-15", integrationWorktree: "/w/integration", base: "main", baseCommit: "abc123",
   harness: "opencode", parallel: 1, limits: limits(), status: "running", startedAt: NOW, only: null, stories: {}, consecutiveBlocked: 0, stop: null, pr: null, ...o,
 });
 
@@ -448,7 +448,7 @@ test("marathon.ts re-exports the lock and the write; the marathon's error stays"
   try {
     assert.throws(() => marathon.withStateLock(path, () => 1, { waitMs: 50 }), (err) => err instanceof marathon.MarathonError && /is locked by another writer[\s\S]*no marathon-state\.ts is running/.test(err.message));
     assert.throws(() => stateFile.withStateLock(path, () => 1, { waitMs: 50 }), (err) => err instanceof stateFile.StateLockError && !(err instanceof marathon.MarathonError) && /no the script that writes it is running/.test(err.message));
-    assert.throws(() => stateFile.withStateLock(path, () => 1, { waitMs: 50, owner: "kataster run" }), /no kataster run is running/);
+    assert.throws(() => stateFile.withStateLock(path, () => 1, { waitMs: 50, owner: "kataster staffellauf" }), /no kataster staffellauf is running/);
   } finally {
     release();
   }

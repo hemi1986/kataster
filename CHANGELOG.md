@@ -4,6 +4,21 @@
 
 Over 0.15.0.
 
+**One name: `kataster staffellauf`.** *Staffellauf* is German for relay race – every story hands the baton to the next. The
+unattended run, which shipped as `kataster run`, has this name from now on; `kataster run` stays as an alias with the same
+behaviour and exit codes, without a warning.
+
+- `kataster staffellauf` takes everything `kataster run` took (`--dry-run`, `status`, `answers`, `resume`, `retry`, `export`, …).
+  Usage, terminal output, summary, questions document, pull request, hook messages, agents, skills, `README.md`, `guide/`,
+  `templates/` and `AGENTS.md` name only the new command. The summary and the pull request title read *Staffellauf <run>*.
+- A new run works on the branch `staffellauf/<date>` (`runName` takes a prefix; `/marathon` keeps `marathon/<date>`). A run name
+  is taken when `staffellauf/<run>` or `marathon/<run>` exists, locally or on `origin`, or when its worktree directory does, so
+  a run from before the upgrade and a new one on the same day never share a run ID, its state or its questions document.
+- A run that was started before the upgrade goes on under its old branch: it resumes, finishes and pushes `marathon/<date>`.
+  The finish pushes `staffellauf/` and `marathon/` branches and no others.
+- Not renamed: `.claude/orchestrator/`, the key `orchestrator` in `project.json`, the export format `kataster.run`,
+  `kataster export-run`, `/marathon` and `/adopt --marathon`.
+
 **Changes that are yours to make, multi-line criteria and an honest end of a run.** Field report of a real run: a story
 lost a fix round to a glossary change, one to the `criteria` gate and one to a review, and the run ended `nothing-left` with exit 0.
 
