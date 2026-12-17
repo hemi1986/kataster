@@ -4,6 +4,24 @@
 
 Over 0.15.0.
 
+**Parallel stories (T16 of `docs/plans/deterministic-orchestrator.md`).**
+
+- `kataster run --parallel n` (1 to 4, over `orchestrator.maxParallel`, default 1) builds up to n stories at the same
+  time. A story holds conflict keys from its start until it is `done` or `blocked`: its aggregate and every path of its
+  `touches`. Stories whose keys overlap never run together; a story without `touches` (missing, or the template's
+  `touches: []`) and a `tech-task` hold `*` and run alone. A story that waits for that may be passed by later ones, at most
+  n times. The scheduler (`scheduler.ts`, pure) chooses; with n = 1 and in `--dry-run` it chooses as before.
+- Merges go one after the other, the second after a rebase and a gate run of its own; the gates too with
+  `orchestrator.gates.exclusive` (the default). A story's setup (`npm install`) is an asynchronous process, so the others
+  go on while it runs. Every story has a slot, `KATASTER_SLOT`, 0 to n-1, for ports and databases of its own.
+- A usage limit holds up the whole run: one reset time for all, no model step and no story starts before it, gates and
+  merges go on, one line in the terminal. A halt (a harness that cannot be used, Ctrl+C) lets every runner end its step in
+  hand and start none; `resume` takes up every story under way in its slot.
+- Files a story changed outside its `touches` are a note on the story and in the summary under *Other notes*; nothing
+  stops for them.
+- Fixes: the metrics report no longer shows `$0` for an entry without a model whose harness cost is 0 although tokens were
+  used – it has no price. `touches: []` is the same as a missing field for the linter.
+
 **Metrics and `touches` (T14, T15 of `docs/plans/deterministic-orchestrator.md`).**
 
 - `kataster run` writes the metrics of a story itself, from the steps its state holds – no markers, no transcript. With

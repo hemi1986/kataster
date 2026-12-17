@@ -1,6 +1,7 @@
 /**
- * The merge queue (plan 5.8, T08): one story in `merging` goes onto the integration branch. Serial for now – the
- * driver runs one story at a time, so there is no mutex yet.
+ * The merge queue (plan 5.8, T08): one story in `merging` goes onto the integration branch. One at a time: with several
+ * stories under way (T16) the driver calls `mergeStory` under the merge lock (`withLocks` in `driver.ts`), and under the
+ * gates lock as well when `gates.exclusive` is set – the gates of step 2 run inside it. Nothing in here knows about that.
  *
  *   1. update    the story branch takes in the integration branch (rebase; a merge when `mergedIn`, E18)
  *   2. gates     the five gates once more, on the updated branch; gate 5 reuses the orchestrator's own green
