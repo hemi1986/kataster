@@ -150,6 +150,8 @@ export interface Limits {
   stepTimeoutMinutes: number;
   gateTimeoutMinutes: number;
   rateLimitWaitMinutes: number;
+  /** The longest wait for a usage limit whose reset time is known. 0 = never wait for one. */
+  usageLimitWaitMinutes: number;
 }
 
 /** A story the backlog can hand out, in backlog order (`readyInOrder`), as `probe.ts backlog` prints it. */
@@ -363,6 +365,8 @@ export interface StepRecord {
   model: string | null;
   startedAt: string;
   ms: number;
+  /** What of `ms` was waiting for a rate limit, a usage limit or a provider; absent when nothing was. */
+  waitedMs?: number;
   usage: StepUsage | null;
   /** e.g. `ready`, `fix`, `red: test`, `invalid-output` */
   result: string;

@@ -30,6 +30,7 @@ export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
     maxStories: 6, maxFixRounds: 3, maxFailures: 3, gateFoundation: true,
     budgetUsd: null, budgetTokens: null,
     stepTimeoutMinutes: 60, gateTimeoutMinutes: 20, rateLimitWaitMinutes: 60,
+    usageLimitWaitMinutes: 330,
   },
   steps: {
     implement: { opencode: null, claude: null },
@@ -49,7 +50,7 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 const show = (v: unknown): string => (v === undefined ? "missing" : JSON.stringify(v));
 
-type Kind = "count0" | "count1" | "bool" | "amount|null" | "minutes";
+type Kind = "count0" | "count1" | "bool" | "amount|null" | "minutes" | "minutes0";
 /** Every field of `Limits` and what it takes. */
 const LIMIT_FIELDS: Record<keyof Limits, Kind> = {
   maxStories: "count1",
@@ -61,6 +62,7 @@ const LIMIT_FIELDS: Record<keyof Limits, Kind> = {
   stepTimeoutMinutes: "minutes",
   gateTimeoutMinutes: "minutes",
   rateLimitWaitMinutes: "minutes",
+  usageLimitWaitMinutes: "minutes0",
 };
 
 /** Why `v` does not fit `kind`, or null. */
@@ -76,6 +78,8 @@ function kindProblem(kind: Kind, v: unknown): string | null {
       return v === null || (typeof v === "number" && Number.isFinite(v) && v > 0) ? null : `must be a number > 0 or null, is ${show(v)}`;
     case "minutes":
       return typeof v === "number" && Number.isFinite(v) && v > 0 ? null : `must be a number > 0, is ${show(v)}`;
+    case "minutes0":
+      return typeof v === "number" && Number.isFinite(v) && v >= 0 ? null : `must be a number ≥ 0, is ${show(v)}`;
   }
 }
 

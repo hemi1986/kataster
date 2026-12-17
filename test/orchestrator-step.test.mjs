@@ -679,14 +679,14 @@ test("runStep: a rate limit that outlasts rateLimitWaitMinutes stops the run –
   assert.equal(adapter.calls.length, 4);
 });
 
-test("runStep: a hint longer than the time left stops the run at once", async () => {
-  const s = setup({ limits: { rateLimitWaitMinutes: 5 } });
+test("runStep: with no wait for usage limits, a hint longer than the time left stops the run at once", async () => {
+  const s = setup({ limits: { rateLimitWaitMinutes: 5, usageLimitWaitMinutes: 0 } });
   const adapter = createFakeHarness([() => failure("rate-limit", "429", { retryAfterMs: 20 * 60_000 })]);
   const { deps: d, slept } = deps(s, adapter);
   const result = await runStep(d, job(s));
   assert.deepEqual(slept, []);
   assert.deepEqual([result.kind, result.reason], ["stop", "harness-unavailable"]);
-  assert.match(result.detail, /wait 20 min/);
+  assert.match(result.detail, /usage limit until .* limits\.usageLimitWaitMinutes is 0/);
 });
 
 test("runStep: a wait that is interrupted ends in `interrupted`", async () => {

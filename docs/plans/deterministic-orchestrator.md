@@ -1731,54 +1731,28 @@ doppelter Merge, kein doppelter Commit `ST-NNN: done` · `auth` mitten im Lauf �
   had asked the hook about none of them; it now asks about each. An accepted ADR cannot be judged from a path, so a `patch`
   of one passes as before.
 
-### T13b – Grenzen und Nutzungslimit
+### T13b – Usage limit, rate limit, cost
 
-**Ziel:** Ein Lauf hält seine Grenzen ein, auch bei leerem Budget, und wartet ein Nutzungslimit ab.
-**Dateien:** geändert `decide.ts`, `config.ts`, `types.ts`, `step.ts`, `driver.ts`, `main.ts`; neu eigene Testdateien.
+**Built in a shortened form (2026-12-17).**
 
-**Schritte:**
-1. Budget: Summe aus `StepRecord.usage` vor jeder neuen Story und jedem Schritt prüfen. Fehlt `costUsd`, rechnet
-   `resolvePrice`; ohne Preis gilt nur `budgetTokens`, und die Vorprüfung warnt.
-   **[Nachtrag, echter Lauf 2026-12-16]** OpenCode meldet mit einem Abo `cost: 0` bei jedem Schritt (gemessen mit 2.5.1). Ein `costUsd`
-   von 0 bei Tokens > 0 gilt deshalb wie ein fehlendes: `resolvePrice`, sonst kein Preis. Heute greift `--budget-usd` dort nie.
-2. Alle Grenzen aus `Limits` über `stopReason`.
-3. **[Nachtrag] Nutzungslimit.** Das Fünf-Stunden-Fenster eines Abos ist länger als `rateLimitWaitMinutes`; heute endet der
-   Lauf dort und wartet auf einen Menschen. Neu ist `limits.usageLimitWaitMinutes` (Zahl ≥ 0, Default 330: ein Fenster und
-   eine halbe Stunde). Eine `run.json` ohne das Feld ist gültig und bekommt beim Lesen den Default.
-   - Es gilt in `runStep` genau dort, wo heute `retryAfterMs > left` zum Stopp führt. Kürzere Wartezeiten und der
-     Backoff ohne Angabe bleiben, wie sie sind.
-   - **[Nachtrag, #106]** Nur für `rate-limit`. `unavailable` teilt sich den Warteblock, kennt aber kein Nutzungslimit: Dauert
-     der Ausfall länger als `rateLimitWaitMinutes`, stoppt der Lauf mit `harness-unavailable`.
-   - `retryAfterMs` höchstens `usageLimitWaitMinutes`: bis zur Reset-Zeit warten. Die Zeit zählt nicht auf
-     `rateLimitWaitMinutes`, nicht als Versuch und nicht auf `stepTimeoutMinutes`.
-   - Länger (etwa ein Wochenlimit) oder `0` eingestellt: Stopp mit `harness-unavailable` wie heute; das Detail nennt die
-     Reset-Zeit in Ortszeit und `kataster run resume`.
-   - Kommt direkt nach dem Warten wieder ein Nutzungslimit, ohne dass dazwischen ein Aufruf gelang: Stopp, nicht noch
-     einmal warten.
-   - Gewartet wird gegen die Uhr: in Scheiben von höchstens 60 s `now()` mit der Reset-Zeit vergleichen. Ein einzelner
-     langer Timer geht nach dem Ruhezustand des Rechners falsch.
-   - Strg+C beendet das Warten sofort, schon beim ersten Mal – es läuft ja kein Schritt, der enden könnte.
-   - Sichtbar: beim Beginn eine Zeile im Terminal („usage limit reached – waiting until 14:30"), in `log.jsonl`
-     `{ type: "usage-limit", story, step, until }`, und `run status` zeigt dieselbe Zeit aus dem letzten solchen Eintrag,
-     solange sie in der Zukunft liegt.
-   - `StepRecord` bekommt optional `waitedMs` (Summe aller Wartezeiten des Schritts), damit `ms` in Auswertungen nicht wie
-     Arbeitszeit aussieht.
-4. **[Nachtrag] Nach jedem Rate- oder Nutzungslimit richtig weitermachen.** **[Nachtrag, #106]** Das gilt nur für diese
-   beiden. Nach `unavailable` geht mit Absicht **dieselbe** Session mit `continuePrompt()` weiter, ohne Session derselbe
-   Prompt (5.6) – die zwei Wege nicht vereinheitlichen. Heute schickt `runStep` danach denselben Prompt noch
-   einmal. War der Builder schon mitten in der Arbeit (`reply.session` ist gesetzt), wüsste eine neue Session nichts von den
-   halben Änderungen im Worktree. Darum wie bei `resume` (T13, Schritt 2): neue Session und voller Prompt; `build` wird zu
-   `order: resume`, bei `gates`, `findings`, `conflict` und `answers` bleibt der Auftrag. Ein Review beginnt von vorn. Ohne
-   `reply.session` geht derselbe Prompt noch einmal hinaus.
+**Goal:** a run waits out a usage limit, goes on properly after a rate limit and counts cost the harness does not name.
 
-**[Nachtrag, T13]** Das erste Strg+C beendet heute schon die kurze Wartezeit (`drain` in `runStep`); die lange muss es
-ebenso.
+1. **Usage limit.** `limits.usageLimitWaitMinutes` (number ≥ 0, default 330, 0 = never). A `run.json` without it gets the
+   default when read. It applies to a `rate-limit` whose `retryAfterMs` is longer than what is left of
+   `rateLimitWaitMinutes`; `unavailable` is as before. The wait does not count against `rateLimitWaitMinutes`, is no
+   attempt and runs against the clock in slices of at most 60 s; the first Ctrl+C ends it. Too long, 0, or a limit that
+   is back right after the wait with no successful call in between: stop with `harness-unavailable`, the detail names the
+   reset time and `kataster run resume`. A terminal line, a `usage-limit` entry in `log.jsonl`, the time in `run status`,
+   `waitedMs` in the `StepRecord`.
+2. **After a `rate-limit`.** With `reply.session`: a new session with the full prompt, `build` becomes `resume`, other
+   orders stay, a review begins again. Without: the same prompt. `unavailable` keeps the same session.
+3. **Budget: the price only.** Where the harness reports no cost, or 0 for tokens it used, `runStep` computes it per
+   reply with `resolvePrice` and `costOf` (`lib/metrics.ts`) for the step's configured model; without a price the value
+   stays. With `budgetUsd` set, the checks warn about OpenCode steps without a price. The budget is still checked only
+   before a new story; no new flag.
 
-**Akzeptanzkriterien:** **[Nachtrag]** ein Limit mit Reset in vier Stunden mitten im Bauen: Der Lauf wartet, baut mit
-`order: resume` weiter und endet mit `done`, `fixRounds` unverändert · Reset in drei Tagen: `stopped`, Detail nennt die Zeit.
-**Tests:** jede Grenze einzeln. Nutzungslimit mit falscher Uhr und falschem `sleep`: warten, zu lang, `0`, zweimal in Folge,
-Strg+C beim Warten, Uhr springt vor, alte `run.json` ohne das Feld.
-**Abhängigkeiten:** T13.
+**Left out:** checking the budget before every step, `budgetTokens` changes.
+**Depends on:** T13.
 
 ### T14 – Metriken und Lauf-Export
 

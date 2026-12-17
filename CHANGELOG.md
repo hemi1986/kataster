@@ -4,6 +4,17 @@
 
 Over 0.15.0.
 
+**Usage limits and cost (T13b).**
+
+- `kataster run` waits for a subscription's usage limit until it resets, up to the new
+  `orchestrator.limits.usageLimitWaitMinutes` (330, `0` never waits), instead of stopping and waiting for you.
+  `run status` shows the reset time.
+- After a rate or usage limit, a step that had reached a session starts in a new one with the full prompt (a first build
+  as `resume`, a review from scratch). A provider outage still continues in the same session.
+- Where the harness reports no cost (OpenCode with a subscription says 0), it is computed from the price of the step's
+  model, so `--budget-usd` counts it. `--check` warns about OpenCode steps without a price when a budget is set.
+- Fixed: a re-review cut off by a stop lost what the builder had said about the findings.
+
 **Resume, interrupt, retry (T13 of `docs/plans/deterministic-orchestrator.md`).** A `kataster run` that was cut off or
 stopped can be taken up again, and a blocked story tried again.
 
@@ -20,7 +31,6 @@ stopped can be taken up again, and a blocked story tried again.
 - `protect-files` blocks a hand edit of any checkout's `.claude/state/orchestrator/`, so a builder in a worktree cannot
   reach the run's state in the main checkout.
 - In OpenCode, `protect-files` is now asked about every file a `patch` names; before, a `patch` was not checked at all.
-- The limits' details (budget without prices, the usage limit of a subscription) became task T13b.
 
 **A provider outage blocks no story.** When the provider was down for a few minutes, `kataster run` blocked one story after
 the other as `step-failed` and ended as `nothing-left`.
