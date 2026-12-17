@@ -812,7 +812,7 @@ stories until the reset; Ctrl+C lets every step in hand end. The default stays 1
 
 ### How a story goes through
 
-A story goes from `ready` to `done` on the integration branch `staffellauf/<date>` (a run started before 0.15.0 may be on
+A story goes from `ready` to `done` on the integration branch `staffellauf/<date>` (a run started with 0.15.0 is on
 `marathon/<date>`; it resumes and finishes as before):
 
 1. **Lane.** The story's `type` and `risk` give its lane: `fast` (`chore`/`task` with `risk: low`) has no review, `light` has the code
