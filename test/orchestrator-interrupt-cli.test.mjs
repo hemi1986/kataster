@@ -38,7 +38,7 @@ function start(scenario) {
   const prompted = async () => assert.ok(await until(() => existsSync(log) && /\/prompt"/.test(readFileSync(log, "utf8"))), `no prompt: ${out.stdout}${out.stderr}`);
   const state = () => listRuns(p.dir)[0];
   const driver = join(p.dir, ".claude/state/orchestrator/driver.json");
-  return { p, child, out, ended, ctrlC, prompted, state, driver };
+  return { p, child, out, ended, ctrlC, prompted, state, driver, log };
 }
 
 describe("Ctrl+C through the command line", { concurrency: true }, () => {
@@ -75,5 +75,14 @@ describe("Ctrl+C through the command line", { concurrency: true }, () => {
     assert.ok(await until(() => /stopping the step in hand/.test(r.out.stderr)));
     r.ctrlC();
     assert.deepEqual(await r.ended, { code: 130, signal: null }, `${r.out.stdout}${r.out.stderr}`);
+    // Every fake server logs `{ pid, grandchild }` when it starts; the first line is the preflight's and is gone long
+    // before, so look at all of them – the one of the step must be gone too.
+    const started = readFileSync(r.log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.grandchild);
+    const pids = started.flatMap((e) => [e.pid, e.grandchild]);
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const gone = await until(() => pids.every((pid) => !alive(pid)), 5_000);
+    if (!gone) for (const e of started) { try { process.kill(-e.pid, "SIGKILL"); } catch { /* gone */ } }
+    assert.ok(started.length >= 2, `expected a server for the preflight and one for the step: ${JSON.stringify(started)}`);
+    assert.ok(gone, `still running after the third Ctrl+C: ${pids.filter(alive).join(", ")}`);
   });
 });
