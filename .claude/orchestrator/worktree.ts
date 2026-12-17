@@ -9,7 +9,7 @@
  * The facts about a worktree come from a process in that worktree (`probe.ts`, E9): `probeBacklog` and `probeStory`
  * start it and parse its JSON.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { runName } from "../lib/marathon.ts";
@@ -188,12 +188,8 @@ export interface PrepareOptions {
   env?: Record<string, string>;
 }
 
-/**
- * `.claude/node_modules/yaml` and the `worktree.copy` files are copied (no symlink – `.claude/node_modules/` in
- * `.gitignore` matches a directory, a link would make the tree dirty), then `worktree.setup` runs, each command with
- * the gate timeout. A tree that is not clean afterwards – a setup that rewrote a lock file – is a failure, with the files.
- */
-export function prepareWorktree(opts: PrepareOptions): Outcome {
+/** Step 1 of `prepareWorktree`: `.claude/node_modules/yaml` and the `worktree.copy` files go into the worktree. */
+function copyInto(opts: PrepareOptions): Outcome {
   const { root, worktree, config } = opts;
   const yaml = join(root, YAML_DIR);
   if (!existsSync(yaml)) return fail(`${yaml} is missing – run \`npm install --prefix .claude\``);
@@ -208,6 +204,33 @@ export function prepareWorktree(opts: PrepareOptions): Outcome {
   } catch (error) {
     return fail(`copying into ${worktree}: ${error instanceof Error ? error.message : String(error)}`);
   }
+  return { ok: true };
+}
+
+/** What a failed setup command says: the reason, and the end of its output (stdout, then stderr). */
+const setupFailure = (command: string, reason: string, stdout: string, stderr: string): Outcome =>
+  fail(`setup '${command}' failed (${reason}): ${tail(`${stdout}${stderr}`)}`);
+
+/** The last step: a tree that is not clean after the setup – a setup that rewrote a lock file – is a failure, with the files. */
+function cleanAfterSetup(worktree: string): Outcome {
+  const dirty = dirtyPaths(worktree);
+  if (!dirty.ok) return fail(dirty.detail);
+  if (dirty.paths.length) return fail(`the worktree is not clean after setup: ${dirty.paths.slice(0, 20).join(", ")}${dirty.paths.length > 20 ? ", …" : ""}`);
+  return { ok: true };
+}
+
+/**
+ * `.claude/node_modules/yaml` and the `worktree.copy` files are copied (no symlink – `.claude/node_modules/` in
+ * `.gitignore` matches a directory, a link would make the tree dirty), then `worktree.setup` runs, each command with
+ * the gate timeout. A tree that is not clean afterwards – a setup that rewrote a lock file – is a failure, with the files.
+ *
+ * This one blocks the process while a command runs: right for the integration worktree, `resume` and `answers`, where
+ * nothing else is at work. The driver sets a story up with `prepareWorktreeAsync`, so the stories that run meanwhile go on.
+ */
+export function prepareWorktree(opts: PrepareOptions): Outcome {
+  const { worktree, config } = opts;
+  const copied = copyInto(opts);
+  if (!copied.ok) return copied;
 
   for (const command of setupCommands(config, opts.profile, worktree)) {
     const r = spawnSync(command, {
@@ -218,16 +241,49 @@ export function prepareWorktree(opts: PrepareOptions): Outcome {
       timeout: config.limits.gateTimeoutMinutes * 60_000,
       env: { ...process.env, ...opts.env },
     });
-    if (r.error || r.status !== 0) {
-      const reason = r.error ? r.error.message : `exit ${r.status}`;
-      return fail(`setup '${command}' failed (${reason}): ${tail(`${r.stdout ?? ""}${r.stderr ?? ""}`)}`);
-    }
+    if (r.error || r.status !== 0) return setupFailure(command, r.error ? r.error.message : `exit ${r.status}`, r.stdout ?? "", r.stderr ?? "");
   }
+  return cleanAfterSetup(worktree);
+}
 
-  const dirty = dirtyPaths(worktree);
-  if (!dirty.ok) return fail(dirty.detail);
-  if (dirty.paths.length) return fail(`the worktree is not clean after setup: ${dirty.paths.slice(0, 20).join(", ")}${dirty.paths.length > 20 ? ", …" : ""}`);
-  return { ok: true };
+/**
+ * `prepareWorktree` with the setup commands as asynchronous child processes (T16): an `npm install` of one story does not
+ * stop the others. The same shell, directory, environment, timeout and message. The child is not detached: Ctrl+C reaches
+ * it with the rest of the process group, as it reached the blocking one – the failure that follows is the driver's to
+ * judge (`brokenByInterrupt`).
+ */
+export async function prepareWorktreeAsync(opts: PrepareOptions): Promise<Outcome> {
+  const { worktree, config } = opts;
+  const copied = copyInto(opts);
+  if (!copied.ok) return copied;
+
+  for (const command of setupCommands(config, opts.profile, worktree)) {
+    const ended = await new Promise<{ reason: string | null; stdout: string; stderr: string }>((done) => {
+      let stdout = "";
+      let stderr = "";
+      let finished = false;
+      const end = (reason: string | null): void => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        done({ reason, stdout, stderr });
+      };
+      const child = spawn(command, { cwd: worktree, shell: true, env: { ...process.env, ...opts.env }, stdio: ["ignore", "pipe", "pipe"] });
+      // The end of the output is what counts (`tail`); the same room `spawnSync` gave it.
+      const keep = (text: string, chunk: Buffer): string => (text + chunk.toString("utf8")).slice(-4 * 1024 * 1024);
+      child.stdout.on("data", (chunk: Buffer) => (stdout = keep(stdout, chunk)));
+      child.stderr.on("data", (chunk: Buffer) => (stderr = keep(stderr, chunk)));
+      // What `spawnSync` called ETIMEDOUT: the shell is ended, and its output is the failure's.
+      const timer = setTimeout(() => {
+        child.kill("SIGTERM");
+        end("spawnSync /bin/sh ETIMEDOUT");
+      }, config.limits.gateTimeoutMinutes * 60_000);
+      child.on("error", (error) => end(error.message));
+      child.on("close", (code, signal) => end(code === 0 ? null : `exit ${code ?? signal}`));
+    });
+    if (ended.reason !== null) return setupFailure(command, ended.reason, ended.stdout, ended.stderr);
+  }
+  return cleanAfterSetup(worktree);
 }
 
 /** The story status commit: `in-progress` on the story branch only, and nothing but the story file in it. */

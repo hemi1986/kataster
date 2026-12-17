@@ -71,7 +71,7 @@ test("kataster run --dry-run lists the order and the lane of every story", () =>
 
 test("kataster run: wrong use is exit 2 with the usage", () => {
   const p = project();
-  for (const args of [["--parallel", "2"], ["--stories", "nope"], ["--max-stories", "0"], ["--harness", "gemini"], ["--budget-usd", "-1"], ["--bogus"], ["frobnicate"], ["retry"], ["retry", "nope"], ["resume", "--bogus"]]) {
+  for (const args of [["--parallel", "5"], ["--parallel", "0"], ["--stories", "nope"], ["--max-stories", "0"], ["--harness", "gemini"], ["--budget-usd", "-1"], ["--bogus"], ["frobnicate"], ["retry"], ["retry", "nope"], ["resume", "--bogus"]]) {
     const r = run(p, args);
     assert.equal(r.status, 2, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
     assert.match(r.stderr, /Usage:|comes with T/);

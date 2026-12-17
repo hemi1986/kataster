@@ -299,6 +299,13 @@ export interface StepDeps {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** A line for the person at the terminal: a wait can take an hour. Default: nothing. */
   say?: (line: string) => void;
+  /** The reset time of a usage limit that all steps of the run wait for (T16); without one a step waits alone. */
+  usageGate?: UsageGate;
+}
+
+/** When the usage limit that holds up the run resets (epoch ms), or null; the driver and every step of it share one. */
+export interface UsageGate {
+  until: number | null;
 }
 
 export interface StepJob {
@@ -340,7 +347,7 @@ interface Attempt { prompt: string; reply: StepReply | null; errors: string[] }
  */
 export const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
 
-const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
+export const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
     if (signal.aborted) return resolve();
     const done = (): void => {
@@ -575,9 +582,17 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
             afterReview();
             return stop("harness-unavailable", `usage limit until ${at}: ${refused} – go on after that with \`kataster run resume\` (${reply.detail})`);
           }
-          store.log({ type: "usage-limit", story: story.id, step, until: new Date(until).toISOString() });
-          deps.say?.(`${story.id}: usage limit reached – waiting until ${at}`);
-          await waitForReset(until, ms);
+          // One reset time for the whole run (T16): another story that waits for it already goes first, and a later reset moves
+          // it. The line goes to the terminal once per time, not once per story.
+          const gate = deps.usageGate;
+          const waiting = gate && gate.until !== null && gate.until > now().getTime() ? gate.until : null;
+          const target = Math.max(until, waiting ?? 0);
+          if (gate) gate.until = target;
+          store.log({ type: "usage-limit", story: story.id, step, until: new Date(target).toISOString() });
+          if (waiting === null || localTime(new Date(target)) !== localTime(new Date(waiting))) {
+            deps.say?.(`${story.id}: usage limit reached – waiting until ${localTime(new Date(target))}`);
+          }
+          await waitForReset(target, Math.max(ms, target - now().getTime()));
           afterUsageWait = true;
         } else {
           const wait = hint ?? backoffMs(backoffs);

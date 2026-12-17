@@ -98,7 +98,7 @@ test("kataster run --dry-run: the whole chain, what it leaves, the open question
   assert.match(r.stdout, /The run would end there: nothing-left – no story is left that can start/);
   assert.match(r.stdout, /Not built by this run:\n {2}ST-004 {2}waits for ST-009 \(draft\)/);
   assert.match(r.stdout, /Open questions in the model – a builder may not decide them and could stop there:\n {2}ST-001 {2}HS-1: Who may cancel a paid order/);
-  assert.match(r.stdout, /Conflict keys come with the scheduler \(T16\)/);
+  assert.match(r.stdout, /The order is the serial one: with --parallel/);
   assert.match(r.stdout, /The base is not verified by --dry-run/);
 
   assert.equal(sh(p.dir, "branch", "--list", "marathon/*"), "", "no branch");
