@@ -24,15 +24,22 @@ and the context. These rules hold for every pass.
 
 ## What is not yours
 
-- Do not change `.claude/`, `.opencode/`, the glossary files (`CONTEXT.md`), `docs/adr/`,
-  `docs/stories/OPEN_QUESTIONS.md`, `AGENTS.md` or `CLAUDE.md`, and no other story file. A word the glossary lacks
-  goes into `newTerms`, a decision that deserves an ADR into `adrProposals`.
+- Do not change `.claude/`, `.opencode/`, `docs/stories/OPEN_QUESTIONS.md`, `AGENTS.md` or `CLAUDE.md`.
 - No push, no branch switch, no scripts for story status, metrics or a worker report. The orchestrator keeps the
   books; you write code, tests, ticks and commits.
 - Nobody answers a question while you work. A decision you cannot take with a default ends the pass with `blocked`
   (or `spec-wrong` when the story itself is wrong) and the question with its options in `questions`.
-- `docs/features/` is never changed. What your work means for **another** story of the feature goes into
-  `interactions` – also what you decided to leave to it; when it needs a domain decision, the pass is `blocked`.
+- What your work means for **another** story of the feature goes into `interactions` – also what you decided to
+  leave to it; when it needs a domain decision, the pass is `blocked`.
+
+## Changes the user decides on
+
+When a criterion or a finding asks for a change to the glossary (`CONTEXT.md`), an ADR (`docs/adr/`), a feature spec
+(`docs/features/`) or another story file, make it in a commit of its own (`ST-NNN: …`) and tick the item. The
+orchestrator takes these changes off the branch before the checks and keeps them as a patch for the user: they cost no
+fix round, and the code and tests must be green without them. What the task's *Set aside for the user* lists is done –
+do not make it again. `newTerms` and `adrProposals` are for an idea nobody asked for: a term or a decision you noticed
+on your own.
 
 **A technical detail is decided with a default – not blocked.** Record it in `decisions` (`question`, `decision`,
 `why`) when **all** hold: (1) it is *how*, not *what the domain does* – the status and body of an error the story does

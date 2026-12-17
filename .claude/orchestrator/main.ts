@@ -18,7 +18,8 @@
  *   kataster run export <run> --out <dir>             the sessions of a run as `kataster.run` files and `index.json`
  *                                                     (`export.ts`)
  *
- * Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped, `resume` possible.
+ * Exit codes: 0 finished · 1 error · 2 wrong use · 3 stopped, `resume` possible – or finished with a story blocked or waiting
+ * for one (`answers`, `retry`; the run is `finished`, so `resume` refuses it).
  *
  * Ctrl+C: the first lets the step in hand end, the second ends the children, a third one quits at once.
  *
@@ -39,7 +40,7 @@ import { ADOPT_STATE_FILE, runningRun, STATE_FILE } from "../lib/lease.ts";
 import { applyAnswers, runWithOpenQuestions } from "./answers.ts";
 import { loadOrchestratorConfig, type OrchestratorConfig } from "./config.ts";
 import { runLimits } from "./decide.ts";
-import { drive, readProfile, startRun } from "./driver.ts";
+import { drive, readProfile, type RunResult, startRun } from "./driver.ts";
 import { git, lines } from "./git.ts";
 import { createClaudeAdapter } from "./harness/claude.ts";
 import { createOpenCodeAdapter } from "./harness/opencode.ts";
@@ -95,8 +96,9 @@ gh – a draft when the last check is red. No remote 'origin': nothing is pushed
 
 Ctrl+C once: the step in hand ends, then the run stops. Twice: the step is stopped. A third one quits at once.
 
-Exit codes: 0 finished (also with a red last check) · 1 error · 2 wrong use · 3 stopped (\`kataster run resume\` goes on;
-also when the push or the pull request failed)`;
+Exit codes: 0 finished with every story merged (also with a red last check) · 1 error · 2 wrong use · 3 stopped
+(\`kataster run resume\` goes on; also when the push or the pull request failed) or finished with a story blocked or
+waiting for one (\`kataster run answers\` and \`kataster run retry\` go on; the run is finished, \`resume\` refuses it)`;
 
 const say = (line = ""): void => void process.stdout.write(`${line}\n`);
 const warn = (line: string): void => void process.stderr.write(`${line}\n`);
@@ -253,6 +255,24 @@ function statusCommand(json: boolean): number {
 // --------------------------------------------------------------------------
 // The loop with its terminal
 // --------------------------------------------------------------------------
+/** A path for a command line: as it is when it needs no quoting, else in single quotes. */
+const shellWord = (path: string): string => (/^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`);
+
+/**
+ * What the builders changed that is the user's to apply (`proposals.ts`): per patch the paths and the finished command. Nothing
+ * when no story has a proposal.
+ */
+export function proposalLines(runDir: string, worktree: string, stories: readonly RunState["stories"][string][]): string[] {
+  const out: string[] = [];
+  for (const story of stories) {
+    for (const p of story.proposals ?? []) {
+      out.push(`  ${story.id}: ${p.paths.join(", ")}`, `    git -C ${shellWord(worktree)} apply --3way --index ${shellWord(join(runDir, p.file))}`);
+    }
+  }
+  if (!out.length) return [];
+  return ["", "Proposed changes – apply them before you merge (builders changed files that are not theirs to change; they are in no merge):", ...out, `Then commit them in ${worktree} and push the branch.`];
+}
+
 /** Drives a run that has its state, with Ctrl+C, and prints how it ended. */
 async function driveRun(state: RunState, store: Store, adapter: HarnessAdapter, config: OrchestratorConfig): Promise<{ code: number; baseRed: boolean }> {
   const drain = new AbortController();
@@ -289,16 +309,40 @@ async function driveRun(state: RunState, store: Store, adapter: HarnessAdapter, 
   } else if (Object.keys(final?.stories ?? {}).length) {
     say(`The integration branch ${state.integrationBranch} is local.`);
   }
+  const stories = Object.values(final?.stories ?? {});
+  const proposed = proposalLines(store.dir, state.integrationWorktree, stories);
+  if (proposed.length) for (const line of proposed) say(line);
+  const waiting = finish?.waiting ?? [];
+  if (waiting.length) {
+    say();
+    say("Waiting – ready stories that were not started because they wait for a blocked or a held story:");
+    for (const w of waiting) say(`  ${w.id}  ${w.why}`);
+  }
   if (store.readQuestions()?.questions.some((q) => q.appliedAt === null)) {
     say(`Questions: ${questionsDocPath(ROOT, state.run)} – answer them, then \`kataster run answers ${state.run}\`.`);
   }
   if (result.status === "stopped") {
     say(`Go on with \`kataster run resume ${state.run}${result.stop?.reason === "budget" ? " --budget-usd <n>" : ""}\`.`);
   }
-  const baseRed = result.stop?.reason === "integration-red" && Object.values(final?.stories ?? {}).every((s) => s.steps.length === 0);
-  // A red base is a finished run with nothing to resume – and an error: the user has something to fix.
-  if (result.status === "finished" && result.stop?.reason === "integration-red") return { code: 1, baseRed };
-  return { code: result.status === "finished" ? 0 : 3, baseRed };
+  const baseRed = result.stop?.reason === "integration-red" && stories.every((s) => s.steps.length === 0);
+  const code = exitCode(result, stories, waiting);
+  // A finished run with a blocked story, or with ready stories that wait for one, is `finished`: `resume` refuses it, and what
+  // goes on is `answers` and `retry`.
+  if (code === 3 && result.status === "finished") {
+    const blocked = stories.filter((s) => s.phase === "blocked");
+    say(`${blocked.length ? `${blocked.map((s) => s.id).join(", ")} ${blocked.length === 1 ? "is" : "are"} blocked` : "Stories wait"}. Go on with \`kataster run answers ${state.run}\` (when the questions are answered) or \`kataster run retry ST-NNN\` – not with \`resume\`: the run is finished.`);
+  }
+  return { code, baseRed };
+}
+
+/**
+ * The exit code of a run: 1 for a red base (a finished run the user has something to fix for), 3 for a stopped run – and for a
+ * finished one that left a story blocked or ready stories waiting for one – else 0.
+ */
+export function exitCode(result: Pick<RunResult, "status" | "stop">, stories: readonly Pick<RunState["stories"][string], "phase">[], waiting: readonly unknown[]): number {
+  if (result.status !== "finished") return 3;
+  if (result.stop?.reason === "integration-red") return 1;
+  return stories.some((s) => s.phase === "blocked") || waiting.length ? 3 : 0;
 }
 
 /** Takes the driver's place for `work`; another driver at work is an error. */

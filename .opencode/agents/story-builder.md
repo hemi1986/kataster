@@ -10,15 +10,6 @@ permissions:
     resource: "*"
     effect: deny
   - action: edit
-    resource: CONTEXT.md
-    effect: deny
-  - action: edit
-    resource: docs/adr/*
-    effect: deny
-  - action: edit
-    resource: docs/features/*
-    effect: deny
-  - action: edit
     resource: docs/reviews/*
     effect: deny
 ---

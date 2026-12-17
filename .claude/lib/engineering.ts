@@ -51,13 +51,35 @@ export function findStory(id: string): d.Story {
 /** Scenario titles from the story's acceptance criteria, in order. */
 export const scenarioTitles = (story: d.Story): string[] => d.scenarioTitlesIn(story.body);
 
-/** Checklist items (`- [ ] …`) of a spike or tech task. */
-export function checklist(story: d.Story): { done: boolean; text: string }[] {
+/** A checklist item: `text` is the whole item; `first` is its first line, set only when the item runs over more than one. */
+export interface ChecklistItem { done: boolean; text: string; first?: string }
+
+/** The start of a list item of any kind: it ends the checklist item before it. */
+const LIST_START = /^\s*(?:[-*+]|\d+[.)])\s/;
+
+/**
+ * Checklist items (`- [ ] …`) of a spike or tech task. Indented lines that follow an item belong to it, joined with one
+ * space; it ends at a blank line, at the next list item (an indented one too) and at a line that is not indented further
+ * than the item itself. `first` keeps the first line of an item that has more.
+ */
+export function checklist(story: d.Story): ChecklistItem[] {
   const ac = d.section(d.sections(story.body), "acceptance criteria") ?? "";
-  const out: { done: boolean; text: string }[] = [];
+  const out: ChecklistItem[] = [];
+  let open: { item: ChecklistItem; indent: number } | null = null;
   for (const line of ac.split("\n")) {
-    const m = /^\s*[-*]\s*\[([ xX])\]\s*(.+?)\s*$/.exec(line);
-    if (m) out.push({ done: m[1] !== " ", text: m[2] });
+    const m = /^(\s*)[-*]\s*\[([ xX])\]\s*(.+?)\s*$/.exec(line);
+    if (m) {
+      open = { item: { done: m[2] !== " ", text: m[3] }, indent: m[1].length };
+      out.push(open.item);
+      continue;
+    }
+    const indent = /^\s*/.exec(line)![0].length;
+    if (open && line.trim() !== "" && indent > open.indent && !LIST_START.test(line)) {
+      open.item.first ??= open.item.text;
+      open.item.text = `${open.item.text} ${line.trim()}`;
+      continue;
+    }
+    open = null;
   }
   return out;
 }

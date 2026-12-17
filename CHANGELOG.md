@@ -4,6 +4,33 @@
 
 Over 0.15.0.
 
+**Changes that are yours to make, multi-line criteria and an honest end of a run.** Field report of a real run: a story
+lost a fix round to a glossary change, one to the `criteria` gate and one to a review, and the run ended `nothing-left` with exit 0.
+
+- A builder of `kataster run` that changes what is not its to change – the glossary, an ADR, a feature spec, the harness
+  files, `AGENTS.md`, another story's file – no longer costs a fix round. Before the gates the orchestrator takes those
+  changes off the branch (commits since the merge base, the working tree and untracked files) and keeps them as a patch,
+  `<run>/proposals/st-NNN-<n>.patch`, with the paths in the story's state (`proposals`). The order survives a crash: patch,
+  state, branch (`git restore --source=<merge base>`, commit `ST-NNN: set aside proposed changes`). The gates then run on
+  what is left; a changed `verify.ts` is never executed. If setting aside fails, the gate `protected-paths` is red as before.
+- The prompts know it: builders and reviewers get a section *Set aside for the user* with the paths and the patch (cut at
+  20 000 characters). A builder whose criterion or finding asks for such a change makes it in a commit of its own and ticks
+  the item; a reviewer counts it as made and never reports it missing. A path that was set aside proves a criterion as
+  `file` evidence. The OpenCode `story-builder` no longer denies `CONTEXT.md`, `docs/adr/*` and `docs/features/*`.
+- A story whose file another story proposes to change does not start in that run (`pickNext`); what depends on it waits by
+  itself.
+- A checklist item may run over several lines: indented lines that follow it belong to it. The `criteria` gate takes the whole
+  text, or its first line when no other item begins the same.
+- The end of a run: a new section *Waiting* (terminal and `summary.md`) names every ready story of the selection that waits,
+  directly or through others, for a blocked or a held story – with the reason. *Proposed changes – apply them before you
+  merge* lists each patch; the terminal prints `git -C <integration worktree> apply --3way --index <patch>` and says to
+  commit and push afterwards. A run that leaves a story blocked or waiting is still `finished` (and still pushes and opens its
+  pull request) but exits 3 – go on with `answers` and `retry`, not `resume`, which refuses a finished run.
+- Fix (T16): after `answers`, `retry` or `resume`, stories that were blocked one after the other could be under way together
+  and ran side by side without the overlap check – two with the same stored slot ran with the same `KATASTER_SLOT`. They now
+  start by the scheduler's rule (`pickResumed`), each in the slot it had. `startMore` also reads the state again after a wait
+  for a usage limit, so the stop reason no longer uses an old budget.
+
 **Parallel stories (T16 of `docs/plans/deterministic-orchestrator.md`).**
 
 - `kataster run --parallel n` (1 to 4, over `orchestrator.maxParallel`, default 1) builds up to n stories at the same

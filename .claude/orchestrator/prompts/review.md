@@ -25,3 +25,6 @@ file – your last message is the JSON the task asks for, and nothing else.
   technical one is noted with your recommendation. Say `block` only when the story must not be merged without the answer.
 - Re-review: the task lists earlier findings with what the builder says about each. Check every one against the code
   and name its state in `previous` – `fixed` or `still-open`. What you find new is a new finding, not marked.
+- A change that is set aside for the user (the task's *Set aside for the user*) counts as made: check its text like any
+  other, but never report that it is missing from the branch. A criterion such as "revise the dependent stories" is met
+  by it.

@@ -162,6 +162,8 @@ function storyErrors(raw: unknown, key: string): string[] {
   if (raw.extraRound !== undefined && typeof raw.extraRound !== "boolean") bad("extraRound", "must be true or false");
   if (raw.answered !== undefined && !list(raw.answered, (a) => answerOk(a) && str((a as Obj).askedAt))) bad("answered", "every entry needs id, question, answer and askedAt");
   if (raw.accepted !== undefined && !list(raw.accepted, str)) bad("accepted", "must be a list of finding IDs");
+  // Written since changes are set aside for the user; a state from before has none, which is no error.
+  if (raw.proposals !== undefined && !list(raw.proposals, (x) => obj(x) && str(x.file) && list(x.paths, str) && str(x.at))) bad("proposals", "every entry needs file, paths and at");
   if (!Array.isArray(raw.steps)) bad("steps", "must be a list");
   else raw.steps.forEach((s, i) => errs.push(...stepRecordErrors(s, `${path}.steps[${i}]`)));
   return errs;
@@ -258,6 +260,8 @@ export interface Store {
   writeStep(step: StepFile): string;
   /** The path of the gate log of one run of the gates; its directory exists. */
   gateLog(story: string, n: number): string;
+  /** The path of the patch of what a gate step set aside (`proposals/st-nnn-<nn>.patch`); its directory exists. */
+  proposalFile(story: string, n: number): string;
   /** The path of a file next to `run.json` (`final-verify.log`); the directory exists. The name is a plain file name. */
   path(name: string): string;
   /** Writes a text file next to `run.json` – temp and rename, so a reader never sees half of it – and returns its path. */
@@ -382,6 +386,10 @@ export function openStore(root: string, run: string, options: StoreOptions = {})
       const name = `${safe("story", story).toLowerCase()}-${String(n).padStart(2, "0")}.log`;
       mkdirSync(join(dir, "gates"), { recursive: true });
       return join(dir, "gates", name);
+    },
+    proposalFile(story, n) {
+      mkdirSync(join(dir, "proposals"), { recursive: true });
+      return join(dir, "proposals", `${safe("story", story).toLowerCase()}-${String(n).padStart(2, "0")}.patch`);
     },
     path(name) {
       mkdirSync(dir, { recursive: true });

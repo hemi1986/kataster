@@ -211,8 +211,8 @@ test("without entries a prompt is exactly what it was: no part, no empty line in
 
 test("the rules say what to do with a finding", () => {
   const build = readFileSync(new URL("../.claude/orchestrator/prompts/build.md", import.meta.url), "utf8");
-  assert.match(build, /`docs\/features\/` is never changed/);
-  assert.match(build, /goes into\s+`interactions` – also what you decided to leave to it/);
+  assert.match(build, /a feature spec\s+\(`docs\/features\/`\)[\s\S]*in a commit of its own/);
+  assert.match(build, /goes into `interactions` – also what you decided to\s+leave to it/);
   assert.match(build, /`blocked`/);
   // The review rule of T09d has its own test in orchestrator-interactions-review.test.mjs.
 });
