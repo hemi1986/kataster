@@ -30,7 +30,7 @@
  * only new stories from starting: while any runs, the loop waits for the next to end and chooses again.
  */
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import type { OrchestratorConfig } from "./config.ts";
 import { runLimits, stopReason } from "./decide.ts";
 import type { StopFacts } from "./decide.ts";
@@ -38,6 +38,7 @@ import { newStory, type StoryEvent, transition } from "./machine.ts";
 import { finishRun, type FinishReport } from "./finish.ts";
 import { abortMerge, mergeStory } from "./merge.ts";
 import { Mutex } from "./mutex.ts";
+import { setAside, withProposal } from "./proposals.ts";
 import { writeQuestions } from "./questions.ts";
 import { nextRound, recordReview, writeReviews } from "./reviews.ts";
 import { resetFlakyLog, runGates, runVerify } from "./gates.ts";
@@ -45,7 +46,7 @@ import type { FlakyEntry } from "../lib/flaky.ts";
 import { loadPrices } from "../lib/metrics.ts";
 import type { HarnessAdapter } from "./harness/types.ts";
 import { defaultSleep, runStep, settle, type StepDone, type UsageGate } from "./step.ts";
-import { pickNext, touchDeviations } from "./scheduler.ts";
+import { heldStories, pickNext, pickResumed, touchDeviations } from "./scheduler.ts";
 import type { Store } from "./store.ts";
 import type { BacklogEntry, CriterionEvidence, GateReport, ImplementOutput, RunState, StepRecord, StopReason, StoryRun } from "./types.ts";
 import { createIntegration, createStoryWorktree, markStarted, type Outcome, prepareWorktree, prepareWorktreeAsync, probeBacklog, removeWorktree } from "./worktree.ts";
@@ -374,6 +375,40 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     apply(id, null, { notes: [`also changed outside touches (${story.touches.join(", ")}): ${extra.slice(0, 5).join(", ")}${extra.length > 5 ? `, … (${extra.length} files)` : ""}`] });
   };
 
+  /**
+   * Before the gates: what the builder changed that is not the builder's to change goes off the branch into a patch
+   * (`proposals.ts`) and the gates look at what is left. A failure is a line and a note; the gate `protected-paths` is red then.
+   */
+  const setAsideProposals = (id: string, worktree: string, base: string, n: number): void => {
+    const patchFile = store.proposalFile(id, n);
+    const stateFile = relative(store.dir, patchFile).split(sep).join("/");
+    const done = setAside({
+      id,
+      worktree,
+      base,
+      patchFile,
+      stateFile,
+      at: iso(),
+      save: (proposal) => void apply(id, null, { also: (s) => void (s.proposals = withProposal(s.proposals, proposal)) }),
+      forget: (file) =>
+        void apply(id, null, {
+          also: (s) => {
+            const kept = (s.proposals ?? []).filter((p) => p.file !== file);
+            if (kept.length) s.proposals = kept;
+            else delete s.proposals;
+          },
+        }),
+    });
+    if (!done.ok) {
+      say(`warning: ${id}: the proposed changes could not be set aside – ${done.detail}`);
+      apply(id, null, { notes: [`the proposed changes could not be set aside: ${done.detail}`] });
+      return;
+    }
+    if (!done.proposal) return;
+    store.log({ type: "proposal", story: id, n, file: done.proposal.file, paths: done.proposal.paths });
+    say(`${id}: set aside ${done.proposal.paths.length} proposed ${done.proposal.paths.length === 1 ? "change" : "changes"} for you (${done.proposal.paths.slice(0, 3).join(", ")}${done.proposal.paths.length > 3 ? ", …" : ""})`);
+  };
+
   // ---- starting a story ---------------------------------------------------
   /** The story's worktree, ready to work in, and the event `started` – or `setup-failed` with the reason. */
   const setUp = async (entry: BacklogEntry): Promise<void> => {
@@ -462,9 +497,11 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
           const current = now2.stories[id];
           if (current.phase !== "verifying") return;
           const n = nextN(current);
+          setAsideProposals(id, current.worktree ?? "", now2.integrationBranch, n);
           say(`${id}: running the gates`);
+          // Read again: the gates look at the proposals this step has just set aside (a criterion may name one).
           const report = await runGates({
-            story: current,
+            story: read().stories[id],
             worktree: current.worktree ?? "",
             base: now2.integrationBranch,
             criteria: criteriaOf(current),
@@ -711,27 +748,35 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     for (;;) {
       if (interrupted()) return interrupt();
       if (stopped.halt) return;
-      const run = read();
+      let run = read();
       if (active.size >= run.parallel) return;
-      const stories = Object.values(run.stories);
+      let stories = Object.values(run.stories);
+      const runningOf = (state: RunState): StoryRun[] => [...active.keys()].map((id) => state.stories[id]).filter((s) => s && WORK_PHASES.includes(s.phase));
 
-      // A story that is under way (after `resume`, T13) goes on before a new one starts – with the slot it has.
-      const resumed = stories.find((s) => WORK_PHASES.includes(s.phase) && s.phase !== "planned" && !active.has(s.id));
-      if (resumed) {
+      // A story that is under way (after `resume`, T13) goes on before a new one starts – with the slot it has, and only
+      // when it overlaps with none that runs: stories that were blocked one after the other can be under way together now.
+      const underWay = stories.filter((s) => WORK_PHASES.includes(s.phase) && s.phase !== "planned" && !active.has(s.id));
+      if (underWay.length) {
+        // None can start now: a runner has to end first, and nothing new starts in front of the ones that wait.
+        const resumed = pickResumed(underWay, runningOf(run), [...slots.values()]);
+        if (!resumed) return;
         if (!(await baseIsGood(run))) return;
         if (interrupted()) continue;
-        const taken = [...slots.values()];
-        startRunner(resumed.id, resumed.slot !== null && !taken.includes(resumed.slot) ? resumed.slot : freeSlot(run.parallel));
+        startRunner(resumed.id, resumed.slot ?? freeSlot(run.parallel));
         continue;
       }
 
       // No story starts while the run waits for a usage limit.
       if (!(await waitForUsageLimit())) continue;
+      // Hours may have passed: what `stopReason` looks at (the budget, the blocked stories, the runners) is read again.
+      run = read();
+      if (active.size >= run.parallel) return;
+      stories = Object.values(run.stories);
 
       const probed = await probeEntries(run.integrationWorktree);
       // A backlog that Ctrl+C kept from being read is not a red integration branch.
       if (!probed.ok && (await brokenByInterrupt("the reading of the backlog"))) return;
-      const running = [...active.keys()].map((id) => run.stories[id]).filter((s) => s && WORK_PHASES.includes(s.phase));
+      const running = runningOf(run);
       const picked = probed.ok
         ? pickNext({
             entries: probed.entries,
@@ -741,6 +786,8 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
             only: run.only,
             parallel: run.parallel,
             passed,
+            // A story another story proposes to change does not start in this run.
+            held: new Set(heldStories(run.stories).keys()),
           })
         : null;
       const next = picked ? (picked.kind === "new" ? picked.entry : run.stories[picked.id]) : null;
@@ -791,7 +838,9 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
 
   const final = read();
   const stop = stopped.halt ?? reason;
-  const open = Object.values(final.stories).some((s) => WORK_PHASES.includes(s.phase));
+  // A story that is held stays `planned`: it is waiting for the user, not work this run has left.
+  const heldNow = heldStories(final.stories);
+  const open = Object.values(final.stories).some((s) => WORK_PHASES.includes(s.phase) && !(s.phase === "planned" && heldNow.has(s.id)));
   const isStopped = !baseRed && (open || (stop !== null && ["harness-unavailable", "interrupted", "integration-red"].includes(stop.reason)));
   let status: RunState["status"] = isStopped ? "stopped" : "finished";
   let ended = stop ? { at: iso(), reason: stop.reason, detail: stop.detail } : null;

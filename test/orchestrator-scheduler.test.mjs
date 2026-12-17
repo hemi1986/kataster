@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { nextEntry } from "../.claude/orchestrator/decide.ts";
 import { Mutex } from "../.claude/orchestrator/mutex.ts";
-import { ANY, conflictKeys, overlaps, pickNext, touchDeviations } from "../.claude/orchestrator/scheduler.ts";
+import { ANY, conflictKeys, heldStories, overlaps, pickNext, pickResumed, touchDeviations, waitingStories } from "../.claude/orchestrator/scheduler.ts";
 
 // --------------------------------------------------------------------------
 // T16: conflict keys, overlaps, the choice of the next story
@@ -179,4 +179,71 @@ test("Mutex: one at a time in the order they came; a wait that is cut short gets
   assert.equal(lock.busy, false);
   await assert.rejects(lock.run(() => { throw new Error("x"); }), /x/);
   assert.equal(lock.busy, false, "the lock is released when the work throws");
+});
+
+test("pickResumed: the first story under way that overlaps with none that runs and whose slot is free; no keys count as `*`", () => {
+  const s = (id, slot, keys) => ({ id, slot, conflictKeys: keys });
+  const running = [{ id: "ST-009", conflictKeys: ["src/a/**"] }];
+  assert.equal(pickResumed([s("ST-001", 0, ["src/a/**"]), s("ST-002", 1, ["src/b/**"])], running, [0]).id, "ST-002", "the first overlaps with a runner");
+  assert.equal(pickResumed([s("ST-001", 0, ["src/b/**"]), s("ST-002", 1, ["src/c/**"])], running, [0]).id, "ST-002", "its slot is taken");
+  assert.equal(pickResumed([s("ST-001", 0, ["src/b/**"])], running, [0]), null, "the slot never changes");
+  assert.equal(pickResumed([s("ST-001", 1, [])], running, [0]), null, "no keys: `*` meets the runner");
+  assert.equal(pickResumed([s("ST-001", 1, [])], [], [0]).id, "ST-001", "nothing runs");
+  assert.equal(pickResumed([s("ST-001", null, ["src/b/**"])], running, [0]).id, "ST-001", "a story without a slot takes a free one");
+  assert.equal(pickResumed([s("ST-001", 0, ["src/b/**"])], [{ id: "ST-009", conflictKeys: [] }], []), null, "a runner without keys holds `*`");
+});
+
+// --------------------------------------------------------------------------
+// Protected changes: held stories and the stories that wait
+// --------------------------------------------------------------------------
+const proposing = (id, ...paths) => ({ id, proposals: [{ paths }] });
+
+test("heldStories: the story file another story proposes to change, by its ID – never the proposer's own", () => {
+  const held = heldStories({
+    "ST-001": proposing("ST-001", "CONTEXT.md", "docs/stories/ST-002-check-stock.md", "docs/stories/st-003.md", "docs/stories/ST-001-own.md"),
+    "ST-005": proposing("ST-005", "docs/stories/ST-002-check-stock.md", "docs/stories/README.md", "docs/stories/OPEN_QUESTIONS.md"),
+    "ST-006": { id: "ST-006" },
+  });
+  assert.deepEqual([...held], [["ST-002", "ST-001"], ["ST-003", "ST-001"]], "the first proposer is named; BACKLOG, README and the like are no story");
+  assert.deepEqual([...heldStories({})], []);
+});
+
+test("pickNext: a held story starts in no run – neither a new one nor one that waits – and what is behind it can start", () => {
+  const entries = [entry("ST-001"), entry("ST-002"), entry("ST-003")];
+  const base = { entries, waiting: [], running: [], taken: new Set(), only: null, parallel: 2 };
+  assert.equal(pickNext({ ...base, held: new Set(["ST-001"]) }).entry.id, "ST-002");
+  assert.equal(pickNext({ ...base, held: new Set(["ST-001", "ST-002", "ST-003"]) }), null);
+  const waiting = [{ id: "ST-009", conflictKeys: ["src/nine/**"] }];
+  assert.equal(pickNext({ ...base, waiting, held: new Set(["ST-009"]) }).entry.id, "ST-001");
+  assert.equal(pickNext({ ...base, waiting }).id, "ST-009", "without a hold it goes first");
+});
+
+const stored = (phase, kind = null) => ({ id: "x", title: "t", phase, blocked: kind ? { kind } : null });
+const ready = (id, ...openDeps) => ({ id, title: `title ${id}`, openDeps, human: [] });
+
+test("waitingStories: ready stories behind a blocked or a held story, with the story at the root of the chain", () => {
+  const waiting = waitingStories({
+    entries: [ready("ST-002", "ST-001"), ready("ST-003", "ST-002"), ready("ST-004"), ready("ST-005", "ST-009"), ready("ST-006"), ready("ST-007", "ST-006"), { ...ready("ST-008", "ST-001"), human: ["Look at it"] }],
+    stories: { "ST-001": { ...stored("blocked", "question"), id: "ST-001" } },
+    held: new Map([["ST-006", "ST-010"]]),
+    only: null,
+  });
+  assert.deepEqual(waiting.map((w) => [w.id, w.why]), [
+    ["ST-002", "waits for ST-001 (blocked: question)"],
+    ["ST-003", "waits for ST-001 (blocked: question), through ST-002"],
+    ["ST-006", "held: ST-010 proposes a change to it"],
+    ["ST-007", "waits for ST-006 (held: ST-010 proposes a change to it)"],
+  ]);
+  assert.equal(waiting[0].title, "title ST-002");
+});
+
+test("waitingStories: a limit alone is not waiting; `only` narrows the selection; a held story the run has as planned counts; a cycle ends", () => {
+  const none = waitingStories({ entries: [ready("ST-004"), ready("ST-005", "ST-099")], stories: {}, held: new Map(), only: null });
+  assert.deepEqual(none, [], "a dependency that is neither blocked nor held is no reason");
+  const only = waitingStories({ entries: [ready("ST-002", "ST-001"), ready("ST-003", "ST-001")], stories: { "ST-001": { ...stored("blocked", "spec"), id: "ST-001" } }, held: new Map(), only: ["ST-003"] });
+  assert.deepEqual(only.map((w) => w.id), ["ST-003"]);
+  const planned = waitingStories({ entries: [], stories: { "ST-002": { ...stored("planned"), id: "ST-002" } }, held: new Map([["ST-002", "ST-001"]]), only: null });
+  assert.deepEqual(planned.map((w) => [w.id, w.why]), [["ST-002", "held: ST-001 proposes a change to it"]]);
+  const cycle = waitingStories({ entries: [ready("ST-002", "ST-003"), ready("ST-003", "ST-002")], stories: {}, held: new Map(), only: null });
+  assert.deepEqual(cycle, []);
 });

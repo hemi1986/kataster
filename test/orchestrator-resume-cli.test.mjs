@@ -39,9 +39,12 @@ test("`resume` takes the run up with its harness; inside a harness session both 
     assert.equal(inside.status, 2, `${inside.stdout}${inside.stderr}`);
   }
   const resumed = run(p, ["resume"], SCENARIO);
-  assert.equal(resumed.status, 0, `${resumed.stdout}${resumed.stderr}`);
+  // The run ends `finished` with a blocked story: exit 3, and what goes on is `answers` and `retry`, not `resume`.
+  assert.equal(resumed.status, 3, `${resumed.stdout}${resumed.stderr}`);
   assert.match(resumed.stdout, /Run 2026-12-15 on marathon\/2026-12-15 goes on, harness opencode/);
   assert.match(resumed.stdout, /ST-001\s+blocked/);
+  assert.match(resumed.stdout, /ST-001 is blocked\. Go on with `kataster run answers 2026-12-15`[^\n]*`kataster run retry ST-NNN` – not with `resume`: the run is finished\./);
+  assert.doesNotMatch(resumed.stdout, /Go on with `kataster run resume/);
 });
 
 test("`retry` takes up the newest run in which the story is blocked", async () => {
@@ -49,6 +52,6 @@ test("`retry` takes up the newest run in which the story is blocked", async () =
   const r = await launch(p, [() => failure("crash", "a"), () => failure("crash", "b")]);
   assert.equal(r.state.stories["ST-001"].blocked.kind, "step-failed");
   const retried = run(p, ["retry", "ST-001"], SCENARIO);
-  assert.equal(retried.status, 0, `${retried.stdout}${retried.stderr}`);
+  assert.equal(retried.status, 3, `${retried.stdout}${retried.stderr}`);
   assert.match(retried.stdout, /goes on, harness opencode[\s\S]*ST-001: building/);
 });

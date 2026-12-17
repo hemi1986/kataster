@@ -8,6 +8,7 @@
  * `@name` and `#12` made harmless: a pull request must not notify a stranger or close an issue.
  */
 import { cachedTokens, uncachedTokens, withoutFixRound } from "../lib/metrics.ts";
+import type { Waiting } from "./scheduler.ts";
 import type { ReviewRecord, RunState, StepRecord, StoryRun } from "./types.ts";
 
 /** GitHub takes 65 536 characters in the body of a pull request; above this the pull request gets a shortened text. */
@@ -29,6 +30,10 @@ export interface SummaryFacts {
   tracker: string | null;
   /** Why the run ended. */
   stop: { reason: string; detail: string } | null;
+  /** Ready stories that wait for a blocked or a held story (`waitingStories`); absent: none. */
+  waiting?: Waiting[];
+  /** The run's directory relative to the checkout: where `proposals/…` lies. */
+  runDir?: string;
 }
 
 // --------------------------------------------------------------------------
@@ -222,6 +227,20 @@ export function renderSummary(run: RunState, facts: SummaryFacts): string {
     const why = s.blocked ? `blocked (${s.blocked.kind}): ${free(s.blocked.detail)}` : `left in phase ${s.phase}`;
     return `- ${title(s)} – ${why}${s.branch ? ` – branch \`${s.branch}\`` : ""}${s.blocked?.kind === "spec" ? " – send it back with `/review-stories`" : ""}`;
   })));
+
+  parts.push(section("Waiting", (facts.waiting ?? []).map((w) => `- ${w.id} – ${free(w.title)} – ${free(w.why)}`)));
+
+  // ---- proposed changes ---------------------------------------------------------
+  const proposed = stories.filter((s) => s.proposals?.length);
+  parts.push(section("Proposed changes – apply them before you merge", proposed.length
+    ? [
+      "A builder changed files that are not a builder's to change. They were taken off the story branches and are in none of the merges above – each patch is the user's to apply to the integration branch, then commit and push:",
+      "",
+      ...proposed.flatMap((s) => (s.proposals ?? []).map((p) => `- ${s.id} – ${p.paths.map((x) => `\`${x}\``).join(", ")} – patch \`${facts.runDir ? `${facts.runDir}/` : ""}${p.file}\``)),
+      "",
+      `\`git -C <integration worktree> apply --3way --index <patch>\` (the worktree of \`${run.integrationBranch}\`)`,
+    ]
+    : []));
 
   // ---- questions -------------------------------------------------------------
   const questions = questionsOf(run);

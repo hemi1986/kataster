@@ -166,6 +166,15 @@ test("a whole state, with stories in every phase, passes", () => {
   assert.deepEqual(runStateErrors(JSON.parse(JSON.stringify(state))), []);
 });
 
+test("proposals are optional; present, each needs file, paths and at", () => {
+  const story = newStory(candidate());
+  const withProposals = (proposals) => runState({ stories: { "ST-001": { ...story, proposals } } });
+  assert.deepEqual(runStateErrors(runState({ stories: { "ST-001": story } })), [], "a state from before has none");
+  assert.deepEqual(runStateErrors(withProposals([{ file: "proposals/st-001-02.patch", paths: ["CONTEXT.md"], at: NOW }])), []);
+  assert.match(runStateErrors(withProposals([{ file: "proposals/st-001-02.patch", paths: "CONTEXT.md", at: NOW }]))[0], /stories\.ST-001\.proposals: every entry needs file, paths and at/);
+  assert.match(runStateErrors(withProposals("x"))[0], /proposals/);
+});
+
 test("a run state with `finish-failed` as the stop reason and with or without `finish` is valid (a run.json from before T11 has none)", () => {
   const stop = { at: NOW, reason: "finish-failed", detail: "git push failed" };
   assert.deepEqual(runStateErrors({ ...runState(), status: "stopped", stop }), []);

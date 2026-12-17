@@ -72,6 +72,30 @@ export interface RunningStory {
   conflictKeys: readonly string[];
 }
 
+/** A story the run took up again (`resume`, `answers`, `retry`): under way, with its own slot, and no runner yet. */
+export interface ResumedStory {
+  id: string;
+  /** The slot its worktree was set up with; the setup ran with it, so it never changes. Null: it had none. */
+  slot: number | null;
+  conflictKeys: readonly string[];
+}
+
+/**
+ * The story under way that may get its runner now, or null. Stories that were blocked one after the other can be under way
+ * together after `answers` or `retry` although they never ran together: the same rule holds as for a new one – it starts
+ * only when its keys overlap with none that runs (no keys count as `*`) and its stored slot is free. The first such one in the
+ * run's order starts; with none, the caller waits for a runner to end and asks again.
+ */
+export function pickResumed(resumed: readonly ResumedStory[], running: readonly RunningStory[], takenSlots: readonly number[]): ResumedStory | null {
+  for (const story of resumed) {
+    if (story.slot !== null && takenSlots.includes(story.slot)) continue;
+    const keys = story.conflictKeys.length ? story.conflictKeys : [ANY];
+    if (running.some((r) => overlaps(r.conflictKeys.length ? r.conflictKeys : [ANY], keys))) continue;
+    return story;
+  }
+  return null;
+}
+
 export interface PickInput {
   /** The `ready` stories of the integration branch in backlog order. */
   entries: readonly BacklogEntry[];
@@ -86,6 +110,8 @@ export interface PickInput {
   parallel: number;
   /** How often a story with `*` has been passed by a later one; the caller keeps it between two calls. */
   passed?: ReadonlyMap<string, number>;
+  /** Stories that do not start in this run (`heldStories`): another story proposes a change to their file. */
+  held?: ReadonlySet<string>;
 }
 
 export type Picked =
@@ -100,15 +126,18 @@ export type Picked =
  * that overlaps with no running story starts. A story with `*` waits until nothing runs; one that waits for that may be
  * passed by later ones, but at most `parallel` times – after that nothing starts in front of it.
  *
+ * A held story is no candidate; what depends on it keeps its open dependency and waits by itself.
+ *
  * `passed` in the answer is the counter with this choice taken in; the caller keeps it for the next call.
  */
 export function pickNext(input: PickInput): Picked | null {
   const { running, parallel } = input;
   if (running.length >= parallel) return null;
+  const held = (id: string): boolean => input.held?.has(id) === true;
   const candidates: ({ kind: "waiting"; id: string; keys: readonly string[] } | { kind: "new"; id: string; keys: readonly string[]; entry: BacklogEntry })[] = [
-    ...input.waiting.map((w) => ({ kind: "waiting" as const, id: w.id, keys: w.conflictKeys.length ? w.conflictKeys : [ANY] })),
+    ...input.waiting.filter((w) => !held(w.id)).map((w) => ({ kind: "waiting" as const, id: w.id, keys: w.conflictKeys.length ? w.conflictKeys : [ANY] })),
     ...input.entries
-      .filter((e) => !input.taken.has(e.id) && !e.openDeps.length && !e.human.length && (!input.only || input.only.includes(e.id)))
+      .filter((e) => !input.taken.has(e.id) && !held(e.id) && !e.openDeps.length && !e.human.length && (!input.only || input.only.includes(e.id)))
       .map((entry) => ({ kind: "new" as const, id: entry.id, keys: conflictKeys(entry), entry })),
   ];
   const skipped: string[] = [];
@@ -124,6 +153,80 @@ export function pickNext(input: PickInput): Picked | null {
     }
   }
   return null;
+}
+
+// --------------------------------------------------------------------------
+// Held stories and the stories that wait
+// --------------------------------------------------------------------------
+const STORY_ID = /^docs\/stories\/([A-Za-z]+-\d+)(?:-[^/]*)?\.md$/;
+
+/**
+ * The stories whose file another story of the run proposes to change (its `proposals`): a story that is rewritten by a patch
+ * the user has not applied yet starts in no run – it would be built to a text that is about to change. The map says which
+ * story proposes the change (the first, in the run's order).
+ */
+export function heldStories(stories: Readonly<Record<string, { id: string; proposals?: readonly { paths: readonly string[] }[] }>>): Map<string, string> {
+  const held = new Map<string, string>();
+  for (const story of Object.values(stories)) {
+    for (const path of (story.proposals ?? []).flatMap((p) => p.paths)) {
+      const id = STORY_ID.exec(path)?.[1].toUpperCase();
+      if (id && id !== story.id.toUpperCase() && !held.has(id)) held.set(id, story.id);
+    }
+  }
+  return held;
+}
+
+/** A ready story the run did not start because of another story, and why. */
+export interface Waiting { id: string; title: string; why: string }
+
+interface WaitInput {
+  /** The `ready` stories of the integration branch at the end of the run. */
+  entries: readonly Pick<BacklogEntry, "id" | "title" | "openDeps" | "human">[];
+  stories: Readonly<Record<string, { id: string; title: string; phase: string; blocked: { kind: string } | null }>>;
+  held: ReadonlyMap<string, string>;
+  /** `--stories`, or null. */
+  only: readonly string[] | null;
+}
+
+/**
+ * The ready stories of the selection that do not start because they wait – directly or through other stories – for a story
+ * that is blocked or held. A story that merely was not reached (a limit, the budget) is not one of them. A story the run holds
+ * in `planned` counts as well. Each answer names the story at the root of the chain: `waits for ST-220 (blocked: question)`,
+ * `held: ST-220 proposes a change to it`.
+ */
+export function waitingStories(input: WaitInput): Waiting[] {
+  const { stories, held } = input;
+  const entries = new Map(input.entries.map((e) => [e.id, e]));
+  const selected = (id: string): boolean => !input.only || input.only.includes(id);
+  const heldWhy = (id: string): string => `${held.get(id)} proposes a change to it`;
+
+  /** The root a story waits for, and the stories in between; null when it waits for none. */
+  const root = (id: string, seen: Set<string>): { text: string; via: string[] } | null => {
+    if (seen.has(id)) return null;
+    seen.add(id);
+    const run = stories[id];
+    if (run?.phase === "blocked") return { text: `${id} (blocked: ${run.blocked?.kind ?? "?"})`, via: [] };
+    if (held.has(id)) return { text: `${id} (held: ${heldWhy(id)})`, via: [] };
+    const entry = entries.get(id);
+    for (const dep of entry?.openDeps ?? []) {
+      const found = root(dep, seen);
+      if (found) return { text: found.text, via: [id, ...found.via] };
+    }
+    return null;
+  };
+
+  const out: Waiting[] = [];
+  const consider = (id: string, title: string, openDeps: readonly string[]): void => {
+    if (held.has(id)) return void out.push({ id, title, why: `held: ${heldWhy(id)}` });
+    const seen = new Set([id]);
+    for (const dep of openDeps) {
+      const found = root(dep, seen);
+      if (found) return void out.push({ id, title, why: `waits for ${found.text}${found.via.length ? `, through ${found.via.join(", ")}` : ""}` });
+    }
+  };
+  for (const run of Object.values(stories)) if (run.phase === "planned" && selected(run.id)) consider(run.id, run.title, entries.get(run.id)?.openDeps ?? []);
+  for (const entry of input.entries) if (!stories[entry.id] && !entry.human.length && selected(entry.id)) consider(entry.id, entry.title, entry.openDeps);
+  return out;
 }
 
 // --------------------------------------------------------------------------

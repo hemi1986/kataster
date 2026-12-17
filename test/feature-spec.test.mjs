@@ -543,8 +543,8 @@ test("the feature specs are protected from the builder", () => {
   assert.equal(isProtected("docs/features/order-refunds.md", []), true);
   assert.equal(isProtected("docs/stories/ST-001-x.md", []), false);
   const agent = (path) => readFileSync(resolve(here, "..", path), "utf8");
-  for (const name of ["story-builder", "story-worker"]) {
-    assert.match(agent(`.opencode/agents/${name}.md`), /resource: docs\/features\/\*\n\s+effect: deny/, name);
-  }
+  assert.match(agent(".opencode/agents/story-worker.md"), /resource: docs\/features\/\*\n\s+effect: deny/);
+  // The builder of a run may write one – in a commit of its own, which the orchestrator sets aside for the user.
+  assert.doesNotMatch(agent(".opencode/agents/story-builder.md"), /docs\/features/);
   assert.match(agent(".claude/agents/story-worker.md"), /path-guard\.ts" --deny [^']*docs\/features\//);
 });

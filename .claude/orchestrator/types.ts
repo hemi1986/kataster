@@ -58,6 +58,18 @@ export interface Interaction { story: string; effect: string }
 /** An `Interaction` as another story of the run sees it: `from` is the story whose builder or reviewer reported it. */
 export interface SiblingFinding extends Interaction { from: string }
 
+/**
+ * Changes of a builder that are not the builder's to make (the glossary, an ADR, a feature spec, another story, the harness
+ * files) and that the orchestrator took off the branch (`proposals.ts`): the patch is the user's to apply.
+ */
+export interface Proposal {
+  /** The patch, relative to the run's directory: `proposals/st-nnn-<n>.patch` (`n`: the gate step that found them). */
+  file: string;
+  /** The paths in it, repo-relative, sorted. */
+  paths: string[];
+  at: string;
+}
+
 export interface StoryRun {
   id: string;
   title: string;
@@ -104,6 +116,8 @@ export interface StoryRun {
   answered?: UserAnswer[];
   /** The IDs of the findings the user accepted: no later review looks at them again. IDs count per run. */
   accepted?: string[];
+  /** What was set aside for the user, one entry per patch file; absent in a state written before. */
+  proposals?: Proposal[];
 }
 
 export interface RunState {
@@ -194,8 +208,8 @@ export interface RehearsalProbe {
 export interface StoryProbe {
   status: string;
   lane: Lane;
-  /** Items of the acceptance criteria as `- [ ]` / `- [x]`. */
-  checklist: { done: boolean; text: string }[];
+  /** Items of the acceptance criteria as `- [ ]` / `- [x]`; `text` is the whole item, `first` its first line when it has more. */
+  checklist: { done: boolean; text: string; first?: string }[];
   /** Gherkin scenarios with and without a test titled `ST-NNN: <scenario>`. */
   coverage: { covered: string[]; missing: string[] };
   /** What is left to build before `done` (`buildErrors`). */

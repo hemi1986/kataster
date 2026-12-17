@@ -134,9 +134,12 @@ test("story-builder: one agent in both harnesses, short, with the worker's cuts"
   assert.ok(body(claude).split("\n").length <= 15, "at most 15 lines");
   assert.match(body(claude), /task names everything you need/);
   assert.match(body(claude), /last message is the\s+JSON/);
-  // the same permissions as the story-worker
+  // The permissions of the story-worker – but the builder may write the glossary, an ADR and a feature spec: its commit of them
+  // is set aside for the user. The reviews stay the orchestrator's.
   const rules = (text) => text.split("\n---")[0].split("permissions:")[1];
-  assert.equal(rules(opencode), rules(read(".opencode/agents/story-worker.md")));
+  const withoutDocs = rules(read(".opencode/agents/story-worker.md")).replace(/  - action: edit\n    resource: (CONTEXT\.md|docs\/adr\/\*|docs\/features\/\*)\n    effect: deny\n/g, "");
+  assert.equal(rules(opencode), withoutDocs);
+  assert.match(rules(opencode), /resource: docs\/reviews\/\*/);
   assert.doesNotMatch(claude + opencode, /worker\.ts|story-metrics/);
 });
 

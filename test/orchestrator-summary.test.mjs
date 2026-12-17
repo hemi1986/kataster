@@ -192,3 +192,19 @@ test("the title of the pull request and its body: the whole text up to 60 000 ch
   assert.ok(long[kept.length] === "\n", "cut at the end of a line");
   assert.equal(prBody("x".repeat(PR_BODY_MAX), "p").cut, false);
 });
+
+// --------------------------------------------------------------------------
+// Protected changes: what waits, and what the user has to apply
+// --------------------------------------------------------------------------
+test("Waiting and Proposed changes: after the stories not merged, with the patch under the run's directory; a text of a model is one line", () => {
+  const spike = done("ST-001", { proposals: [{ file: "proposals/st-001-03.patch", paths: ["CONTEXT.md", "docs/stories/ST-002-b.md"], at: "2026-12-16T10:00:00.000Z" }] });
+  const text = render([spike, story("ST-003", { phase: "blocked", blocked: { kind: "question", detail: "which?", from: "implementing", at: "t" } })], {
+    runDir: ".claude/state/orchestrator/2026-12-16",
+    waiting: [{ id: "ST-002", title: "Check @stock", why: "held: ST-001 proposes a change to it" }, { id: "ST-004", title: "Use it", why: "waits for ST-003 (blocked: question)" }],
+  });
+  assert.deepEqual(headings(text), ["Merged stories", "Stories not merged", "Waiting", "Proposed changes – apply them before you merge"]);
+  assert.match(text, /## Waiting\n\n- ST-002 – Check @​stock – held: ST-001 proposes a change to it\n- ST-004 – Use it – waits for ST-003 \(blocked: question\)\n/);
+  assert.match(text, /- ST-001 – `CONTEXT\.md`, `docs\/stories\/ST-002-b\.md` – patch `\.claude\/state\/orchestrator\/2026-12-16\/proposals\/st-001-03\.patch`/);
+  assert.match(text, /git -C <integration worktree> apply --3way --index <patch>/);
+  assert.match(text, /commit and push/);
+});

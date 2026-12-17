@@ -61,11 +61,11 @@ export const FLAKY_LOG = "docs/stories/metrics/flaky.jsonl";
 /** Collected metrics never make a tree dirty (the convention of `lib/git.ts`); the orchestrator commits them itself. */
 const METRICS_DIR = "docs/stories/metrics/";
 /** Words of the commits the orchestrator makes on a story branch itself – they are no work of the builder. */
-const OWN_SUBJECT = (id: string): RegExp => new RegExp(`^${escapeRegExp(id)}: (start|restore the generated backlog|review round \\d+)$`);
+const OWN_SUBJECT = (id: string): RegExp => new RegExp(`^${escapeRegExp(id)}: (start|restore the generated backlog|set aside proposed changes|review round \\d+)$`);
 /** The story files that are not this story's: `docs/stories/ST-NNN-….md`. */
-const STORY_FILE = /^docs\/stories\/[A-Za-z]+-\d+(?:-[^/]*)?\.md$/;
+export const STORY_FILE = /^docs\/stories\/[A-Za-z]+-\d+(?:-[^/]*)?\.md$/;
 
-const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const fail = (name: GateName, summary: string, excerpt = ""): GateResult => ({ name, ok: false, summary, excerpt: clip(excerpt) });
 const pass = (name: GateName, summary: string): GateResult => ({ name, ok: true, summary, excerpt: "" });
 
@@ -142,8 +142,11 @@ export function criteriaProblems(id: string, facts: CriteriaFacts): { problems: 
   for (const item of items.filter((i) => !i.done)) problems.push(`criterion is not ticked: "${item.text}"`);
 
   const tests = new Set(facts.probe.testFiles);
+  // The first line of an item that runs over several is a name too, as long as no other item is called the same.
+  const called = (i: { text: string; first?: string }): string => norm(i.first ?? i.text);
   for (const item of items) {
-    const mine = facts.evidence.filter((e) => norm(e.criterion) === norm(item.text));
+    const byFirst = item.first !== undefined && items.filter((i) => called(i) === called(item)).length === 1;
+    const mine = facts.evidence.filter((e) => norm(e.criterion) === norm(item.text) || (byFirst && norm(e.criterion) === called(item)));
     if (!mine.length) {
       problems.push(`criterion without evidence (name it in "criteria" exactly as written): "${item.text}"`);
       continue;
@@ -298,7 +301,7 @@ function committedPaths(worktree: string, mergeBase: string): string[] | null {
   return r.ok ? parseZ(r.stdout) : null;
 }
 
-function glossaryAtBase(worktree: string, mergeBase: string): string[] {
+export function glossaryAtBase(worktree: string, mergeBase: string): string[] {
   const shown = git(worktree, ["show", `${mergeBase}:.claude/project.json`]);
   let profile: Record<string, unknown> = {};
   if (shown.ok) {
@@ -422,7 +425,9 @@ function criteria(env: Env): { result: GateResult; unproven: string[] } {
   const { ctx } = env;
   const probed = probeStory(ctx.worktree, ctx.story.id);
   if (!probed.ok) return { result: fail("criteria", "the story cannot be probed", probed.detail), unproven: [] };
-  const changed = new Set(env.committed ?? []);
+  // What the builder changed and the orchestrator set aside for the user is changed work as well (`proposals.ts`): a criterion
+  // that asks for it is proven by its path.
+  const changed = new Set([...(env.committed ?? []), ...(ctx.story.proposals ?? []).flatMap((p) => p.paths)]);
   const { problems, unproven } = criteriaProblems(ctx.story.id, {
     type: ctx.story.type,
     probe: probed.story,

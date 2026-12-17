@@ -35,7 +35,8 @@ import type { FailureKind, HarnessAdapter, ModelChoice, StepReply, StepRequest, 
 import {
   chooseDiff, continuePrompt, decidedAnswers, DIFF_EXCLUDES, implementPrompt, isFullPrompt, loadRules, MAX_DIFF, retryPrompt, reviewPrompt, sayOf,
 } from "./prompts.ts";
-import type { PreviousFinding, PromptFacts } from "./prompts.ts";
+import type { AsideFact, PreviousFinding, PromptFacts } from "./prompts.ts";
+import { patchText } from "./proposals.ts";
 import { lastReview } from "./reviews.ts";
 import { IMPLEMENT_SCHEMA, REVIEW_SCHEMA } from "./schemas.ts";
 import type { Store } from "./store.ts";
@@ -458,15 +459,17 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
 
   /** The prompt of this step for the current order and session, or the reason it could not be made. */
   const build = (full: boolean): { ok: true; prompt: string } | { ok: false; detail: string } => {
-    if (isImplement && !full) return { ok: true, prompt: implementPrompt(order, story, { harness, schema, full: false }) };
+    // What was set aside for the user in earlier rounds: every prompt of a story that has proposals names it.
+    const aside: AsideFact[] = (story.proposals ?? []).map((p) => ({ paths: p.paths, patch: patchText(join(store.dir, p.file)) }));
+    if (isImplement && !full) return { ok: true, prompt: implementPrompt(order, { ...story, aside }, { harness, schema, full: false }) };
     const since = isImplement || !previous.length ? null : lastReview(story, step as ReviewerName)?.commit ?? null;
     const gathered = gatherFacts({ worktree, story, base: run.integrationBranch, rules: isImplement ? "build" : "review", diff: !isImplement, since, fromSiblings: siblingFindings(run, story) });
     if (!gathered.ok) return { ok: false, detail: gathered.detail };
     return {
       ok: true,
       prompt: isImplement
-        ? implementPrompt(order, gathered.facts, { harness, schema, full: true })
-        : reviewPrompt(step as ReviewerName, gathered.facts, { harness, schema, previous }),
+        ? implementPrompt(order, { ...gathered.facts, aside }, { harness, schema, full: true })
+        : reviewPrompt(step as ReviewerName, { ...gathered.facts, aside }, { harness, schema, previous }),
     };
   };
 
