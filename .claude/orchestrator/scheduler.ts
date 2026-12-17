@@ -72,6 +72,30 @@ export interface RunningStory {
   conflictKeys: readonly string[];
 }
 
+/** A story the run took up again (`resume`, `answers`, `retry`): under way, with its own slot, and no runner yet. */
+export interface ResumedStory {
+  id: string;
+  /** The slot its worktree was set up with; the setup ran with it, so it never changes. Null: it had none. */
+  slot: number | null;
+  conflictKeys: readonly string[];
+}
+
+/**
+ * The story under way that may get its runner now, or null. Stories that were blocked one after the other can be under way
+ * together after `answers` or `retry` although they never ran together: the same rule holds as for a new one – it starts
+ * only when its keys overlap with none that runs (no keys count as `*`) and its stored slot is free. The first such one in the
+ * run's order starts; with none, the caller waits for a runner to end and asks again.
+ */
+export function pickResumed(resumed: readonly ResumedStory[], running: readonly RunningStory[], takenSlots: readonly number[]): ResumedStory | null {
+  for (const story of resumed) {
+    if (story.slot !== null && takenSlots.includes(story.slot)) continue;
+    const keys = story.conflictKeys.length ? story.conflictKeys : [ANY];
+    if (running.some((r) => overlaps(r.conflictKeys.length ? r.conflictKeys : [ANY], keys))) continue;
+    return story;
+  }
+  return null;
+}
+
 export interface PickInput {
   /** The `ready` stories of the integration branch in backlog order. */
   entries: readonly BacklogEntry[];

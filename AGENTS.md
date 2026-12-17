@@ -175,7 +175,8 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   only while the story is written (a missing field and `touches: []` are the same). Planning – no review holds a story to it.
 - **Parallel stories:** `pickNext` (`orchestrator/scheduler.ts`) is the one place that chooses which story starts while
   others run – `conflictKeys` (aggregate and `touches`, `*` without or for a `tech-task`), `overlaps`, the bounded passing
-  of a `*` story; `nextEntry` is it with nothing running. The driver (`driver.ts`) runs one runner per story, `run.parallel`
+  of a `*` story; `nextEntry` is it with nothing running; `pickResumed` applies it to stories taken up again by `answers`,
+  `retry` and `resume` (they keep their slot). The driver (`driver.ts`) runs one runner per story, `run.parallel`
   at most; `stopReason` keeps only *new* stories from starting, the run ends when none runs. One `Mutex` for the merge, one
   for the gates (`gates.exclusive`), always in that order, re-reading story, halt and abort after the wait. A usage limit is
   one `UsageGate` for all steps. The story setup is `prepareWorktreeAsync`; the blocking `prepareWorktree` stays for the

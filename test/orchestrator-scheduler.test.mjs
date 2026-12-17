@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { nextEntry } from "../.claude/orchestrator/decide.ts";
 import { Mutex } from "../.claude/orchestrator/mutex.ts";
-import { ANY, conflictKeys, overlaps, pickNext, touchDeviations } from "../.claude/orchestrator/scheduler.ts";
+import { ANY, conflictKeys, overlaps, pickNext, pickResumed, touchDeviations } from "../.claude/orchestrator/scheduler.ts";
 
 // --------------------------------------------------------------------------
 // T16: conflict keys, overlaps, the choice of the next story
@@ -179,4 +179,16 @@ test("Mutex: one at a time in the order they came; a wait that is cut short gets
   assert.equal(lock.busy, false);
   await assert.rejects(lock.run(() => { throw new Error("x"); }), /x/);
   assert.equal(lock.busy, false, "the lock is released when the work throws");
+});
+
+test("pickResumed: the first story under way that overlaps with none that runs and whose slot is free; no keys count as `*`", () => {
+  const s = (id, slot, keys) => ({ id, slot, conflictKeys: keys });
+  const running = [{ id: "ST-009", conflictKeys: ["src/a/**"] }];
+  assert.equal(pickResumed([s("ST-001", 0, ["src/a/**"]), s("ST-002", 1, ["src/b/**"])], running, [0]).id, "ST-002", "the first overlaps with a runner");
+  assert.equal(pickResumed([s("ST-001", 0, ["src/b/**"]), s("ST-002", 1, ["src/c/**"])], running, [0]).id, "ST-002", "its slot is taken");
+  assert.equal(pickResumed([s("ST-001", 0, ["src/b/**"])], running, [0]), null, "the slot never changes");
+  assert.equal(pickResumed([s("ST-001", 1, [])], running, [0]), null, "no keys: `*` meets the runner");
+  assert.equal(pickResumed([s("ST-001", 1, [])], [], [0]).id, "ST-001", "nothing runs");
+  assert.equal(pickResumed([s("ST-001", null, ["src/b/**"])], running, [0]).id, "ST-001", "a story without a slot takes a free one");
+  assert.equal(pickResumed([s("ST-001", 0, ["src/b/**"])], [{ id: "ST-009", conflictKeys: [] }], []), null, "a runner without keys holds `*`");
 });

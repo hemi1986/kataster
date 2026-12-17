@@ -45,7 +45,7 @@ import type { FlakyEntry } from "../lib/flaky.ts";
 import { loadPrices } from "../lib/metrics.ts";
 import type { HarnessAdapter } from "./harness/types.ts";
 import { defaultSleep, runStep, settle, type StepDone, type UsageGate } from "./step.ts";
-import { pickNext, touchDeviations } from "./scheduler.ts";
+import { pickNext, pickResumed, touchDeviations } from "./scheduler.ts";
 import type { Store } from "./store.ts";
 import type { BacklogEntry, CriterionEvidence, GateReport, ImplementOutput, RunState, StepRecord, StopReason, StoryRun } from "./types.ts";
 import { createIntegration, createStoryWorktree, markStarted, type Outcome, prepareWorktree, prepareWorktreeAsync, probeBacklog, removeWorktree } from "./worktree.ts";
@@ -711,27 +711,35 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     for (;;) {
       if (interrupted()) return interrupt();
       if (stopped.halt) return;
-      const run = read();
+      let run = read();
       if (active.size >= run.parallel) return;
-      const stories = Object.values(run.stories);
+      let stories = Object.values(run.stories);
+      const runningOf = (state: RunState): StoryRun[] => [...active.keys()].map((id) => state.stories[id]).filter((s) => s && WORK_PHASES.includes(s.phase));
 
-      // A story that is under way (after `resume`, T13) goes on before a new one starts – with the slot it has.
-      const resumed = stories.find((s) => WORK_PHASES.includes(s.phase) && s.phase !== "planned" && !active.has(s.id));
-      if (resumed) {
+      // A story that is under way (after `resume`, T13) goes on before a new one starts – with the slot it has, and only
+      // when it overlaps with none that runs: stories that were blocked one after the other can be under way together now.
+      const underWay = stories.filter((s) => WORK_PHASES.includes(s.phase) && s.phase !== "planned" && !active.has(s.id));
+      if (underWay.length) {
+        // None can start now: a runner has to end first, and nothing new starts in front of the ones that wait.
+        const resumed = pickResumed(underWay, runningOf(run), [...slots.values()]);
+        if (!resumed) return;
         if (!(await baseIsGood(run))) return;
         if (interrupted()) continue;
-        const taken = [...slots.values()];
-        startRunner(resumed.id, resumed.slot !== null && !taken.includes(resumed.slot) ? resumed.slot : freeSlot(run.parallel));
+        startRunner(resumed.id, resumed.slot ?? freeSlot(run.parallel));
         continue;
       }
 
       // No story starts while the run waits for a usage limit.
       if (!(await waitForUsageLimit())) continue;
+      // Hours may have passed: what `stopReason` looks at (the budget, the blocked stories, the runners) is read again.
+      run = read();
+      if (active.size >= run.parallel) return;
+      stories = Object.values(run.stories);
 
       const probed = await probeEntries(run.integrationWorktree);
       // A backlog that Ctrl+C kept from being read is not a red integration branch.
       if (!probed.ok && (await brokenByInterrupt("the reading of the backlog"))) return;
-      const running = [...active.keys()].map((id) => run.stories[id]).filter((s) => s && WORK_PHASES.includes(s.phase));
+      const running = runningOf(run);
       const picked = probed.ok
         ? pickNext({
             entries: probed.entries,
