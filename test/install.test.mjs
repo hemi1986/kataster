@@ -122,7 +122,7 @@ test("installs the workflow into an existing repository", () => {
   assert.match(read(dir, "AGENTS.md"), /kataster:begin/);
   // The block only points to the skills that hold the research and run rules (see base-load.test.mjs).
   assert.match(read(dir, "AGENTS.md"), /\*\*Workflows:\*\*.*`\/research`/);
-  assert.match(read(dir, "AGENTS.md"), /templates are English – translate as you fill them/);
+  assert.match(read(dir, "AGENTS.md"), /translate the English templates/);
 
   const settings = json(dir, ".claude/settings.json");
   assert.ok(settings.hooks.SessionStart[0].hooks[0].command.includes("session-start.ts"));
@@ -1018,4 +1018,47 @@ test("slice-drafter: the OpenCode rules name the project's glossary files, and a
   assert.equal(upgrade.code, 0, upgrade.out);
   assert.doesNotMatch(upgrade.out, /conflict/i);
   assert.equal(read(dir, key), readFileSync(resolve(here, "..", key), "utf8"));
+});
+
+test("a fresh profile names the orchestrator defaults that matter, and the config loader accepts it", async () => {
+  const dir = repo({ "package.json": "{}" });
+  assert.equal(run(["init", dir, "--yes", "--no-install"]).code, 0);
+  const profile = json(dir, ".claude/project.json");
+  assert.deepEqual(profile.orchestrator, { harness: "opencode", maxParallel: 1 });
+  const { loadOrchestratorConfig, DEFAULT_ORCHESTRATOR_CONFIG } = await import("../.claude/orchestrator/config.ts");
+  const loaded = loadOrchestratorConfig(profile);
+  assert.deepEqual(loaded.errors, []);
+  assert.deepEqual(loaded.config, DEFAULT_ORCHESTRATOR_CONFIG, "the block says what the defaults say");
+  const doctor = run(["doctor", dir]);
+  assert.match(doctor.out, /✓ Orchestrator configuration/);
+});
+
+test("an upgrade adds no orchestrator block to a project.json, and doctor finds no problem", () => {
+  const dir = repo({ "package.json": "{}" });
+  assert.equal(run(["init", dir, "--yes", "--no-install"]).code, 0);
+  const path = join(dir, ".claude/project.json");
+  const profile = json(dir, ".claude/project.json");
+  delete profile.orchestrator;
+  // The upgrade stamps `workflow.version` and writes the file in the installer's own form; nothing else of it changes.
+  const before = `${JSON.stringify(profile, null, 2)}\n`;
+  writeFileSync(path, before, "utf8");
+
+  const upgrade = run(["upgrade", dir, "--no-install"]);
+  assert.equal(upgrade.code, 0, upgrade.out);
+  assert.equal(read(dir, ".claude/project.json"), before, "byte for byte when the file is in the installer's form and current");
+  const doctor = run(["doctor", dir]);
+  assert.doesNotMatch(doctor.out, /Orchestrator/);
+
+  // An older file in another layout: still no `orchestrator` key, and no other key changes.
+  profile.workflow.version = "0.14.0";
+  writeFileSync(path, `${JSON.stringify(profile, null, 4)}\n`, "utf8");
+  assert.equal(run(["upgrade", dir, "--no-install"]).code, 0);
+  const after = json(dir, ".claude/project.json");
+  assert.ok(!("orchestrator" in after));
+  assert.deepEqual({ ...after, workflow: null }, { ...profile, workflow: null });
+});
+
+test("no allow rule names the orchestrator or the command that starts it", () => {
+  for (const rule of ALLOW) assert.doesNotMatch(String(rule), /orchestrator\/|staffellauf/, `ALLOW: ${rule}`);
+  for (const rule of OPENCODE_ALLOW) assert.doesNotMatch(JSON.stringify(rule), /orchestrator\/|staffellauf/, `OPENCODE_ALLOW: ${JSON.stringify(rule)}`);
 });

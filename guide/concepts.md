@@ -161,7 +161,8 @@ merges. That keeps one checkpoint with the user (merge) instead of two.
 ## Marathon runs
 
 `/implement` builds one story with you watching the pull request. `/marathon` builds several in a row without you:
-the main session becomes an **orchestrator** that only coordinates. It claims the next planned story, hands it to a
+the main session becomes an **orchestrator** that only coordinates (for an unattended run `kataster staffellauf` is the
+recommended way – see *A program that steers the run* below). It claims the next planned story, hands it to a
 **worker** (the `story-worker` agent in the worker mode of `/implement`), reads the worker's report, runs the same
 reviews as `/implement`, and merges the story into an **integration branch** `marathon/<date>` where the full gate
 runs again. At the end there is one pull request for the whole run.
@@ -212,11 +213,52 @@ own, versioned and described by a JSON schema; see *Run export* in the README.
 ## A program that steers the run
 
 `/marathon` lets a model follow a loop of scripts. `kataster staffellauf` (*Staffellauf* is German for relay race: every story
-hands the baton to the next) moves that loop into code: a program in the terminal
-starts a headless session per step, checks what it returns against a schema, runs the gates and merges – the model only
-writes code and tests. Because the run's state is a file only this program writes, a run that was cut off goes on with
-`kataster staffellauf resume`, and a blocked story is tried again with `kataster staffellauf retry`. It is built in tasks (see *The
-orchestrator* in the README); today it builds one story at a time or, with `--parallel`, several whose `touches` do not overlap, with OpenCode or Claude Code.
+hands the baton to the next) moves that loop into code: a program in your terminal picks the next story, starts a headless session
+per step, checks what it returns against a schema, runs the gates and merges. Because the run's state is a file only this program
+writes, a run that was cut off goes on with `kataster staffellauf resume`, and a blocked story is tried again with
+`kataster staffellauf retry`. It builds one story at a time or, with `--parallel`, several whose `touches` do not overlap, with
+OpenCode or Claude Code. The README, *Unattended runs*, is the manual; this is the idea.
+
+**Who decides what.** Code decides the order of the stories, which gates run and in which order, what a review means (the reviewer's
+verdict can only make the outcome stricter, never milder) and the merge. The model writes code, tests and findings – nothing else.
+It keeps no books: branch, story status, metrics, review files and the merge are the program's. What a model could only guess – a
+domain decision the spec leaves open – ends as a question for you, never as code.
+
+**The life of a story** is a state machine. Only `machine.ts` changes a story's phase, and a pair of phase and event it does not know is an
+error, so a story cannot be merged without its gates and its reviews:
+
+```mermaid
+stateDiagram-v2
+    [*] --> planned
+    planned --> implementing: started (worktree and branch made)
+    planned --> blocked: setup-failed
+
+    implementing --> verifying: builder reports ready
+    implementing --> blocked: builder reports blocked or spec-wrong
+    implementing --> blocked: invalid output after one retry, or step failed twice
+
+    verifying --> reviewing: gates green, a reviewer is due
+    verifying --> merging: gates green, no reviewer due (fast lane)
+    verifying --> implementing: gates red, fix round
+    verifying --> blocked: gates red, fix-rounds used up
+
+    reviewing --> reviewing: review in, next reviewer due
+    reviewing --> merging: nothing left to fix
+    reviewing --> implementing: findings, fix round
+    reviewing --> blocked: review-block, still-open, fix-rounds, invalid output or step failed
+
+    merging --> done: updated, gates green, merged
+    merging --> implementing: conflict or gates red, fix round
+    merging --> blocked: fix-rounds used up, or the update failed
+
+    blocked --> implementing: answered or retry, branch exists
+    blocked --> planned: answered or retry, no branch (a fresh start)
+    blocked --> merging: finding accepted, or a merge conflict taken up again
+    done --> [*]
+```
+
+A *fix round* is every return to `implementing` from `verifying`, `reviewing` or `merging`; `maxFixRounds` (default 3) bounds them.
+A `blocked` story waits for you: a question to answer, a story to rework (`spec`), or a `retry`. The run goes on with the next story.
 
 ## Why a local mirror
 

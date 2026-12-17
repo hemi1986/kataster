@@ -807,14 +807,14 @@ export function agentsBlock(profile) {
 
 Skills live in \`.claude/skills/\`, the OpenCode wiring in \`.opencode/\`.
 
-- **Profile:** \`.claude/project.json\` – stack, languages, commands, backlog backend (with a tracker \`docs/stories/\` is the mirror, \`/backlog\` syncs). Read it before assuming anything.
-- **Map:** \`docs/workflow.md\` – sources of truth, commands, phases, rules. Read it when unsure where something belongs.
+- **Profile:** \`.claude/project.json\` – stack, languages, commands, backlog backend (with a tracker \`docs/stories/\` is the mirror, \`/backlog\` syncs). Read it first.
+- **Map:** \`docs/workflow.md\` – sources of truth, commands, phases, rules. Read it when unsure.
 - **Repo map (brownfield):** \`docs/architecture/repo-map.md\` – packages, edges, adopted slices.
 - **Start:** greenfield → \`/bootstrap\`, existing code → \`/adopt\`.
 - **Never guess:** unclear → a hotspot (\`HS-n\`) or \`[OPEN]\` plus a row in \`OPEN_QUESTIONS.md\`.
 - **Checks:** \`docs/engineering/checks.yaml\`, \`docs/architecture/boundaries.yaml\` (only new violations fail).
 - **Language:** domain terms exactly as in \`CONTEXT.md\`; UI words from its \`_UI (<lang>)_\` lines. Write docs, stories
-  and ADRs in \`languages.artifacts\` (the templates are English – translate as you fill them). Frontmatter, the markers in \`docs/workflow.md\`, Gherkin keywords and IDs stay as in
+  and ADRs in \`languages.artifacts\` (translate the English templates). Frontmatter, the markers in \`docs/workflow.md\`, Gherkin keywords and IDs stay as in
   the template.
 - **1-command rule:** one story = one command + its events on one aggregate, at most 4 Gherkin scenarios
   (\`type: domain\`); UI tweaks, refactors, dependencies and setup are \`type: chore\` or \`task\`.
@@ -826,7 +826,8 @@ Skills live in \`.claude/skills/\`, the OpenCode wiring in \`.opencode/\`.
 - **Reviews:** \`code-reviewer\` and \`acceptance-tester\` report findings and never create stories.
   ${reviews}
 - **Workflows:** \`/implement\` (\`--worker\`: \`story-worker\`), \`/marathon\`, \`/research\`, \`/feature\` – the skill of that
-  name holds the rules. \`marathon.json\` changes only through \`marathon-state.ts\`.
+  name holds the rules. \`marathon.json\` changes only through \`marathon-state.ts\`. \`kataster staffellauf\`: the user starts it
+  in a terminal, an agent never.
 - **Query:** \`node .claude/skills/domain-model/scripts/q.ts <ID|command>\` – read a file whole only to edit it.
 - **Gate:** \`node .claude/skills/implement/scripts/verify.ts\`.
 - **Metrics:** skills mark phases with \`story-metrics.ts mark\` (skill \`metrics\`); never edit

@@ -16,7 +16,8 @@ Works in two situations:
   aggregates, the data model and the ADRs, and derives the foundation stories and first vertical slice.
 
 The same workflow then handles every large idea (`/shape`), every feature (`/feature`), every story review
-(`/review-stories`), implementation (`/implement`) and backlog care (`/groom-backlog`, `/retro`).
+(`/review-stories`), implementation (`/implement`) and backlog care (`/groom-backlog`, `/retro`). Several stories in a row,
+without you, are built by `kataster staffellauf` in a terminal of your own (see *Unattended runs* below).
 
 ```bash
 npx kataster init
@@ -137,6 +138,7 @@ Existing `CONTEXT.md` and `docs/` are never touched.
 | `/backlog [status\|pull\|push]` | Keep `docs/stories/` in sync with GitHub Issues or Jira |
 | `/groom-backlog [scope]` | Periodic challenge: is this backlog still worth building? |
 | `/implement [ST-NNN]` | One story on its branch: domain = test-first, `chore`/`task` = checklist without Gherkin matching; reviewed in the lane its `type` and `risk` give it (fast, light, full); `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` is the worker mode an orchestrator starts |
+| `kataster staffellauf` (a terminal command, not a slash command) | **The recommended unattended run.** A program, not a model session, builds the ready stories one after the other or side by side, each in a worktree, runs the gates and the reviews, merges into `staffellauf/<date>` and ends with one pull request; `--check`, `--dry-run`, `status`, `answers`, `resume`, `retry`, `export` – see *Unattended runs* |
 | `/marathon [resume]` | **Experimental.** Unattended run: the main session orchestrates story after story – claim, `story-worker`, reviews, merge into `marathon/<date>`, verify – and ends with one pull request; `--max-stories`, `--max-failures`, `--no-gate-foundation`, `--budget-tokens`, `--budget-usd`, `--max-batch` |
 | `/improve-codebase-architecture` | Scan for deepening opportunities, present them, grill one |
 | `/retro` | Retrospective on a session, proposing rule changes |
@@ -403,7 +405,7 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
     "gate": { "risk": ["high"], "labels": ["security", "auth", "payment", "privacy"] }
   },
   "stories": { "sentencePattern": "\\bEn tant que\\b.+?\\bje veux\\b.+?\\bafin de\\b" }, // optional
-  "orchestrator": { "harness": "opencode", "maxParallel": 1, "limits": { "maxFixRounds": 3 } } // optional, names only what differs
+  "orchestrator": { "harness": "opencode", "maxParallel": 1 } // optional, names only what differs from the defaults
 }
 ```
 
@@ -420,9 +422,9 @@ for under the new name, and its branch is not found.
 English. `## Editorial changes` stays valid next to it, so older ADRs keep their log; `init` and `upgrade` never write the key,
 and `doctor` names a value that is not a single line of text without a leading `#`.
 
-`orchestrator` configures `kataster staffellauf` (`docs/plans/deterministic-orchestrator.md`, built step by step – see *The
-orchestrator* below for what runs today). The block names only what differs from the defaults in
-`.claude/orchestrator/config.ts`; an unknown key or a value of the wrong type is an error with its path
+`orchestrator` configures `kataster staffellauf` (*Unattended runs* below lists every key with its default). The block names only
+what differs from the defaults in `.claude/orchestrator/config.ts`; `init` writes `harness` and `maxParallel`, and a project without the
+block runs on the defaults. An unknown key or a value of the wrong type is an error with its path
 (`orchestrator.limits.maxFixRounds: …`), and `doctor` reports it. Its state lives in `.claude/state/orchestrator/`,
 which the hooks keep sessions from editing.
 
@@ -575,168 +577,321 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
   orchestrator reviews and sends findings back to the same branch. The cut is identical in Claude Code and OpenCode
   and enforced by the agent (no subagent tool, no questions).
 
-## The orchestrator (`kataster staffellauf`, in progress)
+## Unattended runs: `kataster staffellauf`
 
-`kataster staffellauf` (*Staffellauf* is German for relay race: every story hands the baton to the next; `kataster run` is an alias
-from 0.15.0 and behaves the same) is the marathon without a model steering it: a program in your terminal picks the stories, makes a
-worktree for each, starts one headless harness session per step, checks the JSON it returns, runs the gates and merges.
-Only the steps themselves – writing code and tests – are the model's. The plan is `docs/plans/deterministic-orchestrator.md`;
-it is built in tasks, and this is what runs today (T01–T16, apart from what is named below):
+`kataster staffellauf` (*Staffellauf* is German for relay race: every story hands the baton to the next;
+`kataster run` is an alias from 0.15.0 and behaves the same) builds stories one after the other – or several side by side – without you and ends
+with one pull request. It is the marathon without a model steering it: a program in your terminal picks the stories, makes a
+worktree for each, starts one headless harness session per step, checks the JSON that comes back, runs the gates and merges.
+The model writes code, tests and review findings; the program decides the order, the gates, what a review means and the merge
+([the guide](guide/concepts.md#a-program-that-steers-the-run) has the state diagram of a story).
+
+It has run in real projects. What has not been measured is whether its JSON reviews find as much as the reviews of `/marathon`.
+
+### When to use it
+
+| You want | Use |
+|---|---|
+| one story, with you watching | `/implement` |
+| several stories without you – the recommended way | `kataster staffellauf` |
+| the same, steered by a model session in Claude Code or OpenCode | `/marathon` ([Marathon runs](#marathon-runs-experimental); it stays as it is) |
+
+Use it when the stories are `ready`, have criteria a test can prove, and the project has a green `verify` – a red base ends
+the run before it starts. You start it yourself in a terminal: it refuses to run inside a Claude Code or OpenCode session, and it is in no
+`ALLOW` list. It commits and merges, so an agent could use it to get around a `deny` of the project.
+No skill, command or agent starts it. Your checkout is never switched: the worktrees live next to the repository
+(`../.<repo>-worktrees/<run>/`), the main checkout keeps its branch, index and files, and you can go on working in it. A blocked
+story keeps its worktree and branch for you to look at.
+
+### Your first run
+
+1. **Prepare.** `kataster upgrade` (the payload must be current), commit `.claude/` and the stories you want built – a run is cut from
+   a commit and does not see uncommitted files – and set the permissions of your harness (*Setup and permissions*).
+2. **Check.** `kataster staffellauf --check` runs the checks before a run and calls no model: Node, git, the harness and its
+   agents, the configuration, permissions, the commands the verify gate needs. An `error` stops the run, a `warning` is worth reading.
+3. **Rehearse.** `kataster staffellauf --dry-run` plays the run with its own decisions: the order the stories would be built in *if each of
+   them ends done* (a chain A → B → C is whole, a closing `feature-check` story stands last), where the run would end
+   (`max-stories`, `foundation-gate`, `nothing-left`), which stories it leaves with the reason (`waits for ST-005 (not in --stories)`,
+   `is draft, not ready`, …) and the open hotspots of the model that the stories on the way name – a builder may not decide those and
+   could stop there. It calls no model, creates no branch or worktree and changes no file; exit 0 whatever it shows – a hint, not a gate.
+   `--dry-run --markdown > plan.md` prints the same as a document with the file, type, dependencies, `touches`, open questions and
+   criteria of every story and four questions to check by reading; `--markdown` alone is wrong use (exit 2). `--stories`,
+   `--max-stories` and `--budget-usd` count as in a run (a budget cannot be predicted, so a line says so).
+4. **Start small.** `kataster staffellauf --stories ST-001 --no-push` builds one story and keeps the run local.
+5. **Start.** `kataster staffellauf` builds up to `maxStories` (6) stories. Before the first one the integration worktree is set up
+   like a story's and `verify.ts` runs there: a red base (or a failing install) ends the run at once – no story, no model call,
+   exit 1 – because every story would inherit the failure. Fix the base and start again.
+6. **Watch.** In another terminal: `kataster staffellauf status [--json]` shows the latest run – story, phase, fix rounds, time, tokens and
+   the reason of a block – and the reset time of a usage limit the run waits for. The run's files are in
+   `.claude/state/orchestrator/<run>/` (`run.json`, `log.jsonl`, the prompt and output of every step, the gate logs); the hooks keep
+   sessions from editing them.
+7. **The pull request.** The run ends with at least one merged story: it checks the integration branch once more, writes
+   `summary.md` next to `run.json` and – unless you said `--no-push` – pushes `staffellauf/<date>` and opens a pull request whose
+   text is the summary (*The finish*). You review and merge it; the run never does. If the terminal shows blocked stories,
+   continue with *Questions and answers*.
 
 ```bash
 kataster staffellauf --check                # the checks before a run, no model call
-kataster staffellauf --dry-run              # … then the rehearsal: order, end of the run, stories left, open questions
-kataster staffellauf --dry-run --markdown > plan.md   # the same as a document with the criteria of every story
+kataster staffellauf --dry-run              # … then the rehearsal
+kataster staffellauf --dry-run --markdown > plan.md
 kataster staffellauf --stories ST-001 --no-push
-kataster staffellauf status [--json]        # the latest run: story, phase, rounds, time, tokens, reason
-kataster staffellauf answers [<run>]        # apply your answers to the run's questions and go on (--budget-usd <n>)
+kataster staffellauf                        # a run: --stories, --max-stories, --parallel, --harness, --budget-usd, --no-push
+kataster staffellauf status [--json]
+kataster staffellauf answers [<run>]        # apply your answers and go on (--budget-usd <n>)
 kataster staffellauf resume [<run>]         # go on with a run that was cut off or has stopped (--budget-usd <n>)
 kataster staffellauf retry ST-001           # try a blocked story again without an answer (--budget-usd <n>)
 kataster staffellauf export <run> --out <dir>   # the sessions of a run as kataster.run files, plus index.json
 ```
 
-- **One harness per run.** `--harness opencode` (the default) or `--harness claude`, also
-  `orchestrator.harness` in `.claude/project.json`.
-- **Stories side by side.** `--parallel n` (1 to 4; `orchestrator.maxParallel`, default 1) builds up to n stories at the
-  same time, each in a worktree of its own. A story's **`touches:`** (paths or globs) and its aggregate decide what may run
-  together: stories whose paths overlap wait for each other, and a story without `touches` – and every `tech-task` – runs
-  alone. Say what a story changes, a module folder rather than single files; what it changes beyond that is a note in the
-  summary. Merges go one after the other, each after a rebase and a gate run of its own. Every story runs in a **slot**
-  (`KATASTER_SLOT`, 0 to n-1, in the environment of its steps and gates): use it for ports and test databases of your
-  own; `orchestrator.gates.exclusive` (default `true`) keeps the gates from running two at a time, and a project with one
-  fixed test database stays at `--parallel 1`. A usage limit holds up all of them until the reset; Ctrl+C lets every
-  step in hand end.
-- **Rate limits and usage limits.** A rate limit is waited out (the harness's hint, else 1, 2, 4 … minutes) up to
-  `orchestrator.limits.rateLimitWaitMinutes` (60) in all. A limit whose reset is further away than that is a subscription's
-  usage limit: the run waits until the reset, up to `usageLimitWaitMinutes` (330; `0` never waits), says so in the terminal
-  and in `staffellauf status`, and Ctrl+C ends the wait at once. A later reset, or a limit that is back right after the wait, stops
-  the run with the reset time – go on with `kataster staffellauf resume`. After either limit a step that had reached a session
-  starts in a new one with the full prompt: the builder finds its work in the worktree, a review begins again.
-- **Cost and budget.** `--budget-usd` (`limits.budgetUsd`) is checked before a new story starts, not between the steps of
-  one. Where the harness reports no cost, or 0 for tokens it used (OpenCode with a subscription), the cost is computed
-  from `metrics.prices` or the built-in Claude list, for the model `orchestrator.steps` names. A step without a named model
-  or a price does not count; `--check` warns about those when a budget is set.
-- **With Claude Code** a step is one `claude -p` process (`--output-format stream-json --json-schema`, the prompt on stdin).
-  `--check` tells you what is missing: Claude Code 2.1.259 or newer; the three agents in `.claude/agents`, the two
-  reviewers with `StructuredOutput` in their `tools:` list (`kataster upgrade` brings it – without it `--json-schema` gives
-  no structured answer); the repository trusted (start `claude` once in it and accept the dialog – an untrusted repository
-  ignores the allow rules; only the entry of the Git main folder counts, so a trusted folder above the repository does not,
-  and for a project in a subfolder the folder of the repository does, not the subfolder; a worktree of a trusted
-  repository is trusted); allow rules for `Edit(/**)` (needed with `dontAsk`, which refuses every write without it; not
-  with `acceptEdits`), `git add`, `git commit` and your test commands in `.claude/settings.json` or your own settings.
-  `.claude/settings.local.json` is not in a worktree, so it does not count, and `.claude/settings.json` must be committed:
-  the worktrees see the committed state. Worth adding as well, but not required – `--check` does not test it: `Bash(mkdir *)`.
-  `dontAsk` refuses `mkdir -p` without it (measured), and in one trial the builder gave up on that. Writing a file through the
-  shell (`cat > file <<EOF`) is refused too; the builder then uses the Write tool, which `Edit(/**)` covers – the rule for edits applies to Write as well, so it needs no rule beyond that one. A step loads
-  no MCP server of yours except the `.mcp.json` of the repository. The adapter never writes a permission or a setting. `orchestrator.claude.permissionMode` is `dontAsk` (default) or `acceptEdits`;
-  `orchestrator.limits.budgetUsd` is enforced per call by `--max-budget-usd`, with what is left of it.
-- **Every lane.** A story goes from `ready` to `done` on the integration branch `staffellauf/<date>`: worktree, builder
-  step, the five gates (protected paths, committed, spec unchanged, criteria, verify), the reviews of its lane, rebase,
-  gates again, `git merge --no-ff`, bookkeeping (`done`, backlog, repository map) in the commit `ST-NNN: done`. The
-  `fast` lane (`chore`/`task` with `risk: low`) has no review; `light` has the code reviewer, `full` the code reviewer
-  and then the acceptance tester, each in a new session. A builder that reports a risk the lane did not cover raises
-  the lane to `full`.
-- **Changes that are yours to make.** A builder whose criterion asks for a change to the glossary, an ADR, a feature spec
-  or another story makes it in a commit of its own. Before the gates the orchestrator takes such changes (and any other
-  of `.claude/`, `.opencode/`, `AGENTS.md`, `CLAUDE.md`, `OPEN_QUESTIONS.md`) off the branch – commits and working tree –
-  and keeps them as a patch, `.claude/state/orchestrator/<run>/proposals/st-NNN-<n>.patch`. The story goes on without
-  them, no fix round is lost, and the reviewers count them as made. They are in no merge: the end of the run lists each
-  patch with the command `git -C <integration worktree> apply --3way --index <patch>`; commit and push the result before
-  you merge the pull request. A story whose file another story proposes to change does not start in that run.
-- **Reviews are JSON.** A reviewer answers with one JSON object (`code-reviewer` and `acceptance-tester` write no file
-  in this mode); the orchestrator numbers the findings (`CR-1`, `AT-1`, …), decides what follows (`decideReview`: fix
-  pass, merge, or blocked) and renders `docs/reviews/ST-NNN-code-review.md` / `-acceptance.md` in the table form of
-  the marathon from its own state – committed as `ST-NNN: review round <n>` (only written with
-  `artifacts.commitReviews: false`) and rendered again before the merge. A re-review gets the whole diff, the
-  earlier findings with what the builder said, and – when the branch was neither rebased nor merged since – what
-  changed since the reviewer's last review.
-- **Questions and answers.** As soon as a story blocks, and when the run ends, the run writes its questions to
-  `.kataster/questions-<run>.md` in your checkout (ignored by git). It holds what the builder asked, the `domain` and
-  `product` questions of every review round (merged stories too) and, for a story a review or the round limit stopped, a
-  question of the orchestrator's own: `A` one more fix round, `B` accept the finding and merge – with a merge blocker, or
-  where there is nothing to accept (red checks, a conflict), `B` sends the story back to planning instead. Write after
-  `**Answer:**` (`ok`, a letter, your own words or `talk`), then run `kataster staffellauf answers` in a terminal of your own
-  (`answers <run>` for another run than the latest with open questions). A story goes on when every question that blocks
-  it is answered; `spec` blocks are never continued (`/review-stories`), and a story blocked by a crashed step or a
-  failed setup waits for `kataster staffellauf retry ST-NNN`. While the pull request is open the same run goes on; once the integration branch is
-  merged, the continued stories are built afresh in a new run from the new base. Applied answers land in
-  `docs/stories/OPEN_QUESTIONS.md` on the integration branch; where a merged branch continues no story, the rows are
-  printed for you to paste. What you decided stands in every later full prompt of the story, the reviewers' included, and
-  an accepted finding is not raised again. A new run keeps the cost budget and counts from zero; in the same run a
-  used-up budget refuses the answers that would continue a story until `--budget-usd <n>` raises the limit of the run.
-- **Interrupting and going on.** Ctrl+C once: the step in hand ends, its result is kept, nothing new starts. Twice: the
-  step is stopped. A third time the command quits at once. Either way `kataster staffellauf resume` goes on where the run is –
-  also after a crash, a `kill -9`, an expired login or a failed push. It takes the run's harness and limits, ends the
-  processes a killed run left behind, aborts a half-done merge and stashes what a cut-off step left in a worktree (it
-  never resets or cleans one). A story that is merged already is not merged again. `resume` refuses once the integration
-  branch is merged, and while a story is under way with the cost budget used up (`--budget-usd <n>` raises it).
-- **Retrying a story.** `kataster staffellauf retry ST-NNN` takes the newest run in which the story is blocked and tries it
-  again: after a failed setup or step, a red gate, or findings that stayed open – the builder is told again what it still
-  owes. A story that waits for an answer goes through `answers`; one blocked as `spec` is reworked with `/review-stories`. A story you finished by hand on its branch goes through the gates, the merge and the books with `kataster staffellauf retry ST-NNN`;
-  protected changes belong on the integration branch then, not on the story branch.
-- **The base is checked first.** Before the first story the integration worktree is set up like a story's and `verify.ts`
-  runs there. A red base (or a failing install) ends the run at once – no story, no model call, exit 1 – because every
-  story would inherit the failure. Fix the base and start again. `--check` and `--dry-run` do not do this.
-- **`--dry-run` is a rehearsal.** It plays the run with the run's own decisions and calls no model, creates no branch or
-  worktree and changes no file. It prints the order the stories would be built in *if each of them ends done* (a chain
-  A → B → C is whole, a closing `feature-check` story stands last), where the run would end (`max-stories`,
-  `foundation-gate`, `nothing-left`), the stories it leaves with the reason (`waits for ST-005 (not in --stories)`,
-  `is draft, not ready`, …) and the open hotspots of the model that the stories on the way name – a builder may not decide
-  those and could stop there. `--stories`, `--max-stories` and `--budget-usd` count as in a run; a budget cannot be
-  predicted, so a line says so. It is a hint, not a gate: exit 0 whatever it shows. It reads your checkout, a run starts
-  from the base. `--dry-run --markdown` prints the same as a Markdown document – every story of the order with its file,
-  type, dependencies, `touches`, open questions and criteria, then where the run ends, what it leaves, and four questions to
-  check by reading – to stdout and nothing else, so `> plan.md` is the file; `--markdown` alone is wrong use (exit 2).
-- **`(human)` marks work only a person can do.** A checklist item that starts with `(human)` (`- [ ] (human) Check the
-  layout on two devices`, in any language, ticked or not) keeps its story out of every run: the run never starts it, the
-  rehearsal lists it as `needs a person: …`, and a story that depends on it waits and is listed with it. A person
-  finishes such a story with `/implement`. Nothing guesses from the words of an item: an unmarked one is not found.
-- **Metrics without markers.** The orchestrator knows every step's model, session, time, wait and tokens, so it writes the
-  story's `docs/stories/metrics/ST-NNN.json` itself, with the books of the merge (`ST-NNN: done`): one entry per model
-  step, a `steps` list with the gates and the merge as well, and the reviews. `story-metrics.ts report` shows a story's steps
-  and, over all stories, cost, tokens and time per kind of step with their share, the stories that needed no fix round and
-  the time spent waiting for a limit. `kataster staffellauf export <run> --out <dir>` writes the sessions of the run in the
-  `kataster.run` format (*Run export*) – one file per session, a builder's session over several rounds is one – and an
-  `index.json` that names story, step, round and file of every model step; a session that is not found is a warning. With
-  `artifacts.commitMetrics: false` the file stays in your checkout.
-- **The flaky log** (`docs/stories/metrics/flaky.jsonl`) is written by the orchestrator on the integration branch, with
-  `ST-NNN: done`; it is never on a story branch, so it cannot hold a worktree or make a rebase conflict.
-- **A conflict is a round of its own.** Before a story is merged its branch is brought up to date with the integration
-  branch. If the rebase stops on a conflict, it is aborted and the same update is tried as a merge
-  (`git merge --no-commit --no-ff`): that merge names the files that really conflict, and where it runs clean – a change the
-  branch reverts itself breaks only a rebase – the orchestrator commits it and goes on to the gates, no builder involved.
-  Otherwise the builder resumes in the worktree with the conflict standing, resolves it, stages the files by name and
-  finishes with `git commit --no-edit`; the gates then refuse a merge that is not finished (`committed` is red, the
-  open files are named) and committed conflict markers. A story whose branch holds a merge commit is updated by merge from then on, never rebased again. A conflict counts as a fix round; when the rounds are used up the story is blocked, the merge
-  is aborted and the worktree stays.
-- **The finish.** When the run ends with at least one merged story and a green base, `kataster staffellauf` checks the
-  integration branch once more (`verify.ts` without `--reuse`, log `final-verify.log`), writes `summary.md` next to
-  `run.json` (merged and blocked stories, open questions, decisions made with a default, interactions found, minors,
-  flaky tests, time, tokens and cost per story and step; paths and secrets are redacted, `@name` and `#12` are defused),
-  pushes `staffellauf/<date>` with `git push -u origin` (never `--force`, never the default branch) and opens a pull request
-  with `gh` – or edits the open one of the branch – whose text is the summary (cut at 60 000 characters; the file stays
-  whole). The pull request is never merged. A red final check does not stop the run: the status is still *finished*,
-  the pull request is a **draft**, and the first line of the summary says so. Without a remote `origin`
-  nothing is pushed and no pull request is opened – one line in the summary and in the terminal, no error. `--no-push`
-  (or `orchestrator.finish.push: false`) keeps the run local; `orchestrator.finish.pullRequest: false` or a `review.pullRequest`
-  other than `gh` pushes without a pull request. What the run decided at its start is kept in `run.json`. A failing push or
-  `gh` stops the run (`finish-failed`, exit 3); the stories stay done. The integration worktree stays.
-- **Your checkout is never switched.** The worktrees live next to the repository (`../.<repo>-worktrees/<run>/`), the
-  main checkout keeps its branch, index and files. A blocked story keeps its worktree and branch for you to look at.
-- **It refuses to run inside a Claude Code or OpenCode session**, and is in no `ALLOW` list: it commits and merges, so
-  an agent could use it to get around a `deny` of the project. Start it in a terminal of your own.
-- **A run that leaves something open.** The run's end names every blocked story and, under *Waiting*, every ready story
-  that was not started because it waits – directly or through others – for a blocked story or one that another story
-  proposes to change (a story that is only beyond a limit is not one of them). Such a run is `finished`, pushes and opens its
-  pull request for what merged, and exits 3: go on with `kataster staffellauf answers` or `kataster staffellauf retry ST-NNN`, not
-  `resume`, which refuses a finished run.
-- **Exit codes:** 0 finished with every story merged · 1 error · 2 wrong use · 3 stopped – or finished with a story blocked
-  or waiting for one. A run stops, rather than blocking a story, when the
-  harness refuses the login or the rate limit does not lift, when you press Ctrl+C, or when the integration branch is
-  not what the run expects (`integration-red` – nothing is repaired). The story marathon and the adopt marathon refuse
-  to start while an orchestrator run is `running`.
+A checklist item that starts with `(human)` (`- [ ] (human) Check the layout on two devices`, in any language, ticked or not) marks
+work only a person can do: the run never starts that story, the rehearsal lists it as `needs a person: …`, and a story that depends on
+it waits and is listed with it. A person finishes such a story with `/implement`. Nothing guesses from the words of an item.
+
+### Setup and permissions
+
+One harness per run: `--harness opencode` (the default) or `--harness claude`, also `orchestrator.harness` in `.claude/project.json`.
+In both a step runs unattended – nobody can answer a permission prompt – so a command the project does not allow is refused, and the
+builder works around it or reports the story blocked. The end of the run lists every refusal in the summary under *Refused commands –
+candidates for new allow rules*. A builder needs little: editing files, `git add`, `git commit` and your test, lint and type-check
+commands. The orchestrator itself does merge, push and pull request, so none of them needs a rule for an agent. The rules in
+[Permissions for an unattended run](#permissions-for-an-unattended-run) (below) shows how to write them; leave the `git push` and `gh` entries out.
+`kataster upgrade` never adds a permission rule.
+
+**Claude Code.** A step is one `claude -p` process (`--output-format stream-json --json-schema`, the prompt on stdin). `--check` tells you
+what is missing:
+
+- Claude Code 2.1.259 or newer, and the three agents in `.claude/agents`, the two reviewers with `StructuredOutput` in their `tools:` list
+  (`kataster upgrade` brings it – without it `--json-schema` gives no structured answer).
+- **A trusted repository.** Start `claude` once in it and accept the dialog; an untrusted repository ignores the allow rules. Only the
+  entry of the Git main folder counts – a trusted folder above the repository does not, and for a project in a subfolder the folder of the
+  repository does, not the subfolder. A worktree of a trusted repository is trusted.
+- **Allow rules** in `.claude/settings.json` or your own settings for `Edit(/**)` (needed with `dontAsk`, which refuses every write without
+  it; not with `acceptEdits`; it covers the Write tool as well), `git add`, `git commit` and your test commands. `.claude/settings.local.json`
+  is not in a worktree, so it does not count, and `.claude/settings.json` must be committed: the worktrees see the committed state.
+- Worth adding, but not tested by `--check`: `Bash(mkdir *)`. `dontAsk` refuses `mkdir -p` without it (measured), and in one trial the
+  builder gave up on that. Writing a file through the shell (`cat > file <<EOF`) is refused too; the builder then uses the Write tool.
+- A step loads no MCP server of yours except the `.mcp.json` of the repository. The adapter never writes a permission or a setting.
+  `orchestrator.claude.permissionMode` is `dontAsk` (default) or `acceptEdits`.
+
+**OpenCode.** The run starts a private `opencode serve` (OpenCode 2.4 or newer; `--check` also names the agents it misses –
+`kataster upgrade` brings them). The rules are those of `.opencode/opencode.jsonc` and of the agent files. Anything
+that would ask is refused (`not allowed in an unattended run`) – the run never answers a prompt. OpenCode ships no allow rule for
+`git add` or `git commit`: add them, and your test commands, as the section below shows. Change your rules, then run `kataster upgrade`
+so that the agent files carry them (`doctor` warns until you do). Your global OpenCode config is not read by the installer.
+
+### Configuration
+
+Everything has a default in `.claude/orchestrator/config.ts`; the block `orchestrator` in `.claude/project.json` names only what
+differs. `kataster init` writes `harness` and `maxParallel`; a project without the block runs on the defaults, and `upgrade` never adds
+one. An unknown key or a value of the wrong type is an error with its path (`orchestrator.limits.maxFixRounds: …`): `doctor` reports
+it, and a run does not start. A command-line flag goes before the file.
+
+```jsonc
+"orchestrator": {
+  "harness": "opencode",              // opencode | claude – one harness for the whole run (--harness)
+  "maxParallel": 1,                   // 1 to 4 stories at the same time (--parallel)
+  "limits": {
+    "maxStories": 6,                  // stories a run may start (--max-stories)
+    "maxFixRounds": 3,                // returns to the builder per story (a red gate, findings, a conflict); then the story blocks as fix-rounds
+    "maxFailures": 3,                 // blocked stories in a row; then the run stops (max-failures)
+    "gateFoundation": true,           // stop after a merged tech-task, before the first story that is none, so you can look at the foundation
+    "budgetUsd": null,                // cost limit, checked before a story starts (--budget-usd)
+    "budgetTokens": null,             // token limit, the same way
+    "stepTimeoutMinutes": 60,         // one builder or reviewer step
+    "gateTimeoutMinutes": 20,         // one gate command and one setup command
+    "rateLimitWaitMinutes": 60,       // the longest total wait for a rate limit
+    "usageLimitWaitMinutes": 330      // the longest wait for a usage limit with a known reset; 0 never waits
+  },
+  "steps": {                          // model and effort per step and harness; null = what the agent file or OpenCode names
+    "implement":         { "opencode": null, "claude": null },   // or { "model": "provider/model", "effort": "high" }
+    "code-reviewer":     { "opencode": null, "claude": null },
+    "acceptance-tester": { "opencode": null, "claude": null }
+  },
+  "claude": { "permissionMode": "dontAsk" },   // dontAsk | acceptEdits
+  "worktree": {
+    "root": null,                     // where the worktrees go; null = ../.<repo>-worktrees (relative to the repository)
+    "setup": null,                    // commands that set up a worktree; null = commands.install when there is a package.json
+    "copy": []                        // git-ignored files copied into every worktree, e.g. [".env.test"]
+  },
+  "gates": {
+    "exclusive": true,                // never run the gates of two stories at the same time
+    "e2e": false                      // run verify.ts with --e2e
+  },
+  "finish": {
+    "push": true,                     // push the integration branch (--no-push turns it off)
+    "pullRequest": true               // open the pull request with gh
+  }
+}
+```
+
+`steps` takes a model only as you would pass it to the harness: `provider/model` for OpenCode. A step without a named model uses the
+agent file's (`agents` in the profile, *Models and effort of the agents*) or OpenCode's configuration. `setup.envFile` names an
+environment file of the project; `--check` warns when `worktree.copy` does not list it. A setup that leaves the worktree dirty (a
+rewritten lock file) fails the story's setup.
+
+### Questions and answers
+
+As soon as a story blocks, and when the run ends, the run writes its questions to `.kataster/questions-<run>.md` in your checkout
+(ignored by git). It holds what the builder asked, the `domain` and `product` questions of every review round (merged stories
+too) and, for a story a review or the round limit stopped, a question of the orchestrator's own: `A` one more fix round, `B` accept
+the finding and merge – with a merge blocker, or where there is nothing to accept (red checks, a conflict), `B` sends the story back to
+planning instead.
+
+Write after `**Answer:**` (`ok`, a letter, your own words or `talk`), then run `kataster staffellauf answers` in a terminal of your own
+(`answers <run>` for another run than the latest with open questions). A story goes on when every question that blocks it is answered.
+`spec` blocks are never continued – rework the story with `/review-stories`; a story blocked by a crashed step or a failed setup
+waits for `kataster staffellauf retry ST-NNN`.
+
+While the pull request is open the same run goes on; once the integration branch is merged, the continued stories are built afresh in
+a new run from the new base. Applied answers land in `docs/stories/OPEN_QUESTIONS.md` on the integration branch; where a merged branch
+continues no story, the rows are printed for you to paste. What you decided stands in every later full prompt of the story, the
+reviewers' included, and an accepted finding is not raised again. A new run keeps the cost budget and counts from zero; in the same run
+a used-up budget refuses the answers that would continue a story until `--budget-usd <n>` raises the limit of the run.
+
+**Changes that are yours to make.** A builder whose criterion asks for a change to the glossary, an ADR, a feature spec or another
+story makes it in a commit of its own. Before the gates the orchestrator takes such changes (the glossary files, `docs/adr/`,
+`docs/features/`, the story files of other stories and any other of `.claude/`, `.opencode/`, `AGENTS.md`, `CLAUDE.md`,
+`docs/stories/OPEN_QUESTIONS.md`) off the branch – commits and working tree – and keeps them as a patch,
+`.claude/state/orchestrator/<run>/proposals/st-NNN-<n>.patch`. The story goes on without them, no fix round is lost, and the reviewers
+count them as made. They are in no merge: the end of the run lists each patch with the command
+`git -C <integration worktree> apply --3way --index <patch>`; commit and push the result before you merge the pull request. A story
+whose file another story proposes to change does not start in that run.
+
+### Interrupting, resuming, retrying
+
+- **Ctrl+C** once: the step in hand ends, its result is kept, nothing new starts. Twice: the step is stopped. **A third time** the
+  command ends the harness processes and the gate commands it started – they have process groups of their own – and quits at once
+  (exit 130).
+- **`kataster staffellauf resume [<run>]`** goes on where the run is – after Ctrl+C, a crash, a `kill -9`, an expired login or a failed
+  push. It takes the run's harness and limits, ends the processes a killed run left behind, aborts a half-done merge and stashes what a
+  cut-off step left in a worktree (it never resets or cleans one). A story that is merged already is not merged again. `resume`
+  refuses once the integration branch is merged, for a run that is `finished` (use `answers` and `retry`), and while a story is under
+  way with the cost budget used up (`--budget-usd <n>` raises it).
+- **`kataster staffellauf retry ST-NNN`** takes the newest run in which the story is blocked and tries it again: after a failed setup
+  or step, a red gate, or findings that stayed open – the builder is told again what it still owes. A story that waits for an answer goes
+  through `answers`; one blocked as `spec` is reworked with `/review-stories`. A story you finished by hand on its branch goes through the
+  gates, the merge and the books with `retry` as well; protected changes belong on the integration branch then, not on the story branch.
+- **Only one driver at a time.** A second one is refused while the first is alive. The story marathon and the adopt marathon refuse
+  to start while an orchestrator run is `running`, and the other way round.
+
+### Parallel stories
+
+`--parallel n` (1 to 4; `orchestrator.maxParallel`, default 1) builds up to n stories at the same time, each in a worktree of its own.
+A story's **`touches:`** (paths or globs) and its aggregate decide what may run together: stories whose paths overlap wait for each
+other, and a story without `touches` – and every `tech-task` – runs alone. Say what a story changes, a module folder rather than single
+files; what it changes beyond that is a note in the summary. Merges go one after the other, each after a rebase and a gate run of its
+own.
+
+Every story runs in a **slot** (`KATASTER_SLOT`, 0 to n-1, in the environment of its steps and gates, next to `KATASTER_ORCHESTRATED`,
+`KATASTER_RUN` and `KATASTER_STORY`): use it for ports and test databases of your own. `orchestrator.gates.exclusive` (default `true`)
+keeps the gates from running two at a time. A project with one fixed test database stays at `--parallel 1`. A usage limit holds up all
+stories until the reset; Ctrl+C lets every step in hand end. The default stays 1 until parallel runs have been measured.
+
+### Limits, cost and budget
+
+- **Rate limits.** A rate limit is waited out (the harness's hint, else 1, 2, 4 … minutes) up to `limits.rateLimitWaitMinutes` (60) in all.
+  A provider that is down for a while (a 5xx) is waited for in the same way.
+- **Usage limits.** A limit whose reset is further away than that is a subscription's usage limit: the run waits until the reset, up to
+  `usageLimitWaitMinutes` (330; `0` never waits), says so in the terminal and in `status`, and Ctrl+C ends the wait at once. A later
+  reset, or a limit that is back right after the wait, stops the run with the reset time – go on with `kataster staffellauf resume`.
+  After either wait a step that had reached a session starts in a new one with the full prompt: the builder finds its work in the
+  worktree, a review begins again.
+- **Cost and budget.** `--budget-usd` (`limits.budgetUsd`; `budgetTokens` for tokens) is checked before a new story starts, not between
+  the steps of one. With Claude Code it is also passed to every call as `--max-budget-usd`, with what is left of it. Where the harness
+  reports no cost, or 0 for tokens it used (OpenCode with a subscription), the cost is computed from `metrics.prices` or the built-in
+  Claude list, for the model `orchestrator.steps` names. A step without a named model or a price does not count; `--check` warns about
+  those when a budget is set. `kataster staffellauf resume`, `answers` and `retry` take `--budget-usd <n>` as the new limit of the run.
+- **Stories and failures.** `maxStories` bounds a run; `maxFailures` stops it after that many blocked stories in a row.
+- **Metrics without markers.** The orchestrator knows every step's model, session, time, wait and tokens, so it writes the story's
+  `docs/stories/metrics/ST-NNN.json` itself, with the books of the merge (`ST-NNN: done`): one entry per model step, a `steps` list with
+  the gates and the merge as well, and the reviews. `story-metrics.ts report` shows a story's steps and, over all stories, cost, tokens and
+  time per kind of step with their share, the stories that needed no fix round and the time spent waiting for a limit. With
+  `artifacts.commitMetrics: false` the file stays in your checkout. `kataster staffellauf export <run> --out <dir>` writes the sessions of
+  the run in the `kataster.run` format (*Run export*) – one file per session, a builder's session over several rounds is one – and an
+  `index.json` that names story, step, round and file of every model step; a session that is not found is a warning.
+
+### How a story goes through
+
+A story goes from `ready` to `done` on the integration branch `staffellauf/<date>` (a run started before 0.15.0 may be on
+`marathon/<date>`; it resumes and finishes as before):
+
+1. **Lane.** The story's `type` and `risk` give its lane: `fast` (`chore`/`task` with `risk: low`) has no review, `light` has the code
+   reviewer, `full` the code reviewer and then the acceptance tester, each in a new session. A builder that reports a risk the lane did
+   not cover raises the lane to `full`; a lane only goes up.
+2. **Build.** A worktree and a branch, then the builder step: code, tests and ticks, committed. It keeps no books.
+3. **Gates**, in this order: `protected-paths`, `committed`, `spec-unchanged`, `criteria` (every item has evidence: a test, a file in the
+   diff, or – for `chore` and `task` only – a note) and `verify` (your lint, typecheck and test commands). A red gate sends the story back
+   to the builder with the output; that is a fix round. A red test step is retried per failed test file, once; a test that turns green is
+   *flaky*: the step is green, and the run logs it in `docs/stories/metrics/flaky.jsonl` – written on the integration branch with
+   `ST-NNN: done`, never on a story branch.
+4. **Reviews are JSON.** A reviewer answers with one JSON object (`code-reviewer` and `acceptance-tester` write no file in this mode); the
+   orchestrator numbers the findings (`CR-1`, `AT-1`, …), decides what follows – a fix pass, the merge or a block (`decideReview`; the
+   reviewer's own verdict can only make it stricter) – and renders `docs/reviews/ST-NNN-code-review.md` / `-acceptance.md` in the table form of
+   the marathon from its own state, committed as `ST-NNN: review round <n>` (only written with `artifacts.commitReviews: false`) and
+   rendered again before the merge. A re-review gets the whole diff, the earlier findings with what the builder said, and – when the
+   branch was neither rebased nor merged since – what changed since the reviewer's last review. A merge blocker is never accepted.
+5. **Update and merge.** The branch is brought up to date with the integration branch (rebase; a story whose branch holds a merge commit
+   is updated by merge from then on), the gates run again, then `git merge --no-ff`. The bookkeeping (`done`, backlog, repository map) goes
+   into the commit `ST-NNN: done`.
+6. **A conflict is a round of its own.** If the rebase stops on a conflict, it is aborted and the same update is tried as a merge
+   (`git merge --no-commit --no-ff`): that merge names the files that really conflict, and where it runs clean – a change the branch
+   reverts itself breaks only a rebase – the orchestrator commits it and goes on to the gates, no builder involved. Otherwise the builder
+   resumes in the worktree with the conflict standing, resolves it, stages the files by name and finishes with `git commit --no-edit`; the
+   gates then refuse a merge that is not finished (`committed` is red, the open files are named) and committed conflict markers. A
+   conflict counts as a fix round; when the rounds are used up the story is blocked, the merge is aborted and the worktree stays.
+7. **The finish.** When the run ends with at least one merged story and a green base, the integration branch is checked once more
+   (`verify.ts` without `--reuse`, log `final-verify.log`), `summary.md` is written next to `run.json` (merged and blocked stories, open
+   questions, decisions made with a default, interactions found, minors, refused commands, flaky tests, time, tokens and cost per story and
+   step; paths and secrets are redacted, `@name` and `#12` are defused), `staffellauf/<date>` is pushed with `git push -u origin` (never
+   `--force`, never the default branch) and a pull request is opened with `gh` – or the open one of the branch is edited – whose text is the
+   summary (cut at 60 000 characters; the file stays whole). The pull request is never merged. A red final check does not stop the run:
+   the status is still *finished*, the pull request is a **draft**, and the first line of the summary says so. Without a remote `origin`
+   nothing is pushed and no pull request is opened – one line in the summary and in the terminal, no error. `--no-push` (or
+   `orchestrator.finish.push: false`) keeps the run local; `orchestrator.finish.pullRequest: false` or a `review.pullRequest` other than
+   `gh` pushes without a pull request. The integration worktree stays.
+
+**A run that leaves something open.** The end of the run names every blocked story and, under *Waiting*, every ready story that was
+not started because it waits – directly or through others – for a blocked story or one that another story proposes to change (a story
+that is only beyond a limit is not one of them). Such a run is `finished`, pushes and opens its pull request for what merged, and exits 3:
+go on with `answers` or `retry`, not `resume`, which refuses a finished run.
+
+### When something goes wrong
+
+The terminal and `kataster staffellauf status` show a *stop reason* when the run stops and a *block kind* when a story is blocked.
+
+| What you see | Why | What to do |
+|---|---|---|
+| `error: …` from `--check` or at the start; nothing is built | A check failed: Node older than 22.18, `.claude/` not committed, `.claude/node_modules/yaml` missing, a configuration error, another driver or a marathon running, or the harness is not set up | Read the line, fix what it names, run `--check` again |
+| The run ends at once, exit 1, `integration-red`: *the base is red before the first story* | `verify.ts` fails on the integration branch, or the install fails – no story would pass | Fix the base on the branch the run starts from, start again. `--check` and `--dry-run` do not catch this |
+| `start claude once … and accept the trust dialog`, or a warning *no allow rule for …* (Claude Code) | The repository is untrusted – its allow rules are ignored – or a rule is missing, or only in `settings.local.json` (a worktree does not have it) | Trust the repository, add the rule to a committed `.claude/settings.json` (*Setup and permissions*) |
+| A story blocks as `step-failed` or `invalid-output`; *Refused commands* in the summary | A step crashed or timed out twice, its JSON was invalid after one retry, or it was refused a command nobody can allow in an unattended run (OpenCode) | Add the rule the summary suggests, or read `.claude/state/orchestrator/<run>/steps/`; then `kataster staffellauf retry ST-NNN` |
+| The run stops: `harness-unavailable` – *the harness refused the login* | The login of the harness expired or is wrong; no story is blocked for it | Log in again, then `kataster staffellauf resume` |
+| `harness-unavailable` – *rate limit* or *usage limit until …* | The rate limit did not lift within `rateLimitWaitMinutes`, or a usage limit resets later than `usageLimitWaitMinutes` allows | Wait for the reset time the message names, then `kataster staffellauf resume` |
+| A story is blocked as `question`; `.kataster/questions-<run>.md` | The builder needs a decision the spec does not make | Answer after `**Answer:**`, run `kataster staffellauf answers` |
+| A story is blocked as `spec` | The builder found the story wrong or contradictory | Rework it with `/review-stories`; it is never continued from here |
+| A story is blocked as `fix-rounds` or `still-open` (or `review-block`) | `fix-rounds`: `maxFixRounds` returns to the builder were not enough (a red gate, findings, a conflict). `still-open`: the same finding survived its fix round. `review-block`: a reviewer says it cannot be solved within the story | The questions document asks: `A` one more round, `B` accept and merge (never with a merge blocker). Answer, then `answers`; or rework the story |
+| *Proposed changes* and patch files in the summary | A builder changed what is not its to change (the glossary, an ADR, a feature spec, another story, `.claude/`, `AGENTS.md`, …) – the run set it aside | Apply each patch as the summary says, commit and push before you merge the pull request |
+| Ready stories listed under *Waiting*; exit 3 | A story waits for a blocked story, or for a story whose file another story proposes to change | Unblock the story it waits for (`answers`, `retry`); the others start in the next run |
+| The run stops: `integration-red` after stories were built | A merge changed the integration branch in a way the run did not expect (the trees differ, or the bookkeeping failed). Nothing is repaired | Look at the integration worktree and fix the branch by hand; `kataster staffellauf resume` when it is as it should be |
+| The run stops: `finish-failed` | The push or the pull request failed (no rights, no `gh`, no network); the stories stay done | Fix the cause, then `kataster staffellauf resume` – it tries only the finish again |
+| The run ends at a limit: `max-failures`, `budget`, `foundation-gate`, `max-stories` | Blocked stories in a row, the cost budget, a merged `tech-task` before the first other story, or the number of stories | The run is `finished` and opens its pull request for what merged. Look at what is blocked or at the foundation, merge, then start a new run (`kataster staffellauf`), with a higher limit if you want. Only where a story was still under way is the run `stopped`: `resume` |
+| The run ends `finished` with exit 3 | A story is blocked, or stories wait for one; the pull request is open for what merged | `answers` or `retry` – not `resume` |
+
+Two stop reasons are no problem: `nothing-left` (no story is left that can start) and `interrupted` (Ctrl+C). The block kinds are `question`, `spec`, `review-block`, `still-open`, `fix-rounds`, `invalid-output`,
+`step-failed` and `setup` (a worktree, an installation or the story's status failed – `retry`).
+
+### Exit codes
+
+0 finished with every story merged (also with a red last check, which makes the pull request a draft) · 1 error – also a red base
+before the first story · 2 wrong use · 3 stopped (`kataster staffellauf resume` goes on) – also when the push or the pull request failed – or
+finished with a story blocked or waiting for one (`answers` and `retry` go on; the run is finished, `resume` refuses it). A run stops,
+rather than blocking a story, when the harness refuses the login or the rate limit does not lift, when you press Ctrl+C, or when the
+integration branch is not what the run expects (`integration-red` – nothing is repaired).
 
 ## Marathon runs (experimental)
+
+The recommended way to build stories unattended is `kataster staffellauf` (*Unattended runs*, above). `/marathon` stays as it is: the
+same run steered by a model session in Claude Code or OpenCode.
 
 > **Experimental.**
 > - **Serial only:** one worker at a time (`--n` 1) – it may build a batch of up to four low-risk stories.
