@@ -45,7 +45,7 @@ import { git, lines } from "./git.ts";
 import { createClaudeAdapter } from "./harness/claude.ts";
 import { createOpenCodeAdapter } from "./harness/opencode.ts";
 import type { HarnessAdapter, PreflightIssue } from "./harness/types.ts";
-import { driverAlive, listRuns, openStore, readDriver, takeDriver, type Store, type TakenDriver } from "./store.ts";
+import { driverAlive, endChildren, listRuns, openStore, readDriver, takeDriver, type Store, type TakenDriver } from "./store.ts";
 import { questionsDocPath } from "./questions.ts";
 import { rehearse, renderPlan, renderRehearsal } from "./rehearsal.ts";
 import { resumeRun, retryStory, type ResumeOptions, type Resumed } from "./resume.ts";
@@ -280,7 +280,15 @@ async function driveRun(state: RunState, store: Store, adapter: HarnessAdapter, 
   let signals = 0;
   const onSignal = (): void => {
     signals += 1;
-    if (signals > 2) process.exit(130);
+    if (signals > 2) {
+      // The harness processes and gate commands have process groups of their own: nothing else ends them now.
+      try {
+        endChildren(ROOT);
+      } catch {
+        // quitting comes first; the next driver ends what is left
+      }
+      process.exit(130);
+    }
     if (signals === 1) {
       warn("interrupted – finishing the step in hand (press again to stop it)");
       drain.abort();

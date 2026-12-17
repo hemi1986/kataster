@@ -4,6 +4,13 @@
 
 Over 0.15.0.
 
+**Fixes.**
+
+- The third Ctrl+C on `kataster staffellauf` now ends the harness processes and gate commands it started (each runs in a
+  process group of its own) before it quits with exit 130; before, they ran on until the next driver ended them.
+- The `user-stories` skill says that a criterion checked by measuring (position, size, duration, colour) names its tolerance.
+  A story was blocked because a measured position had none and the tester kept finding smaller deviations.
+
 **One name: `kataster staffellauf`.** *Staffellauf* is German for relay race – every story hands the baton to the next. The
 unattended run, which shipped as `kataster run`, has this name from now on; `kataster run` stays as an alias with the same
 behaviour and exit codes, without a warning.

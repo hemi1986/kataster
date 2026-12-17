@@ -239,6 +239,8 @@ Spike: `## Question`, `## Timebox`, `## Acceptance Criteria` (checklist).
   defines (grouping, collapsing, kept choices after a rejection) is a G-number in the Context, tested once where the
   pattern is built, not restated as scenarios.
 - Measurable outcomes: "Then the item has the status 'out of order'" instead of "Then it works".
+- A criterion that is checked by measuring (position, size, duration, colour) names its tolerance, e.g. "within 2 % of
+  the target width"; without one nobody can say when it is met.
 - Non-functional requirements as concrete scenarios or checklist items with a number.
 - Terms exactly as in the glossary `CONTEXT.md`; never use an `_Avoid_` synonym.
 

@@ -451,7 +451,8 @@ export interface TakenDriver {
  * Makes this process the driver: `driver.json` with PID and host. A driver that lives is an error; the claim of a
  * dead one is taken over with a warning (its run is `running` in the state and `resume` goes on from there). What a
  * driver before this one started and left behind is ended here, before anything else runs (`endChildren`) – also
- * when the claim itself is gone (the third Ctrl+C gives it back while a child may still be on its way out).
+ * when the claim itself is gone (a SIGKILL of the driver leaves both; the third Ctrl+C ends the groups itself before it
+ * quits, and this is the net for a group that was started after that or whose kill failed).
  */
 export function takeDriver(root: string, options: { now?: () => Date; lock?: LockOptions } = {}): TakenDriver {
   const file = driverFile(root);
