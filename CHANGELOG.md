@@ -1,8 +1,29 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 – 2026-12-18
 
-Over 0.15.0.
+A minor release: `kataster staffellauf`, the unattended run, is complete and the recommended way to build several stories
+without you. It shipped as an early `kataster run` in 0.15.0; that name stays as an alias.
+
+- **Both harnesses.** OpenCode and Claude Code (`--harness claude`) run the same steps.
+- **A whole run.** Conflicts, a final check, push and pull request; `resume`, `retry` and Ctrl+C; a wait instead of a block
+  for a provider outage, a rate limit or a usage limit.
+- **Questions and answers.** A blocked story writes its questions into one document; `kataster staffellauf answers` takes the
+  answers and goes on.
+- **Parallel stories.** `--parallel n` (1 to 4) builds stories side by side where their aggregate and `touches` allow it.
+- **Changes that are yours.** What a builder changes in the glossary, an ADR, a feature spec or another story's file is taken
+  off the branch and kept as a patch for you, instead of costing a fix round.
+- **A rehearsal.** `--dry-run` plays the run without a model and prints the plan (`--markdown`).
+- **Metrics from the run's steps** and `kataster staffellauf export`.
+
+A real run with `--parallel 2` built and merged six stories of one feature in just under three hours, with every merge free of
+conflicts. Not measured: whether the JSON reviews find as much as the reviews of `/marathon`.
+
+**Upgrade.** Nothing turns red. `kataster run` behaves as before; a new run works on `staffellauf/<date>`, and a run started
+before the upgrade finishes on `marathon/<date>`. `upgrade` does not add the `orchestrator` block – a project without it runs
+on the same defaults. `touches` is optional. `/marathon` is unchanged.
+
+The details, newest first:
 
 **`kataster staffellauf` is the recommended unattended run, and documented (T18).** The README has a section of its own,
 *Unattended runs*, that a new user can follow from top to bottom: when to use it, a first run step by step, setup and permissions for
