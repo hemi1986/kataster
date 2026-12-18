@@ -143,6 +143,57 @@ Existing `CONTEXT.md` and `docs/` are never touched.
 | `/improve-codebase-architecture` | Scan for deepening opportunities, present them, grill one |
 | `/retro` | Retrospective on a session, proposing rule changes |
 
+### German names
+
+Every command, subcommand and option of the `kataster` CLI also has a German name, and both work: `kataster einrichten
+--trockenlauf` is `kataster init --dry-run`. Output, help texts and these docs use the English names; options that are
+spelled the same in both languages (`--json`, `--repo`, …) are not listed, and slash commands have one name only.
+
+| Command | German |
+|---|---|
+| `init` | `einrichten` |
+| `upgrade` | `auffrischen` |
+| `doctor` | `sprechstunde` |
+| `lint-story` | `entfusseln` |
+| `q` | `frag` |
+| `export-run` | `ausfuhr` |
+
+| Subcommand of `staffellauf` | German |
+|---|---|
+| `status` | `stand` |
+| `answers` | `antworten` |
+| `resume` | `weiter` |
+| `retry` | `nochmal` |
+| `export` | `ausfuhr` |
+
+| Option | German |
+|---|---|
+| `--help` | `--hilfe` |
+| `--yes` | `--ja` |
+| `--dry-run` | `--trockenlauf` |
+| `--check` | `--pruefen` |
+| `--force` | `--mit-gewalt` |
+| `--restore` | `--wiederherstellen` |
+| `--no-install` | `--ohne-installation` |
+| `--brownfield` | `--altbau` |
+| `--greenfield` | `--neubau` |
+| `--ui-language` | `--ui-sprache` |
+| `--artifacts` | `--artefakte` |
+| `--jira-project` | `--jira-projekt` |
+| `--local-reviews` | `--lokale-reviews` |
+| `--local-metrics` | `--lokale-metriken` |
+| `--max-stories` | `--hoechstens` |
+| `--parallel` | `--gleichzeitig` |
+| `--harness` | `--geschirr` |
+| `--no-push` | `--ohne-push` |
+| `--out` | `--ziel` |
+| `--session` | `--sitzung` |
+| `--redact` | `--schwaerzen` |
+| `--max-output` | `--max-ausgabe` |
+| `--max-command` | `--max-befehl` |
+| `--include-harness-files` | `--mit-geschirr-dateien` |
+| `-y` | `-j` |
+
 ### Spec-driven stories, fast lane
 
 Stories are written by the main session as a **spec engineer**, not by simulated roles. Three lenses at once –

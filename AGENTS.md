@@ -5,7 +5,7 @@ payload that `npx kataster init` copies into a target repository.
 
 - **Installer:** `src/cli.mjs` (commands, prompts), `src/install.mjs` (copy, merge, manifest, upgrade), `src/jsonc.mjs`
   (edits an existing `opencode.jsonc` in place – comments and formatting stay),
-  `src/detect.mjs` (stack detection), `src/repo.mjs` (monorepo tooling and workspaces), `src/util.mjs`.
+  `src/aliases.mjs` (German names of the CLI), `src/detect.mjs` (stack detection), `src/repo.mjs` (monorepo tooling and workspaces), `src/util.mjs`.
 - **Payload:** `.claude/` (skills, agents, hooks, lib, settings), `.opencode/` (commands, agents, plugin),
   `templates/` (docs skeleton, project profile defaults, conventions template).
 - **Tests:** `npm test` (installs into temp directories and asserts the result); one file: `npm run test:file <file>`. Both load
@@ -34,6 +34,13 @@ Rules:
   saved to `.kataster/backup/` before it is replaced. `offered` holds the shipped hash a conflict was reported for, so
   the next upgrade says whether the template changed.
 - Run `npm test` and `npm run typecheck --prefix .claude` before committing.
+
+- **German names:** every command, subcommand and option of the `kataster` CLI has a German name next to its English
+  one, and both work (`--dry-run` / `--trockenlauf`). `src/aliases.mjs` is the one place: the tables and `translate`,
+  which `main` applies before anything is dispatched, so the payload only ever sees the English names and stays
+  language-neutral. A new command or option gets its German name in the same change (ASCII, no umlauts) –
+  `test/aliases.test.mjs` reads the help texts and fails without one. Output, help texts and docs name the English form.
+  Slash commands, the subcommands of `q` and the scripts agents call have one name.
 
 ## Workflow contract (0.5)
 

@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { stdin, stdout } from "node:process";
+import { englishCommand, germanNames, translate } from "./aliases.mjs";
 import { agentSettingProblems, AGENT_KEYS, frontmatterValue, validSettings } from "./agent-settings.mjs";
 import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, shippedAgents, staleOpencodeAgents, toolingInstall, toolingManager, VERSION } from "./install.mjs";
 import { buildProfile, detectProject } from "./detect.mjs";
@@ -767,26 +768,35 @@ function doctor(options) {
   process.exitCode = failed.length ? 1 : 0;
 }
 
-export async function main(argv) {
+export async function main(args) {
+  // German names first: everything below, and every script it starts, sees the English ones only.
+  const argv = translate(args);
   // The exporter parses its own arguments (`--session <id>` is no option of the installer).
-  if (argv[0] === "export-run") return exportRun(argv.slice(1));
+  if (argv[0] === "export-run") return delegate(argv, exportRun);
   // `staffellauf` (alias `run`, from 0.15.0) parses its own arguments (`--stories` and `--check` are no installer options).
-  if (argv[0] === "staffellauf" || argv[0] === "run") return runOrchestrator(argv.slice(1));
+  if (argv[0] === "staffellauf" || argv[0] === "run") return delegate(argv, runOrchestrator);
   // `q` parses its own arguments (`--status` and `--find` are no installer options).
-  if (argv[0] === "q") return query(argv.slice(1));
+  if (argv[0] === "q") return delegate(argv, query);
   const options = parse(argv);
   if (options.help || argv.length === 0) {
-    console.log(HELP);
+    console.log(`${HELP}\n${germanNames()}`);
     return;
   }
   if (options.version) {
     console.log(VERSION);
     return;
   }
-  const command = options._[0];
+  // After an option (`kataster --ja einrichten`) the command is not in first place, so `translate` did not see it.
+  const command = englishCommand(options._[0]);
   if (command === "init") return init(options);
   if (command === "upgrade") return upgrade(options);
   if (command === "lint-story") return lintStory(options);
   if (command === "doctor") return doctor(options);
-  throw new Error(`Unknown command '${command}'. Try --help.`);
+  throw new Error(`Unknown command '${options._[0]}'. Try --help.`);
+}
+
+/** Runs a command that has its own arguments and help text; the installed help knows nothing of the German names. */
+async function delegate(argv, run) {
+  await run(argv.slice(1));
+  if (argv.includes("--help") || argv.includes("-h")) console.log("German names work too – `kataster --help` lists them.");
 }
