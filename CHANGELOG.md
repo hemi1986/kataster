@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **German names.** Every command, subcommand and option of the `kataster` CLI also has a German name (`kataster einrichten
+  --trockenlauf`, `kataster staffellauf stand`); the English ones work as before, and `kataster --help` lists both.
+
 ## 0.16.0 – 2026-12-18
 
 A minor release: `kataster staffellauf`, the unattended run, is complete and the recommended way to build several stories
