@@ -16,8 +16,9 @@ without you. It shipped as an early `kataster run` in 0.15.0; that name stays as
 - **A rehearsal.** `--dry-run` plays the run without a model and prints the plan (`--markdown`).
 - **Metrics from the run's steps** and `kataster staffellauf export`.
 
-A real run with `--parallel 2` built and merged six stories of one feature in just under three hours, with every merge free of
-conflicts. Not measured: whether the JSON reviews find as much as the reviews of `/marathon`.
+Two real runs built a whole feature of seven stories: the first, with `--parallel 2`, built and merged six of them in just
+under three hours, with every merge free of conflicts; the second built the closing feature check in 35 minutes. No story
+blocked. Not measured: whether the JSON reviews find as much as the reviews of `/marathon`.
 
 **Upgrade.** Nothing turns red. `kataster run` behaves as before; a new run works on `staffellauf/<date>`, and a run started
 before the upgrade finishes on `marathon/<date>`. `upgrade` does not add the `orchestrator` block – a project without it runs
