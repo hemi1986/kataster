@@ -15,6 +15,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "..");
 const fixture = resolve(here, "fixtures", "orchestrator", "claude");
 const scratch = () => mkdtempSync(join(tmpdir(), "kataster-claude-"));
+const HOOK = resolve(repo, ".claude", "orchestrator", "harness", "claude-permission.ts");
+const SETTINGS = JSON.stringify({ hooks: { PermissionRequest: [{ matcher: "Edit|Write", hooks: [{ type: "command", command: `"${process.execPath}" "${HOOK}"` }] }] } });
 
 // --------------------------------------------------------------------------
 // The adapter against the stand-in program. The fixture plays back the lines measured with Claude Code 2.1.348.
@@ -77,7 +79,7 @@ test("a step ends in the structured output, with its session and the use of the 
     assert.match(r.session, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, "a new session is named by the adapter");
     assert.deepEqual(call.argv, [
       "-p", "--agent", "story-builder", "--output-format", "stream-json", "--verbose",
-      "--json-schema", '{"type":"object"}', "--permission-mode", "dontAsk",
+      "--json-schema", '{"type":"object"}', "--permission-mode", "default", "--settings", SETTINGS,
       "--disallowedTools", "Agent,AskUserQuestion,SendMessage,CronCreate,RemoteTrigger,ScheduleWakeup,Workflow,EnterWorktree,ExitWorktree,Monitor,PushNotification",
       "--strict-mcp-config", "--session-id", r.session, "--model", "opus", "--effort", "high", "--max-budget-usd", "1.5",
     ]);
@@ -91,7 +93,7 @@ test("a step ends in the structured output, with its session and the use of the 
 test("a continued step passes --resume, takes the mode of the configuration, loads the .mcp.json of the worktree and nothing else of MCP", async () => {
   await withClaude([{ result: success() }], async (a, { dir, log }) => {
     writeFileSync(join(dir, ".mcp.json"), "{}");
-    const r = await a.run(request(dir, { session: "sess-1", agent: "code-reviewer" }));
+    const r = await a.run(request(dir, { session: "sess-1", step: "code-reviewer", agent: "code-reviewer" }));
     assert.equal(r.ok, true);
     assert.equal(r.session, "sess-1");
     const { argv } = log()[0];
@@ -105,6 +107,22 @@ test("a continued step passes --resume, takes the mode of the configuration, loa
   // Without the file: strict, and no config at all.
   const r = await withClaude([{ result: success() }], async (a, { dir, log }) => { await a.run(request(dir)); return log()[0].argv; });
   assert.ok(r.includes("--strict-mcp-config") && !r.includes("--mcp-config"));
+});
+
+test("only the builder step gets the permission hook, and `dontAsk` becomes `default` for it alone", async () => {
+  const argvOf = (over, options) => withClaude([{ result: success() }], async (a, { dir, log }) => { await a.run(request(dir, over)); return log()[0].argv; }, options);
+  const builder = await argvOf({});
+  assert.equal(flag(builder, "--permission-mode"), "default");
+  assert.equal(flag(builder, "--settings"), SETTINGS);
+  assert.ok(existsSync(HOOK));
+  for (const step of ["code-reviewer", "acceptance-tester"]) {
+    const reviewer = await argvOf({ step, agent: step });
+    assert.equal(flag(reviewer, "--permission-mode"), "dontAsk", step);
+    assert.ok(!reviewer.includes("--settings"), step);
+  }
+  const accept = await argvOf({}, { permissionMode: "acceptEdits" });
+  assert.equal(flag(accept, "--permission-mode"), "acceptEdits");
+  assert.equal(flag(accept, "--settings"), SETTINGS);
 });
 
 test("a budget above zero is passed on as it is; the tools that wait for a person or start a second worker are refused", async () => {
@@ -367,11 +385,11 @@ function setup({ trust = true, settings = {}, local, user, profile } = {}) {
   return { root, config };
 }
 
-async function preflightOn(p, scenario = {}, options = {}) {
+async function preflightOn(p, scenario = {}, options = {}, stories = undefined) {
   const before = process.env.FAKE_CLAUDE_SCENARIO;
   process.env.FAKE_CLAUDE_SCENARIO = JSON.stringify(scenario);
   try {
-    return await createClaudeAdapter({ bin: fixture, configDir: p.config, ...options }).preflight(p.root);
+    return await createClaudeAdapter({ bin: fixture, configDir: p.config, ...options }).preflight(p.root, stories);
   } finally {
     if (before === undefined) delete process.env.FAKE_CLAUDE_SCENARIO;
     else process.env.FAKE_CLAUDE_SCENARIO = before;
@@ -536,6 +554,29 @@ test("preflight: with dontAsk the rule to edit files is needed – `Edit` in any
   const accept = await preflightOn(setup({ settings: { allow: [] } }), {}, { permissionMode: "acceptEdits" });
   assert.equal(accept.length, 1);
   assert.doesNotMatch(accept[0].message, /`Edit/);
+});
+
+test("preflight warns once per story whose `touches` reach a nested `.claude/` the run cannot write", async () => {
+  const on = (p, stories) => preflightOn(p, {}, {}, stories);
+  const harmless = [{ id: "ST-001", touches: ["src/**", "workspace/.claude/skills/**", ".claude/skills/x"] }, { id: "ST-002", touches: [] }];
+  assert.deepEqual(await on(setup(), harmless), []);
+  const stories = [...harmless, { id: "ST-003", touches: ["workspace/.claude/settings.json", "workspace/.claude/agents/a.md", "pkg/.claude/**"] }, { id: "ST-004", touches: ["a/.claude"] }];
+  const issues = await on(setup(), stories);
+  assert.deepEqual(issues.map((i) => i.level), ["warning", "warning"]);
+  assert.equal(issues[0].message, "ST-003 touches `workspace/.claude/settings.json`, `pkg/.claude/**` – Claude Code protects every `.claude/` folder and the run writes only `skills/`, `agents/` and `commands/` in a nested one; the builder will stop with a question there – write these files by hand or take them out of the story");
+  assert.match(issues[1].message, /^ST-004 touches `a\/\.claude` – /);
+});
+
+test("preflight: with an `ask` rule for Edit or Write every nested `.claude/` entry is warned about", async () => {
+  const stories = [{ id: "ST-001", touches: ["workspace/.claude/skills/**", ".claude/skills/x", "src/**"] }];
+  for (const p of [setup({ settings: { allow: ["Edit", "Bash"], ask: ["Edit(docs/**)"] } }), setup()]) {
+    const mine = join(p.config, "settings.json");
+    if (!readFileSync(join(p.root, ".claude", "settings.json"), "utf8").includes('"ask"')) writeFileSync(mine, JSON.stringify({ permissions: { ask: ["Write"] } }));
+    const issues = await preflightOn(p, {}, {}, stories);
+    assert.deepEqual(issues.map((i) => i.level), ["warning"]);
+    assert.match(issues[0].message, /^ST-001 touches `workspace\/\.claude\/skills\/\*\*` – .* and an `ask` rule for Edit or Write is set, so the run writes nothing under a nested `\.claude\/`; the builder/);
+  }
+  assert.deepEqual(await preflightOn(setup({ settings: { allow: ["Edit", "Bash"], ask: ["Bash(git push *)"] } }), {}, {}, stories), []);
 });
 
 test("the adapter writes nothing: no file API of the standard library that writes is used", () => {

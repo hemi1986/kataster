@@ -217,6 +217,13 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   `finished` run with a blocked or waiting story – `status` stays `finished`, finish and pull request as before. Nothing
   applies a patch: that is the user's. The checklist (`lib/engineering.ts`) joins indented follow-up lines to their item; `first`
   keeps the first line, which `criteriaProblems` accepts when no other item begins the same.
+- **Nested `.claude/` payload:** Claude Code protects every `.claude/` folder, and only a `PermissionRequest` hook lifts that
+  (measured, header of `orchestrator/harness/claude.ts`). `orchestrator/harness/claude-permission.ts` is the one place that
+  says which protected paths a builder of `kataster staffellauf` may write – `skills/`, `agents/` and `commands/` of a nested
+  `.claude/` (`writablePayload`) – and which `touches` entries the preflight warns about (`touchRefused`). The adapter passes it
+  with `--settings` on the implement step only, from the main checkout, with `default` instead of `dontAsk`. It measures paths
+  from `CLAUDE_PROJECT_DIR` (the input's `cwd` follows the shell's `cd`), an `ask` rule for Edit or Write turns the allow off,
+  and any error prints nothing. Claude-specific on purpose; never the top-level `.claude/`; never `bypassPermissions`.
 - **Flaky tests:** `verify.ts` never runs the suite twice. A red test step is retried per failed test file, once,
   each on its own (`lib/flaky.ts`): all green → the step is green, `flaky` in `last-verify.json`, a line per file in
   `docs/stories/metrics/flaky.jsonl` (a metrics path – it never makes a tree dirty) and a section in the metrics

@@ -44,10 +44,13 @@ export type StepReply =
 
 export interface PreflightIssue { level: "error" | "warning"; message: string }
 
+/** A story the run may build, with its planned paths – for warnings before the run. */
+export interface PreflightStory { id: string; touches: string[] }
+
 export interface HarnessAdapter {
   readonly name: HarnessName;
   /** Without a model call: program there, version, agents there, permissions plausible. */
-  preflight(root: string): Promise<PreflightIssue[]>;
+  preflight(root: string, stories?: PreflightStory[]): Promise<PreflightIssue[]>;
   open(root: string, env: Record<string, string>): Promise<void>;
   /** Never throws; every failure is a StepReply with ok: false. `output` is undefined when no JSON was found. */
   run(request: StepRequest): Promise<StepReply>;

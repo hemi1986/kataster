@@ -25,6 +25,24 @@
  *     (`rejected` itself is [not measured]: it needs a full limit).
  *   - After SIGTERM no result line comes.
  *
+ * Protected paths, measured with Claude Code 2.1.353 (2026-12-19), `claude -p`:
+ *
+ *   - Every path with a `.claude/` segment at any depth is protected (also `skills/`, `agents/`, `commands/` below it),
+ *     and `.vscode/`; documented as well: `.git`, `.idea`, `.husky`, `.cargo`, `.devcontainer`, `.yarn`, `.mvn`.
+ *   - The check runs before the allow rules. No allow rule (`Edit(/workspace/.claude/**)`, `Edit(**\/.claude/**)`,
+ *     `Write(...)`), no `--add-dir` and no `PreToolUse` hook with `allow` lifts it. `dontAsk` and `acceptEdits` both
+ *     refuse. `bypassPermissions` writes everything, the top-level `.claude/` too – never use it.
+ *   - A `PermissionRequest` hook lifts it per path, in `default` and `acceptEdits`; in `dontAsk` the hook is never
+ *     called. In `-p`, `default` with `Edit(/**)` refuses the same calls as `dontAsk`; the only difference is that
+ *     `PermissionRequest` hooks are asked.
+ *   - A project `deny` rule wins: the hook is not called for that path. A project `ask` rule does reach the hook, and the
+ *     input does not say why it was asked (`cwd`, `tool_name`, `tool_input.file_path`, `permission_mode`,
+ *     `hook_event_name`). `cwd` follows a `cd` of the shell tool; `CLAUDE_PROJECT_DIR` of the hook does not.
+ *   - `--settings '<inline JSON>'` with `hooks` works and merges with the project's hooks; `node file.ts` works as the
+ *     command. The `message` of a `deny` answer reaches the model word for word as the tool result.
+ *
+ * So the builder step, and it alone, runs `default` instead of `dontAsk` with `claude-permission.ts` as that hook.
+ *
  *   - With `--permission-mode dontAsk` and no `Edit` rule every write (`Write` and `Edit`) is refused; `Edit(/**)` in
  *     `.claude/settings.json` allows both, also in a worktree. `acceptEdits` writes without a rule.
  *   - Trust (`hasTrustDialogAccepted`) counts for the main folder of the Git repository only: a trusted folder above it
@@ -38,12 +56,14 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { readJsonc } from "../../lib/jsonc.ts";
 import { matchesRule } from "../../lib/permission-rules.ts";
 import { trackChild } from "../store.ts";
+import { askBlocks, nestedClaude, touchRefused } from "./claude-permission.ts";
 import type { HarnessName } from "../types.ts";
 import { extractJson, parseVersion, REQUIRED_AGENTS } from "./opencode.ts";
-import type { FailureKind, HarnessAdapter, PreflightIssue, StepReply, StepRequest, StepUsage } from "./types.ts";
+import type { FailureKind, HarnessAdapter, PreflightIssue, PreflightStory, StepReply, StepRequest, StepUsage } from "./types.ts";
 
 /** The Claude Code version below which `preflight` refuses (plan T10). */
 export const MIN_CLAUDE_VERSION = { major: 2, minor: 1, patch: 259 } as const;
@@ -53,6 +73,8 @@ export const DISALLOWED_TOOLS = [
   "ExitWorktree", "Monitor", "PushNotification",
 ] as const;
 const STRUCTURED_OUTPUT = "StructuredOutput";
+/** From beside this file – the main checkout, never the worktree of the story. */
+const PERMISSION_HOOK = fileURLToPath(new URL("./claude-permission.ts", import.meta.url));
 const MINUTE = 60_000;
 
 export interface ClaudeOptions {
@@ -218,10 +240,28 @@ export function agentTools(text: string): string[] | null {
 const versionAtLeast = (v: { major: number; minor: number; patch: number }, min: typeof MIN_CLAUDE_VERSION): boolean =>
   v.major !== min.major ? v.major > min.major : v.minor !== min.minor ? v.minor > min.minor : v.patch >= min.patch;
 
-/** The `permissions.allow` entries of a settings file as texts. */
-function allowEntries(file: string): string[] {
-  const allow = existsSync(file) ? readJsonc(file)?.permissions?.allow : undefined;
-  return asArray(allow).map(String);
+/** The `permissions.allow` or `permissions.ask` entries of a settings file as texts. */
+function permissionEntries(file: string, list: "allow" | "ask"): string[] {
+  const entries = existsSync(file) ? readJsonc(file)?.permissions?.[list] : undefined;
+  return asArray(entries).map(String);
+}
+const allowEntries = (file: string): string[] => permissionEntries(file, "allow");
+
+/** The `--settings` of a builder step: the one hook that can open a protected path (`claude-permission.ts`). */
+const permissionSettings = (): string => JSON.stringify({
+  hooks: { PermissionRequest: [{ matcher: "Edit|Write", hooks: [{ type: "command", command: `"${process.execPath}" "${PERMISSION_HOOK}"` }] }] },
+});
+
+/** One warning per story whose `touches` reach a path of a nested `.claude/` that the run cannot write. */
+function nestedWarnings(stories: readonly PreflightStory[], ask: boolean): string[] {
+  const why = ask
+    ? "an `ask` rule for Edit or Write is set, so the run writes nothing under a nested `.claude/`"
+    : "the run writes only `skills/`, `agents/` and `commands/` in a nested one";
+  return stories.flatMap(({ id, touches }) => {
+    const refused = touches.filter(ask ? nestedClaude : touchRefused);
+    if (!refused.length) return [];
+    return [`${id} touches ${refused.map((t) => `\`${t}\``).join(", ")} – Claude Code protects every \`.claude/\` folder and ${why}; the builder will stop with a question there – write these files by hand or take them out of the story`];
+  });
 }
 
 /** The shell rules `Bash(...)` of the entries, `:*` read as ` *`; a plain `Bash` allows everything. */
@@ -313,11 +353,14 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
     if (request.budgetUsd !== null && request.budgetUsd <= 0) return failed(request.session, "budget", "the budget of the run is used up");
     const sessionId = request.session ?? randomUUID();
     const mcp = join(request.cwd, ".mcp.json");
+    // Only the builder gets the permission hook, and `dontAsk` would never call it.
+    const builds = request.step === "implement";
     const args = [
       ...baseArgs, "-p", "--agent", request.agent,
       "--output-format", "stream-json", "--verbose",
       "--json-schema", JSON.stringify(request.schema),
-      "--permission-mode", permissionMode,
+      "--permission-mode", builds && permissionMode === "dontAsk" ? "default" : permissionMode,
+      ...(builds ? ["--settings", permissionSettings()] : []),
       "--disallowedTools", DISALLOWED_TOOLS.join(","),
       // Without these every step would load the personal MCP connectors of the user.
       "--strict-mcp-config", ...(existsSync(mcp) ? ["--mcp-config", mcp] : []),
@@ -400,7 +443,7 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
   return {
     name: "claude" as HarnessName,
 
-    async preflight(root) {
+    async preflight(root, stories = []) {
       const issues: PreflightIssue[] = [];
       const error = (message: string): void => void issues.push({ level: "error", message });
       const warning = (message: string): void => void issues.push({ level: "warning", message });
@@ -471,6 +514,7 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
       if (localOnly.length) {
         warning(`the allow rule for ${localOnly.map((label) => `\`${label}\``).join(", ")} is only in .claude/settings.local.json – the worktrees of the run do not have that file; move it to .claude/settings.json`);
       }
+      nestedWarnings(stories, askBlocks(shared.flatMap((file) => permissionEntries(file, "ask")))).forEach(warning);
       return issues;
     },
 

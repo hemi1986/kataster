@@ -258,6 +258,7 @@ const INTERACTIONS_FIELD = "- `interactions`: what another story of the feature 
 
 const IMPLEMENT_FIELDS = [
   "- `result`: `ready` – everything is built, committed and ticked · `blocked` – a decision is open that you may not take (needs `questions`) · `spec-wrong` – the story itself is wrong (needs `questions`).",
+  "- A write the harness refuses on a protected path (`.claude/`, `.git/`, `.vscode/` …) stays refused: do not retry it and do not go around it with the shell – return `blocked` at once with a `technical` question that names each path.",
   "- `summary`: what you did, in one or two sentences – for a reviewer.",
   "- `criteria`: one entry per acceptance criterion of the story. A scenario: `kind: \"test\"`, `ref: \"<test file>#<exact test title>\"`. A checklist item: `kind: \"test\"` the same way, or `kind: \"file\"` with the path of a file you changed; `kind: \"note\"` with the reason only for a chore or task whose item no test can show. `criterion` repeats the scenario or the item – an item that runs over several lines as one text with single spaces, or by its first line when no other item begins the same.",
   "- `resolved`: one entry per finding ID of the task, `action` `fixed`, `skipped` or `open`; empty when the task names no finding.",
