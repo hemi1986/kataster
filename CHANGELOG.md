@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.19.0 – 2026-12-19
+
+A minor release: in `kataster staffellauf`, the Claude builder can write product payload under a nested `.claude/`.
+
+- **Payload under a nested `.claude/`.** Claude Code protects every `.claude/` folder at any depth, and no allow rule
+  changes that. The builder of a run can now write files below `skills/`, `agents/` and `commands/` of a nested one
+  (`workspace/.claude/skills/…`) – never the `.claude/` at the root, and no other protected folder. A `deny` of the
+  project still wins, and an `ask` rule for `Edit` or `Write` turns it off.
+- **A warning before the run.** A story whose `touches` reach a nested `.claude/` path the run cannot write is named by
+  the preflight (`--check` too), so you can write those files by hand or take them out of the story.
+- **A refused protected path stops the builder at once.** It returns `blocked` with a question that names the paths,
+  instead of spending fix rounds on a write that stays refused.
+
+**Upgrade.** Nothing turns red and nothing needs a change. With `permissionMode: dontAsk`, the builder step now starts in
+Claude Code's `default` mode with one `PermissionRequest` hook passed on the command line – unattended it refuses the
+same calls, no setting is written, and the reviewers stay as configured. OpenCode is unchanged.
+
 ## 0.18.0 – 2026-12-19
 
 A minor release: the metrics report shows whether stories get more expensive, and a query names what there is to tidy in
