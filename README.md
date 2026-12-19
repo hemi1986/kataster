@@ -736,6 +736,14 @@ what is missing:
   builder gave up on that. Writing a file through the shell (`cat > file <<EOF`) is refused too; the builder then uses the Write tool.
 - A step loads no MCP server of yours except the `.mcp.json` of the repository. The adapter never writes a permission or a setting.
   `orchestrator.claude.permissionMode` is `dontAsk` (default) or `acceptEdits`.
+- **Protected folders.** Claude Code protects `.claude/`, `.git/`, `.vscode/`, `.idea/`, `.husky/`, `.cargo/`, `.devcontainer/`,
+  `.yarn/` and `.mvn/` at any depth, and no allow rule changes that. A run can write one thing there: files below `skills/`, `agents/` and
+  `commands/` of a **nested** `.claude/` (`workspace/.claude/skills/…`, product payload of your repository) – never the `.claude/` at the
+  root. For that, `dontAsk` starts the builder in the manual mode (`default`, which refuses the same calls unattended) with one
+  `PermissionRequest` hook passed on the command line; no setting is written, and the reviewers stay as configured. A `deny` of the project
+  still wins, and an `ask` rule for `Edit` or `Write` (in the project's or your own settings) turns the hook's permission off. A story
+  whose `touches` reach a nested `.claude/` path the run cannot write is warned about before the run, and a builder that is refused a
+  protected path returns `blocked` with a question. Measured with Claude Code 2.1.353; OpenCode was not measured and is unchanged.
 
 **OpenCode.** The run starts a private `opencode serve` (OpenCode 2.4 or newer; `--check` also names the agents it misses –
 `kataster upgrade` brings them). The rules are those of `.opencode/opencode.jsonc` and of the agent files. Anything

@@ -47,14 +47,14 @@ import { drive, readProfile, type RunResult, startRun } from "./driver.ts";
 import { git, lines } from "./git.ts";
 import { createClaudeAdapter } from "./harness/claude.ts";
 import { createOpenCodeAdapter } from "./harness/opencode.ts";
-import type { HarnessAdapter, PreflightIssue } from "./harness/types.ts";
+import type { HarnessAdapter, PreflightIssue, PreflightStory } from "./harness/types.ts";
 import { driverAlive, endChildren, listRuns, openStore, readDriver, takeDriver, type Store, type TakenDriver } from "./store.ts";
 import { questionsDocPath } from "./questions.ts";
 import { rehearse, renderPlan, renderRehearsal } from "./rehearsal.ts";
 import { resumeRun, retryStory, type ResumeOptions, type Resumed } from "./resume.ts";
 import { localTime, priceOfChoice } from "./step.ts";
 import type { HarnessName, RunState } from "./types.ts";
-import { probeRehearsal } from "./worktree.ts";
+import { probeBacklog, probeRehearsal } from "./worktree.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const MIN_NODE = [22, 18] as const;
@@ -137,7 +137,7 @@ export function unpricedWarning(config: OrchestratorConfig, budgetUsd: number | 
 /** Everything that keeps a run from starting (`error`) or is worth knowing (`warning`), without a model call. */
 export async function preflight(
   root: string, profile: Record<string, unknown>, adapter: HarnessAdapter | null, configErrors: string[],
-  budget?: { config: OrchestratorConfig; usd: number | null },
+  budget?: { config: OrchestratorConfig; usd: number | null }, stories?: PreflightStory[],
 ): Promise<PreflightIssue[]> {
   const issues: PreflightIssue[] = [];
   const error = (message: string): void => void issues.push({ level: "error", message });
@@ -195,7 +195,7 @@ export async function preflight(
   const unpriced = budget ? unpricedWarning(budget.config, budget.usd, loadPrices(root).prices) : null;
   if (unpriced) warning(unpriced);
 
-  if (adapter) issues.push(...(await adapter.preflight(root)));
+  if (adapter) issues.push(...(await adapter.preflight(root, stories)));
   return issues;
 }
 
@@ -389,6 +389,16 @@ function insideHarness(): boolean {
 const adapterFor = (harness: HarnessName, config: OrchestratorConfig): HarnessAdapter =>
   harness === "claude" ? createClaudeAdapter({ permissionMode: config.claude.permissionMode }) : createOpenCodeAdapter();
 
+/** The stories of a run that are still to be built. */
+const unfinished = (run: RunState): PreflightStory[] => Object.values(run.stories).filter((s) => s.phase !== "done");
+
+/** The `ready` stories a new run may build, `only` those of `--stories`; none when the backlog cannot be read. */
+function backlogStories(only: string[] | null): PreflightStory[] {
+  const probed = probeBacklog(ROOT);
+  if (!probed.ok) return [];
+  return only ? probed.entries.filter((e) => only.includes(e.id)) : probed.entries;
+}
+
 // --------------------------------------------------------------------------
 // answers
 // --------------------------------------------------------------------------
@@ -428,7 +438,7 @@ async function answersCommand(argv: string[]): Promise<number> {
   const loaded = loadOrchestratorConfig(profile);
   const config: OrchestratorConfig = { ...loaded.config, harness: run.harness };
   const adapter = adapterFor(config.harness, config);
-  if (report(await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? run.limits.budgetUsd }))) return 1;
+  if (report(await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? run.limits.budgetUsd }, unfinished(run)))) return 1;
 
   return asDriver(adapter, async () => {
     const answered = applyAnswers({ root: ROOT, config, profile, now: () => new Date(), run, budgetUsd, maxStories });
@@ -463,7 +473,7 @@ async function goOn(run: RunState, limits: { budgetUsd?: number; maxStories?: nu
   // Harness, limits and `finish` are the run's (the last two are in its state), not the configuration's of today.
   const config: OrchestratorConfig = { ...loaded.config, harness: run.harness, finish: run.finish ?? loaded.config.finish };
   const adapter = adapterFor(config.harness, config);
-  if (report(await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: limits.budgetUsd ?? run.limits.budgetUsd }))) return 1;
+  if (report(await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: limits.budgetUsd ?? run.limits.budgetUsd }, unfinished(run)))) return 1;
 
   return asDriver(adapter, async () => {
     // Read again: what the driver before this one still wrote counts.
@@ -584,7 +594,7 @@ export async function main(argv: string[]): Promise<number> {
   if (args.flags.has("--no-push")) config.finish.push = false;
   const adapter = adapterFor(config.harness, config);
 
-  const issues = await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? config.limits.budgetUsd });
+  const issues = await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? config.limits.budgetUsd }, backlogStories(only));
   const failed = report(issues);
   if (failed) return 1;
   if (args.flags.has("--check")) {
