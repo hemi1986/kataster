@@ -114,7 +114,21 @@ node .claude/skills/metrics/scripts/story-metrics.ts report                     
 node .claude/skills/metrics/scripts/story-metrics.ts report --story ST-012        # phases of one story
 node .claude/skills/metrics/scripts/story-metrics.ts report --feature order-photos # spec cost and its split
 node .claude/skills/metrics/scripts/story-metrics.ts report --since 2026-11-01 --json
+node .claude/skills/metrics/scripts/story-metrics.ts report --as-model <model>    # the same tokens at another model's prices
 ```
+
+**On another model.** `--as-model <model>` (or `<provider>/<model>`) prices every entry a second time, at the prices
+of that model – found like any model's price: `metrics.prices` first, then the built-in list; a name with neither is
+refused. The stories table gets a column, and a section compares the stories, a feature without stories and the
+sessions' pots with what they cost. It is a calculation, not a forecast: another model takes other steps, counts
+tokens differently and reads a different share from the cache. Say so when you pass the number on.
+
+**Trend.** With six stories or more, the report without `--story` or `--feature` puts the stories in the order they
+were started and cuts them into groups of equal size (at most eight): cost, tokens, requests per story and
+`Ø prompt` – the tokens one request sends (input, cache write, cache read). A rising `Ø prompt` is a growing
+context, rising `Ø requests` are more steps per story. `Files` is the number of tracked files at the end of a group
+(from git; the column is missing outside a repository). The numbers are a story's own work, without the spec share.
+A step of `kataster staffellauf` is one entry for all its requests, so it counts for cost and tokens only.
 
 `collect` finalises sessions by hand (`--session <id>`, or every idle one); the session hooks normally do it.
 

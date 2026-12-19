@@ -33,8 +33,9 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **T18** – `kataster staffellauf` is the recommended unattended run, documented; `/marathon` stays
 - [x] **T19** – findings from the first real runs
 - [x] **T20** – doctor checks the CI gate; switch and docs for flaky tests
+- [x] **T21** – the metrics report: trend, and the cost on another model (idea 5)
 
 Done before this list: T01 to T08b.
 
-Open ideas without a task: numbers 4, 5 (trend, cost on another model) and 11 (ADR hygiene) of
+Open ideas without a task: numbers 4 (metrics from `/bootstrap` on) and 11 (ADR hygiene) of
 [the field report ideas](../specs/blog-feedback-ideas.md).

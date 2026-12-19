@@ -1092,6 +1092,7 @@ per story – in Claude Code and OpenCode alike, for the main session and every 
 node .claude/skills/metrics/scripts/story-metrics.ts report                  # stories, features, size vs. actual
 node .claude/skills/metrics/scripts/story-metrics.ts report --story ST-012   # phases of one story
 node .claude/skills/metrics/scripts/story-metrics.ts report --feature order-photos --since 2026-11-01
+node .claude/skills/metrics/scripts/story-metrics.ts report --as-model <model>  # the same tokens at another model's prices
 ```
 
 - **Stored** (append-only, committed unless `artifacts.commitMetrics` is `false`): `docs/stories/metrics/ST-NNN.json` and `feature-<slug>.json` – one entry per
@@ -1103,6 +1104,11 @@ node .claude/skills/metrics/scripts/story-metrics.ts report --feature order-phot
   shows `–` and a warning) – and the feature's spec cost split across its stories by scenarios or checklist items.
   Tokens show in two columns: `Uncached` (input, cache writes, output) and `Cached` (cache reads). The report also
   lists the test files `verify.ts` found flaky.
+- **Trend:** from six stories on, the report groups them in the order they were started – cost, requests per story,
+  tokens per request and the repository's tracked files – so a story that gets more expensive shows whether its
+  context grew or it took more steps.
+- **On another model:** `--as-model` prices the same tokens at another model's prices. A calculation, not a forecast –
+  another model takes other steps.
 - **Sources:** the Claude Code transcripts (including `subagents/`) and the OpenCode database (read-only, child
   sessions included). Markers and wait events live in `.claude/state/metrics/` and are not committed.
 

@@ -658,3 +658,92 @@ test("report: a Claude model is priced without metrics.prices, and the tables sh
   assert.equal(own.stories.find((s) => s.id === "ST-002").own.costUsd, 0);
   assert.deepEqual(own.listPriced.models, []);
 });
+
+test("report --as-model: the same tokens at another model's prices – per story, per part and in total; a name without a price is refused", () => {
+  const dir = reportRepo();
+  write(dir, "docs/stories/metrics/unassigned.json", metricsFile("unassigned", [entry("unassigned", "unassigned", "mystery", { output: 500_000 }, { run: "s1" })]));
+  const r = metrics(dir, ["report", "--as-model", "m1", "--json"]);
+  assert.equal(r.code, 0, r.out);
+  const data = JSON.parse(r.stdout);
+  const cost = (id) => data.stories.find((s) => s.id === id).asCost;
+  assert.ok(Math.abs(cost("ST-001") - 3.5) < 1e-9, "a story that ran on the model costs what it cost");
+  // ST-002 ran on a model without a price: 1,000 input tokens × $1 per million, plus its 60 % of the feature's $1
+  assert.ok(Math.abs(cost("ST-002") - 0.601) < 1e-9, String(cost("ST-002")));
+  assert.equal(data.asModel.source, "project");
+  assert.deepEqual(data.asModel.rows.map((x) => x.label), ["2 stories", "outside every phase"]);
+  assert.equal(data.asModel.total.actual, null, "the actual total is unknown as long as one model has no price");
+  assert.ok(Math.abs(data.asModel.total.cost - (3.5 + 0.601 + 1)) < 1e-9, String(data.asModel.total.cost));
+
+  const overview = metrics(dir, ["report", "--as-model", "m1"]).stdout;
+  assert.match(overview, /\| Story .*\| +Total \| +On m1 \| Uncached \|/);
+  assert.match(overview, /## On `m1`\n\nThe same tokens at the prices of `m1` \(`metrics\.prices`\)\. A calculation, not a forecast/);
+  assert.match(overview, /\| total +\| +– \| +\$5\.10 \| +– \|/);
+
+  // One story: its own row, no pot. A model of the built-in list needs no entry in the profile.
+  const one = metrics(dir, ["report", "--story", "ST-001", "--as-model", "anthropic/claude-sonnet-5-5"]);
+  assert.match(one.stdout, /API list prices of \d{4}-\d{2}-\d{2}/);
+  // 1M input × $2 + 1M output × $10 + 1M cache read × $0.10, and 40 % of the feature's 1M input × $2
+  assert.match(one.stdout, /\| ST-001 \| +\$3\.50 \| +\$12\.90 \| +369% \|/);
+  assert.doesNotMatch(one.stdout, /outside every phase/);
+
+  const without = JSON.parse(metrics(dir, ["report", "--json"]).stdout);
+  assert.equal(without.asModel, null);
+  assert.equal("asCost" in without.stories[0], false);
+
+  const unknown = metrics(dir, ["report", "--as-model", "claude-sonnet"]);
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.out, /--as-model 'claude-sonnet' has no price/);
+});
+
+test("report: the trend groups the stories in the order they were started – cost, requests, prompt size and the repository's files", () => {
+  const dir = reportRepo();
+  const git = (args, date) => {
+    const env = { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+    const r = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { cwd: dir, encoding: "utf8", env });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  git(["init", "-q"], "2026-11-01T00:00:00Z");
+  write(dir, ".gitignore", ".claude/node_modules/\n");
+  // Six stories, one a day from 2026-11-10 on; each sends more per request than the one before. ST-015 was built by a run.
+  for (let i = 0; i < 6; i++) {
+    const id = `ST-01${i}`;
+    const day = `2026-11-${10 + i}`;
+    const row = entry(id, "implementierung", "m1", { input: 1_000_000 * (i + 1), cacheRead: 3_000_000 * (i + 1) }, { start: `${day}T10:00:00.000Z`, end: `${day}T11:00:00.000Z`, messages: 10 });
+    const step = { run: "2026-11-15", step: "implement", n: 1, round: 0, harness: "claude", session: "s", model: "m1", startedAt: row.start, ms: 1000, usage: null, result: "ready" };
+    write(dir, `docs/stories/metrics/${id}.json`, i === 5
+      ? `${JSON.stringify({ version: 1, target: id, entries: [{ ...row, key: "2026-11-15|1", messages: 1 }], steps: [step] })}\n`
+      : metricsFile(id, i === 0 ? [row, entry(id, "unassigned", "m1", {}, { start: "1970-01-01T00:00:00.000Z", end: `${day}T12:00:00.000Z`, messages: 0 })] : [row]));
+  }
+  // With ST-001 and ST-002 of the fixture (2026-11-20): eight stories, two groups of four.
+  git(["add", "-A"], "2026-11-01T00:00:00Z");
+  git(["commit", "-q", "-m", "start"], "2026-11-01T00:00:00Z");
+  const before = git(["ls-files"], "2026-11-01T00:00:00Z").split("\n").filter(Boolean).length;
+  write(dir, "src/later.ts", "export {};\n");
+  git(["add", "-A"], "2026-11-14T00:00:00Z");
+  git(["commit", "-q", "-m", "later"], "2026-11-14T00:00:00Z");
+
+  const data = JSON.parse(metrics(dir, ["report", "--json"]).stdout);
+  assert.deepEqual(data.trend.map((x) => [x.from.slice(0, 10), x.to.slice(0, 10), x.stories, x.files]), [
+    ["2026-11-10", "2026-11-13", 4, before],
+    ["2026-11-14", "2026-11-20", 4, before + 1],
+  ]);
+  // The first group: 1, 2, 3 and 4 million input at $1, three times as much read from the cache at $0.10; ten requests a story.
+  assert.ok(Math.abs(data.trend[0].meanCost - 2.5 * 1.3) < 1e-9, String(data.trend[0].meanCost));
+  assert.ok(Math.abs(data.trend[0].medianCost - 2.5 * 1.3) < 1e-9);
+  assert.equal(data.trend[0].meanRequests, 10);
+  assert.equal(data.trend[0].meanPrompt, 1_000_000);
+  // The second: ST-002 ran on a model without a price, and the run's step of ST-015 counts no requests – 10, 2 and 1 for three stories.
+  assert.equal(data.trend[1].meanCost, null);
+  assert.ok(Math.abs(data.trend[1].meanRequests - 13 / 3) < 1e-9, String(data.trend[1].meanRequests));
+
+  // The first unassigned range of a session starts at 1970: its end says when it was, for the order and for --since.
+  const since = JSON.parse(metrics(dir, ["report", "--since", "2026-11-01", "--json"]).stdout);
+  assert.equal(since.stories.find((s) => s.id === "ST-010").unassigned.entries, 1);
+
+  const overview = metrics(dir, ["report"]).stdout;
+  assert.match(overview, /## Trend\n\nStories in the order they were started, in 2 groups/);
+  assert.match(overview, /\| From +\| To +\| Stories \| +Ø cost \| Median cost \| Ø uncached \| +Ø cached \| Ø requests \| Ø prompt \| Files \|/);
+  assert.doesNotMatch(metrics(dir, ["report", "--feature", "demo"]).stdout, /## Trend/);
+  assert.equal(JSON.parse(metrics(dir, ["report", "--since", "2026-11-13", "--json"]).stdout).trend.length, 0, "three stories are no trend");
+});
