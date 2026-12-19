@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { stdin, stdout } from "node:process";
 import { englishCommand, germanNames, translate } from "./aliases.mjs";
 import { agentSettingProblems, AGENT_KEYS, frontmatterValue, validSettings } from "./agent-settings.mjs";
+import { ciGateFindings } from "./ci-gate.mjs";
 import { ALLOW, ARTIFACT_DIRS, Installer, OPENCODE_ALLOW, shippedAgents, staleOpencodeAgents, toolingInstall, toolingManager, VERSION } from "./install.mjs";
 import { buildProfile, detectProject } from "./detect.mjs";
 import { readJson, validGlossaryPath, write } from "./util.mjs";
@@ -741,6 +742,9 @@ function doctor(options) {
   } else if (existsSync(events)) {
     add("events.yaml valid", true, "skipped – tooling dependencies missing");
   }
+
+  const ci = ciGateFindings(root, profile);
+  if (ci) add("CI runs the gate", ci.ok, ci.detail, { warn: true });
 
   for (const finding of localArtifactFindings(root, profile)) add(finding.name, false, finding.detail, { warn: true });
 

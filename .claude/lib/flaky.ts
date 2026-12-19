@@ -8,7 +8,7 @@
  *
  * The retry is conservative on purpose: it only happens when the failed files can be read from the runner's output
  * and exist, when there are few of them, and when there is a command that runs one file. A retry that cannot be shown
- * to have run the file does not count as green.
+ * to have run the file does not count as green. `verify.retryFlaky: false` in the profile turns it off.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
@@ -72,8 +72,14 @@ export function retryCommand(testCommand: string, testFile: string | undefined, 
   return null;
 }
 
+/** `verify.retryFlaky` of the profile: on unless it is explicitly `false`. */
+export function retryEnabled(profile: unknown): boolean {
+  return (profile as { verify?: { retryFlaky?: unknown } } | null | undefined)?.verify?.retryFlaky !== false;
+}
+
 /** Why the failed step is not retried; null when it is. */
-export function retryRefusal(files: string[], retry: Retry | null): string | null {
+export function retryRefusal(files: string[], retry: Retry | null, enabled = true): string | null {
+  if (!enabled) return "the retry is turned off (`verify.retryFlaky` in .claude/project.json)";
   if (!files.length) return "no failed test file could be read from the output";
   if (files.length > MAX_RETRY_FILES) return `${files.length} test files failed – more than ${MAX_RETRY_FILES} is not flakiness`;
   if (!retry) return "no command runs one test file – set `commands.testFile` in .claude/project.json (e.g. \"npx vitest run {file}\")";

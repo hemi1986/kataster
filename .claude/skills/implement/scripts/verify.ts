@@ -13,6 +13,7 @@
  * All green → the step is green and the files are reported as `flaky: <file>` (and logged to
  * docs/stories/metrics/flaky.jsonl); one red again, or no way to run one file → the step is red. The command for
  * one file is `commands.testFile` in `.claude/project.json` (`{file}`), else derived from the test command.
+ * `verify.retryFlaky: false` there turns the retry off: a red test step stays red.
  *
  * --reuse: when the last run was green on committed code and nothing but collected metrics and review files
  * changed since (`isReusablePath`), its result is recorded for HEAD without running anything – a merge commit whose
@@ -190,7 +191,7 @@ async function testStep(name: string, command: string, testFile: string | undefi
   }
   const failed = flaky.failedTestFiles(first.output, d.ROOT);
   const retry = failed.length ? flaky.retryCommand(command, testFile, failed[0]) : null;
-  const refusal = flaky.retryRefusal(failed, retry);
+  const refusal = flaky.retryRefusal(failed, retry, flaky.retryEnabled(profile));
   if (refusal) {
     console.log(`✗ ${name} failed – not retried: ${refusal}`);
     record(name, false, { output: first.output });
@@ -217,18 +218,20 @@ async function testStep(name: string, command: string, testFile: string | undefi
   record(name, true);
 }
 
-/** Commands from the project profile; empty values are skipped. */
-function profileCommands(): Record<string, string> {
+/** The project profile; a missing or broken file is an empty one. */
+function readProfile(): { commands?: Record<string, string> } {
   const file = join(d.ROOT, ".claude", "project.json");
   if (!existsSync(file)) return {};
   try {
-    return JSON.parse(readFileSync(file, "utf8")).commands ?? {};
+    return JSON.parse(readFileSync(file, "utf8")) ?? {};
   } catch {
     return {};
   }
 }
 
-const commands = profileCommands();
+const profile = readProfile();
+/** Empty values are skipped. */
+const commands: Record<string, string> = profile.commands ?? {};
 const appSteps = ["lint", "typecheck", "test", ...(process.argv.includes("--e2e") ? ["e2e"] : [])];
 const scripts = e.appScripts();
 const configured = appSteps.filter((s) => commands[s]);

@@ -15,10 +15,11 @@ stands in `docs/plans/README.md`. The old `/marathon` gets no new features; what
 | 4 | for a run already covered by T14 (usage is read right after each step); measuring from `/bootstrap` on is open |
 | 5 | shares per kind of step and first-pass rate in T14 and T17, a hypothesis for the "between phases" pot in T17; the trend and "cost on another model" are open |
 | 10 | **not pursued for now:** with `effort: medium` the acceptance tester found no tagged merge blocker in our measurement (`docs/analysis/reviews-nachweis.md`); the model per step is configurable anyway |
-| 12 | flaky tests in the run's summary: T08b, T11; the docs and the switch are open |
+| 12 | flaky tests in the run's summary: T08b, T11; the docs and the switch: T20. A list of tests that are flaky only in CI is not built: Kataster only sees what `verify.ts` itself ran, such a test is in the CI log |
 | 6–8 | planned in `docs/plans/feature-spec.md` (F1–F4); the part inside a run is T09b of the orchestrator plan |
 | 9, 13 | I2 of `docs/plans/issue-feedback.md` |
-| 11, 14 | open, independent of the orchestrator. The feature spec is the readable version of idea 11; ADR hygiene is still open |
+| 11 | open, independent of the orchestrator. The feature spec is the readable version of idea 11; ADR hygiene is still open |
+| 14 | T20 |
 | 15 | T09c |
 | 16 | a decision after F4 and T09c: D1 of `docs/plans/issue-feedback.md` |
 

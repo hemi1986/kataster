@@ -211,7 +211,7 @@ lane: prepare → test plan → **characterization net for untested existing beh
 `verify.ts` → the reviews of the story's lane → refactor → `done` + pull request (full lane: on the acceptance
 tester's verdict). `chore`/`task`: prepare → implement → lint/typecheck/tests → `verify.ts` → the reviews of its
 lane, none with `risk: low` → pull request. A red test step is not run again as a whole: `verify.ts` retries each
-failed test file once on its own and reports `flaky: <file>` when that is green.
+failed test file once on its own and reports `flaky: <file>` when that is green (unless `verify.retryFlaky` is `false`).
 **The user only merges.** `--prototype` settles an open UI question first; if it changes the story, the story goes
 back to `review`, through the linter and the user again. Start the next story in a fresh session.
 

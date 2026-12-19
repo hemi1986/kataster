@@ -461,6 +461,9 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
 ```
 
 `verify.ts` runs exactly these commands. `/adopt` fills them from the code; edit them if the detection is wrong.
+`kataster doctor` warns when one of `lint`, `typecheck` and `test` stands in none of the CI files (GitHub, Forgejo,
+Gitea, GitLab, CircleCI, Azure, Bitbucket, Jenkins) and none of them runs `verify.ts` – a text search, so ignore the
+warning when a script CI calls runs the command.
 
 `repo.storyBranch` names the branch `/implement`, a worker and a marathon give a story. `{story}` stands for the
 story's file name without `.md`, in lower case: the default `"{story}"` gives `st-012-place-order`,
@@ -498,6 +501,9 @@ it, and a pull request carries the review verdict and findings as text. Choose a
 the block in `AGENTS.md`. Files git already tracks stay tracked until you run `git rm -r --cached <directory>`;
 `doctor` warns about both. Switching back means removing the `.gitignore` line yourself – the upgrade never removes
 one.
+
+`verify.retryFlaky` turns the retry of failed test files off (*`verify.ts`* below). It is not in the profile `init`
+writes and is on unless it is `false`: `"verify": { "retryFlaky": false }`.
 
 `languages.artifacts` also sets the story sentence the linter expects. English (`As a <role>, I want <goal>, so that
 <benefit>`) is always accepted; `de` adds `Als <Rolle> möchte ich <Ziel>, damit <Nutzen>`. For another language, add
@@ -615,6 +621,12 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
   again, and it is red. The command for one file is `commands.testFile` (`"npx vitest run {file}"`), else derived
   from the test command where the tool takes a file; without one, or with more than five failed files, nothing is
   retried.
+
+  The retry hides nothing, and the suite never runs twice. A flaky file is named in the terminal output (`⚠ flaky:`),
+  in `.claude/state/last-verify.json`, in `docs/stories/metrics/flaky.jsonl`, in the metrics report and in the summary
+  and pull request of a run. `"verify": { "retryFlaky": false }` in `.claude/project.json` turns the retry off: the
+  step stays red. In `kataster staffellauf` a flaky test then costs a fix round and can block a story. Kataster only
+  sees what `verify.ts` itself ran: a test that is flaky only in CI is in the CI log, not in `flaky.jsonl`.
 - **Review agents** never write code or stories: `code-reviewer` and `acceptance-tester` report findings, the
   acceptance verdict decides whether a full-lane story is `done`. **Triage:** a fix pass is for blockers, majors,
   tagged merge blockers and the minors a reviewer marks `fix now`; every other minor is noted for you and the code
