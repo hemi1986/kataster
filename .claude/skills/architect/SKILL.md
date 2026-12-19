@@ -72,6 +72,11 @@ Only offer to create an ADR when all three are true:
 
 If any of the three is missing, skip the ADR. Use the format in [ADR-FORMAT.md](./ADR-FORMAT.md). New ADRs always start as `proposed`; **only the user sets `accepted`**.
 
+### Keep the decision log readable
+
+When the user asks to tidy the decisions, or `docs/adr/` has grown past what a person reads in one sitting, follow
+[HYGIENE.md](./HYGIENE.md). It starts from `q adr hygiene` and ends with proposals – the user decides each one.
+
 ### The tech stack decision
 
 Decide only after the event storming and a rough domain model exist; before that the facts are missing. Follow [TECH-STACK.md](./TECH-STACK.md).

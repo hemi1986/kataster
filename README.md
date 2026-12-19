@@ -232,6 +232,7 @@ kataster q context BC-Order                    # aggregates, commands, events, o
 kataster q hotspots [BC-x] [--all]             # open ones; --all adds the decided ones as one line
 kataster q term invoice                        # glossary entries whose term contains the word
 kataster q adr list [--all] | adr 0007 [--full]
+kataster q adr hygiene                         # what to tidy: undecided, changed in place, broken replacements, same topic
 kataster q gaps BC-Order                       # gap register rows of the context (manual rows marked "matched by text")
 kataster q stories --status ready --context BC-Order
 kataster q conventions ["Module layout"]       # the headings, or one section

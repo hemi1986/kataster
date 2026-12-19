@@ -319,6 +319,75 @@ test("q adr: the list without retired ADRs, --all with them, one ADR short or in
   assert.doesNotMatch(full, /^status:/m, "the frontmatter is cut off");
 });
 
+test("q adr hygiene: undecided, changed in place, broken replacements, same topic", () => {
+  const project = repo();
+  const hygiene = (...args) => {
+    const r = q(["adr", "hygiene", ...args], project);
+    assert.equal(r.status, 0, `${r.out}${r.err}`);
+    return r.out;
+  };
+  const adr = (number, title, status, body = "Why.", date = "2026-01-01") =>
+    write(project, `docs/adr/${number}-x.md`, `---\nstatus: ${status}\n${date ? `date: ${date}\n` : "date:\n"}---\n\n# ${title}\n\n${body}\n`);
+
+  assert.equal(hygiene(), "# ADR hygiene\n\nNo ADR.\n");
+
+  adr("0001", "Use events", "accepted");
+  assert.equal(hygiene(), "# ADR hygiene\n\n1 ADRs, 1 bind (1 words). Longest: 0001 Use events (1 words)\n\nNothing to tidy.\n");
+
+  // Undecided: oldest first, without a date last.
+  adr("0002", "Pick a host", "proposed", "Why.", "");
+  adr("0003", "Pick a broker", "proposed", "Why.", "2026-12-01");
+  adr("0004", "Pick a mailer", "Proposed", "Why.", '"2026-11-28"');
+  // Changed in place: a dated heading, not one inside a code fence and not on a proposed ADR.
+  adr("0010", "Keep sessions", "accepted", "Why.\n\n## Note — 2026-11-22\nMoved.\n\n### Again 2026-11-30\nMoved.");
+  adr("0011", "Show an example", "accepted", "```md\n## Note — 2026-11-22\n```\n\n## Editorial changes\n- 2026-11-22: typo");
+  // Broken replacements; 0012 → 0013 → 0001 is a chain and fine.
+  adr("0012", "Old one", "superseded by ADR-0013");
+  adr("0013", "Newer one", "superseded by ADR-0001");
+  adr("0015", "No target", "superseded");
+  adr("0016", "Missing target", "superseded by ADR-0099");
+  adr("0017", "Undecided target", "superseded by ADR-0003");
+  // Same topic: 0020 – 0021 by mentions, 0021 – 0022 by title words; 0023 and 0024 share only two.
+  adr("0020", "Retry failed payments", "accepted", "See ADR-0021, ADR 0021, adr0021 and ADR-0021. ADR-0020.");
+  adr("0021", "Cache budget per generation run", "accepted", "ADR-0020 once.");
+  adr("0022", "Generation budget, cache 2026 size", "accepted");
+  adr("0023", "Queue length limit", "accepted", "ADR-0024, ADR-0024, ADR-0024.");
+  adr("0024", "Queue length alarm", "accepted");
+  adr("0030", "Long story", "Accepted", "word ".repeat(1411));
+
+  const out = hygiene();
+  assert.match(out, /^# ADR hygiene\n\n17 ADRs, 9 bind \(1,\d{3} words\)\. Longest: 0030 Long story \(1,411 words\), /);
+  assert.equal(out.match(/Longest: .*/)[0].split(" words), ").length, 5, "the five longest");
+  assert.match(out, /## Undecided \(3\)\n\n`proposed` – only the user accepts or rejects\.\n\n- 0004 Pick a mailer – since 2026-11-28\n- 0003 Pick a broker – since 2026-12-01\n- 0002 Pick a host – no date\n/);
+  assert.match(out, /## Changed in place \(1\)\n\n.*\n\n- 0010 Keep sessions – "Note — 2026-11-22", "Again 2026-11-30"\n\n## Broken/);
+  assert.match(out, /## Broken replacements \(3\)\n\n- 0015 No target – no replacement named\n- 0016 Missing target – ADR-0099 does not exist\n- 0017 Undecided target – ADR-0003 is proposed\n/);
+  assert.equal(
+    out.slice(out.indexOf("## Same topic")),
+    [
+      "## Same topic (1 groups)",
+      "",
+      "Candidates, not findings – read them before proposing anything.",
+      "",
+      "- 0020 Retry failed payments · 0021 Cache budget per generation run · 0022 Generation budget, cache 2026 size",
+      "  - 0020 names 0021 4 times",
+      "  - 0021 and 0022 share: budget, cache, generation",
+      "",
+    ].join("\n"),
+  );
+
+  const data = JSON.parse(hygiene("--json"));
+  assert.deepEqual([data.adrs, data.binding], [17, 9]);
+  assert.deepEqual(data.longest[0], { number: "0030", title: "Long story", words: 1411 });
+  assert.deepEqual(data.undecided[0], { number: "0004", title: "Pick a mailer", date: "2026-11-28" });
+  assert.deepEqual(data.changed, [{ number: "0010", title: "Keep sessions", headings: ["Note — 2026-11-22", "Again 2026-11-30"] }]);
+  assert.deepEqual(data.broken[0], { number: "0015", title: "No target", status: "superseded", reason: "no replacement named" });
+  assert.deepEqual(data.topics[0].members.map((m) => m.number), ["0020", "0021", "0022"]);
+  assert.deepEqual(data.topics[0].pairs, [
+    { a: "0020", b: "0021", mentions: { from: "0020", to: "0021", count: 4 } },
+    { a: "0021", b: "0022", words: ["budget", "cache", "generation"] },
+  ]);
+});
+
 test("q gaps: the generated rows of the context's aggregates, manual rows marked as matched by text", () => {
   const billing = ok(["gaps", "BC-Billing"]);
   assert.match(billing, /\| GAP-AGG-Invoice \|/);
@@ -459,7 +528,7 @@ const snapshot = (base) => {
 
 test("q is read-only: no query changes a file, and the sources hold no call that writes", () => {
   const before = snapshot(dir);
-  for (const args of [["CMD-PlaceOrder"], ["context", "BC-Order"], ["adr", "list"], ["gaps"], ["stories"], ["feature", "checkout"], ["find", "order"], ["feature-pack", "--find", "order"]]) ok(args);
+  for (const args of [["CMD-PlaceOrder"], ["context", "BC-Order"], ["adr", "list"], ["adr", "hygiene"], ["gaps"], ["stories"], ["feature", "checkout"], ["find", "order"], ["feature-pack", "--find", "order"]]) ok(args);
   assert.equal(snapshot(dir), before);
   for (const file of [".claude/lib/query.ts", ".claude/skills/domain-model/scripts/q.ts"]) {
     const source = readFileSync(join(root, file), "utf8");

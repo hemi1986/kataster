@@ -8,6 +8,7 @@
  *   node .claude/skills/domain-model/scripts/q.ts term <word>               glossary entries whose term contains the word
  *   node .claude/skills/domain-model/scripts/q.ts adr list [--all]          ADRs as one line each
  *   node .claude/skills/domain-model/scripts/q.ts adr NNNN [--full]         title, status, first sentence of the decision
+ *   node .claude/skills/domain-model/scripts/q.ts adr hygiene               what to tidy in docs/adr (candidates, never a gate)
  *   node .claude/skills/domain-model/scripts/q.ts gaps [BC-x]               gap register rows of a context
  *   node .claude/skills/domain-model/scripts/q.ts stories [--status s]… [--feature f] [--context BC-x] [--type t]
  *   node .claude/skills/domain-model/scripts/q.ts conventions [section]     headings, or one section
@@ -36,6 +37,7 @@ const USAGE = `Usage: node .claude/skills/domain-model/scripts/q.ts <command> [-
   term <word>                           glossary entries whose term contains the word
   adr list [--all]                      one line per ADR; --all includes superseded ones
   adr <NNNN> [--full]                   title, status, first sentence of the decision; --full the whole text
+  adr hygiene                           what to tidy in docs/adr: undecided, changed in place, broken replacements, same topic
   gaps [BC-x]                           gap register rows of a context
   stories [--status s]... [--feature f] [--context BC-x] [--type t]
                                         one line per story; without a status filter all but done/superseded
@@ -154,7 +156,8 @@ function run(args: Parsed, data: q.QueryData): q.Answer {
       return q.term(data, need("a word"));
     case "adr":
       if (rest[0] === "list") return q.adrList(data, args.flags.has("--all"));
-      return q.adr(data, need("`list` or an ADR number"), args.flags.has("--full"));
+      if (rest[0] === "hygiene") return q.adrHygiene(data);
+      return q.adr(data, need("`list`, `hygiene` or an ADR number"), args.flags.has("--full"));
     case "gaps":
       return q.gaps(data, rest[0] ?? null);
     case "stories":
