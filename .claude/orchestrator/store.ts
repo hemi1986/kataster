@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { isLane } from "../lib/lane.ts";
 import { type LockOptions, withStateLock, writeJson } from "../lib/state-file.ts";
 import { DEFAULT_ORCHESTRATOR_CONFIG, limitsErrors, MAX_PARALLEL } from "./config.ts";
-import type { BlockKind, HarnessName, QuestionStore, RunState, StepRecord, StopReason } from "./types.ts";
+import type { BlockKind, HarnessName, QuestionStore, RunState, SiblingFinding, StepRecord, StopReason } from "./types.ts";
 import { PHASES, REVIEWERS } from "./types.ts";
 
 export class StoreError extends Error {}
@@ -242,6 +242,8 @@ export interface StepFile {
 }
 
 export interface Store {
+  /** The checkout the run belongs to. */
+  readonly root: string;
   readonly dir: string;
   readonly file: string;
   /** The state, or null when the run has none yet. A file that is broken is an error. */
@@ -298,6 +300,28 @@ export function listRuns(root: string): RunState[] {
   return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
+/**
+ * What the builders and reviewers of **earlier** runs in this checkout found about `story`: from the stories of the same
+ * feature in every run but `run`, the oldest run first, the same `from` and `effect` once. A story without a feature has
+ * none. A run whose state cannot be read is left out, as in `listRuns`.
+ */
+export function earlierFindings(root: string, run: string, story: { id: string; feature?: string | null }): SiblingFinding[] {
+  const feature = story.feature ?? null;
+  if (feature === null) return [];
+  const found = new Map<string, SiblingFinding>();
+  for (const other of listRuns(root).reverse()) {
+    if (other.run === run) continue;
+    for (const from of Object.values(other.stories)) {
+      if (from.id === story.id || (from.feature ?? null) !== feature) continue;
+      for (const i of from.interactions ?? []) {
+        const key = JSON.stringify([from.id, i.effect]);
+        if (i.story === story.id && !found.has(key)) found.set(key, { from: from.id, story: i.story, effect: i.effect });
+      }
+    }
+  }
+  return [...found.values()];
+}
+
 export function openStore(root: string, run: string, options: StoreOptions = {}): Store {
   const dir = join(stateDir(root), safe("run", run));
   const file = join(dir, "run.json");
@@ -340,6 +364,7 @@ export function openStore(root: string, run: string, options: StoreOptions = {})
   };
 
   return {
+    root,
     dir,
     file,
     read: readFile,

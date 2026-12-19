@@ -196,9 +196,10 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   in `lib/metrics.ts`. `kataster staffellauf export` is the one reader of the run's sessions and calls `export-run.ts` per session.
 - **`touches`:** a story's planned paths (`touchesProblems`, `lib/discovery.ts`): errors for a malformed entry, warnings
   only while the story is written (a missing field and `touches: []` are the same). Planning – no review holds a story to it.
+  Tests are not listed: `isTestPath` (`lib/glob.ts`) draws the line, and a test entry is a warning.
 - **Parallel stories:** `pickNext` (`orchestrator/scheduler.ts`) is the one place that chooses which story starts while
   others run – `conflictKeys` (aggregate and `touches`, `*` without or for a `tech-task`), `overlaps`, the bounded passing
-  of a `*` story; `nextEntry` is it with nothing running; `pickResumed` applies it to stories taken up again by `answers`,
+  of a `*` story; entries and changed files that name tests (`isTestPath`) count neither as a key nor as a deviation; `nextEntry` is it with nothing running; `pickResumed` applies it to stories taken up again by `answers`,
   `retry` and `resume` (they keep their slot). The driver (`driver.ts`) runs one runner per story, `run.parallel`
   at most; `stopReason` keeps only *new* stories from starting, the run ends when none runs. One `Mutex` for the merge, one
   for the gates (`gates.exclusive`), always in that order, re-reading story, halt and abort after the wait. A usage limit is

@@ -31,6 +31,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [ ] **T17** – measurement; the user approves the cost first. No longer blocks T18
 - [ ] **D1, second look** – with the blocked stories counted in T17
 - [x] **T18** – `kataster staffellauf` is the recommended unattended run, documented; `/marathon` stays
+- [x] **T19** – findings from the first real runs
 
 Done before this list: T01 to T08b.
 

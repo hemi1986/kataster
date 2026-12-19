@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DEFAULT_ORCHESTRATOR_CONFIG, limitsErrors, loadOrchestratorConfig } from "../.claude/orchestrator/config.ts";
 import { newStory, transition } from "../.claude/orchestrator/machine.ts";
-import { openStore, readDriver, runStateErrors, StoreError, takeDriver } from "../.claude/orchestrator/store.ts";
+import { earlierFindings, openStore, readDriver, runStateErrors, StoreError, takeDriver } from "../.claude/orchestrator/store.ts";
 import * as marathon from "../.claude/lib/marathon.ts";
 import * as stateFile from "../.claude/lib/state-file.ts";
 
@@ -495,4 +495,19 @@ test("doctor reports the errors of the orchestrator block with their path, and s
   assert.match(bad.stdout, /orchestrator\.limits\.maxFixRounds: must be a whole number ≥ 0, is "many"/);
   assert.match(bad.stdout, /orchestrator\.speed: unknown key/);
   assert.equal(bad.status, 1);
+});
+
+test("earlierFindings: what earlier runs of this checkout found about a story of the same feature, oldest run first, once each", () => {
+  const root = scratch("earlier");
+  const x = (story, effect) => ({ story, effect });
+  const of = (id, feature, interactions) => ({ ...newStory(candidate({ id, feature })), interactions });
+  const create = (run, startedAt, ...stories) => openStore(root, run).create(runState({ run, startedAt, stories: Object.fromEntries(stories.map((s) => [s.id, s])) }));
+  create("2026-12-13", "2026-12-13T10:00:00.000Z", of("ST-001", "checkout", [x("ST-004", "older"), x("ST-005", "about another")]), of("ST-002", "shipping", [x("ST-004", "another feature")]));
+  create("2026-12-14", "2026-12-14T10:00:00.000Z", of("ST-001", "checkout", [x("ST-004", "older"), x("ST-004", "newer")]), of("ST-004", "checkout", [x("ST-004", "itself")]));
+  create("2026-12-15", NOW, of("ST-003", "checkout", [x("ST-004", "of the run that asks")]));
+  assert.deepEqual(earlierFindings(root, "2026-12-15", { id: "ST-004", feature: "checkout" }), [
+    { from: "ST-001", story: "ST-004", effect: "older" },
+    { from: "ST-001", story: "ST-004", effect: "newer" },
+  ]);
+  assert.deepEqual(earlierFindings(root, "2026-12-15", { id: "ST-004", feature: null }), []);
 });

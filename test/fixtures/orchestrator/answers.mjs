@@ -26,11 +26,11 @@ export function type(p, id, text, run) {
 }
 
 /** `answers` on the run of `r` (the latest one of the project). `script` is what the harness says if the run goes on. */
-export async function answers(p, r, script = [], { now = NOW } = {}) {
+export async function answers(p, r, script = [], { now = NOW, maxStories } = {}) {
   let t = now.getTime() + 100_000;
   const clock = () => new Date((t += 1000));
   const profile = readProfile(p.dir);
-  const applied = applyAnswers({ root: p.dir, config: p.config, profile, now: clock, run: r.state });
+  const applied = applyAnswers({ root: p.dir, config: p.config, profile, now: clock, run: r.state, maxStories });
   assert.ok(applied.ok, applied.detail);
   const out = { applied, adapter: createFakeHarness(script), lines: [], store: r.store, state: r.store.read() };
   if (!applied.go) return out;

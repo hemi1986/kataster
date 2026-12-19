@@ -25,6 +25,7 @@ import {
   storySentenceForms,
   type SentenceForm,
 } from "./config.ts";
+import { isTestPath } from "./glob.ts";
 import { isType, schemaErrors as schemaErrorsOf } from "./json-schema.ts";
 import {
   checkFeature,
@@ -768,6 +769,7 @@ export function touchesProblems(meta: Obj, status: string, dirExists: (dir: stri
     else if (entry.includes("\\")) errors.push(`touches '${entry}' has a backslash – write paths with '/'`);
     else if (entry.startsWith("/") || /^[A-Za-z]:/.test(entry)) errors.push(`touches '${entry}' is absolute – write it relative to the repository`);
     else if (entry.split("/").includes("..")) errors.push(`touches '${entry}' leaves the repository ('..')`);
+    else if (writing && isTestPath(entry)) warnings.push(`touches '${entry}' is a test path – leave tests out: every story changes tests, and the entry would make the story wait for every other one`);
     else if (writing) {
       const at = entry.search(WILDCARD);
       // A glob is looked up by the directory in front of its first wildcard; a concrete path as it is, and a new file by the directory it goes into.

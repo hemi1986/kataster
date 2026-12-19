@@ -9,6 +9,7 @@
  *   rules           build.md                   –                               review.md
  *   context pack    yes                        –                               yes
  *   found by others yes (if any)               –                               yes (if any)
+ *   already reported –                         –                               yes (if any)
  *   decided by user yes (if any)               –                               yes (if any)
  *   set aside       yes (if any)               yes (if any)                    yes (if any)
  *   files           yes                        –                               –
@@ -24,7 +25,7 @@
  */
 import { readFileSync } from "node:fs";
 import { norm } from "./questions.ts";
-import type { HarnessName, ReviewerName, SiblingFinding, WorkOrder } from "./types.ts";
+import type { HarnessName, Interaction, ReviewerName, SiblingFinding, WorkOrder } from "./types.ts";
 import type { AnsweredQuestion, Finding, GateResult, ImplementOutput } from "./types.ts";
 
 /** The most files of `touches` a prompt names. */
@@ -46,8 +47,10 @@ export interface PromptFacts extends Brief {
   contextPack: string;
   /** Files that match `touches` and exist, at most MAX_FILES. */
   touched: string[];
-  /** What the builders of the run's other stories of the same feature found (`siblingFindings`); all of it, the part cuts. */
+  /** What builders and reviewers of the other stories of the same feature found (`siblingFindings`); all of it, the part cuts. */
   fromSiblings: SiblingFinding[];
+  /** What the story's builder and reviewers already reported about other stories – named to a reviewer. */
+  reported?: Interaction[];
   /** Source files the story affects that have no test (`characterize.ts`). */
   untested: string[];
   /** `git log --oneline <base>..HEAD`. */
@@ -117,16 +120,25 @@ export const contextPart = (pack: string): string => section("Context pack", pac
 /** One line to an entry: line breaks and runs of spaces in the text become one space. The state keeps the text as written. */
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-/** What the builders and reviewers of the feature's other stories reported in this run; nothing when there is nothing. */
+/** What the builders and reviewers of the feature's other stories reported, in this run or before; nothing when there is nothing. */
 export function siblingsPart(found: readonly SiblingFinding[] | undefined): string {
   if (!found?.length) return "";
   const shown = found.slice(0, MAX_SIBLINGS);
   const rows = shown.map((f) => `- ${f.from} about ${f.story}: ${oneLine(f.effect)}`);
   if (found.length > shown.length) rows.push(`- … ${found.length - shown.length} more`);
   return section(
-    "Found by other stories of this run",
-    `${rows.join("\n")}\n\nReports of the builders and reviewers of those stories, not decisions: check them against the code. They change neither the story nor a documented rule.`,
+    "Found by other stories of the feature",
+    `${rows.join("\n")}\n\nReports of the builders and reviewers of those stories, from this run or an earlier one in this checkout, not decisions: check them against the code. They change neither the story nor a documented rule.`,
   );
+}
+
+/** What this story already reported about others, for a reviewer: its session is fresh and would report it again. */
+export function reportedPart(reported: readonly Interaction[] | undefined): string {
+  if (!reported?.length) return "";
+  const shown = reported.slice(0, MAX_SIBLINGS);
+  const rows = shown.map((i) => `- about ${i.story}: ${oneLine(i.effect)}`);
+  if (reported.length > shown.length) rows.push(`- … ${reported.length - shown.length} more`);
+  return section("Already reported about other stories", `${rows.join("\n")}\n\nThese are kept. Put into \`interactions\` only what is missing here or wrong here.`);
 }
 
 /** The user's answers as they count now: per question text the last one. */
@@ -253,6 +265,7 @@ const IMPLEMENT_FIELDS = [
   "- `questions`: only with `blocked` or `spec-wrong`. Each has `kind` (`domain`, `product`, `technical`), the `evidence`, the `options` (keys `A`, `B`, … with `answer` and `consequence`) and `recommended` (a key from `options`). Empty with `ready`.",
   "- `newTerms`, `adrProposals`: ideas nobody asked for – a term or a decision you noticed on your own. A change the story or a finding asks for is made in a commit of its own, not proposed here.",
   INTERACTIONS_FIELD,
+  "- In a later pass (a fix, an answer, a conflict): `decisions`, `newTerms`, `adrProposals` and `interactions` hold only what this pass adds or changes – what an earlier pass reported is kept.",
   "- `riskFound`: empty, or what the change touches that its lane does not cover (authorization, input handling, a migration, security headers).",
 ];
 
@@ -318,6 +331,7 @@ export function reviewPrompt(agent: ReviewerName, facts: PromptFacts, opts: { ha
     rulesPart(facts.rules),
     contextPart(facts.contextPack),
     siblingsPart(facts.fromSiblings),
+    reportedPart(facts.reported),
     decidedPart(facts.decided, DECIDED_FOR_REVIEWER),
     asidePart(facts.aside, "reviewer"),
     statePart(facts.base, facts.log, facts.status),

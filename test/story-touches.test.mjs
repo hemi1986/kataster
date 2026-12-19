@@ -95,3 +95,10 @@ test("touches: an empty list (the template's) counts as a missing field – the 
   }
   for (const status of ["ready", "in-progress", "done"]) assert.deepEqual(problems([], status), { errors: [], warnings: [] });
 });
+
+test("touches: a test path is a warning while the story is written – the entry would hold the story back", () => {
+  const found = problems(["src/orders/**", "tests/**"], "draft", ["src", "src/orders", "tests"]);
+  assert.deepEqual(found.errors, []);
+  assert.deepEqual(found.warnings, ["touches 'tests/**' is a test path – leave tests out: every story changes tests, and the entry would make the story wait for every other one"]);
+  assert.deepEqual(problems(["tests/**"], "ready"), { errors: [], warnings: [] });
+});

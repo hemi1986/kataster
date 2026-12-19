@@ -4,6 +4,11 @@
 
 - **German names.** Every command, subcommand and option of the `kataster` CLI also has a German name (`kataster einrichten
   --trockenlauf`, `kataster staffellauf stand`); the English ones work as before, and `kataster --help` lists both.
+- **Findings from the first real runs of `kataster staffellauf`.** Tests no longer count for `touches`: stories that both
+  change tests can run side by side, a changed test is no deviation, and the linter warns about a test path in `touches`.
+  What a story changed outside `touches` is one short note in a section of its own. A later pass of a builder or reviewer
+  reports only what is new, so decisions and findings are not listed several times. A story is told what an earlier run in
+  the same checkout found about it. `answers`, `resume` and `retry` take `--max-stories` to raise the limit of a run.
 
 ## 0.16.0 – 2026-12-18
 

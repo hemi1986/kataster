@@ -137,7 +137,7 @@ test("review.md: minors alone are a pass, a gap to be seen again is a major", ()
 test("siblingsPart: the closing sentence names builders and reviewers; heading, line form and limit stay", () => {
   assert.equal(
     siblingsPart([{ from: "ST-041", story: "ST-044", effect: "reads the new status" }]),
-    "## Found by other stories of this run\n\n- ST-041 about ST-044: reads the new status\n\nReports of the builders and reviewers of those stories, not decisions: check them against the code. They change neither the story nor a documented rule.\n",
+    "## Found by other stories of the feature\n\n- ST-041 about ST-044: reads the new status\n\nReports of the builders and reviewers of those stories, from this run or an earlier one in this checkout, not decisions: check them against the code. They change neither the story nor a documented rule.\n",
   );
 });
 

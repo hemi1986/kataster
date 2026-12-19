@@ -48,6 +48,7 @@ import type { HarnessAdapter } from "./harness/types.ts";
 import { defaultSleep, runStep, settle, type StepDone, type UsageGate } from "./step.ts";
 import { heldStories, pickNext, pickResumed, touchDeviations } from "./scheduler.ts";
 import type { Store } from "./store.ts";
+import { OUTSIDE_TOUCHES } from "./summary.ts";
 import type { BacklogEntry, CriterionEvidence, GateReport, ImplementOutput, RunState, StepRecord, StopReason, StoryRun } from "./types.ts";
 import { createIntegration, createStoryWorktree, markStarted, type Outcome, prepareWorktree, prepareWorktreeAsync, probeBacklog, removeWorktree } from "./worktree.ts";
 import { git, lines } from "./git.ts";
@@ -363,7 +364,10 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     return again ? again.value : first;
   };
 
-  /** A line in the story's notes for the files its builder changed that `touches` did not name (planning – it stops nothing). */
+  /**
+   * The one note of a story on the files its builder changed that `touches` did not name (planning – it stops nothing):
+   * each pass replaces the earlier one, and removes it when nothing lies outside any more.
+   */
   const noteDeviations = (id: string): void => {
     const run = read();
     const story = run.stories[id];
@@ -371,8 +375,13 @@ export async function drive(initial: RunState, deps: DriverDeps): Promise<RunRes
     const diff = git(story.worktree, ["diff", "--name-only", `${run.integrationBranch}...HEAD`]);
     if (!diff.ok) return;
     const extra = touchDeviations(lines(diff.stdout), story.touches, id);
-    if (!extra.length) return;
-    apply(id, null, { notes: [`also changed outside touches (${story.touches.join(", ")}): ${extra.slice(0, 5).join(", ")}${extra.length > 5 ? `, … (${extra.length} files)` : ""}`] });
+    const note = extra.length ? `${OUTSIDE_TOUCHES}${extra.slice(0, 5).join(", ")}${extra.length > 5 ? `, … (${extra.length} files)` : ""}` : null;
+    apply(id, null, {
+      also: (s) => {
+        s.notes = s.notes.filter((n) => !n.startsWith(OUTSIDE_TOUCHES));
+        if (note) s.notes.push(note);
+      },
+    });
   };
 
   /**

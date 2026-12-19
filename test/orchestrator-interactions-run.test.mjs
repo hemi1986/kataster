@@ -9,7 +9,7 @@ import { commit, implemented, ok, question, reviewed } from "./fixtures/orchestr
 import { RUN, launch, project } from "./fixtures/orchestrator/project.mjs";
 
 const x = (story, effect) => ({ story, effect });
-const FOUND = "## Found by other stories of this run";
+const FOUND = "## Found by other stories of the feature";
 
 // --------------------------------------------------------------------------
 // A run with two stories and the fake harness

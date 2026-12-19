@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { commit, implemented, ok, reviewed } from "./fake-harness.mjs";
 
 export const x = (story, effect) => ({ story, effect });
-export const FOUND = "## Found by other stories of this run";
+export const FOUND = "## Found by other stories of the feature";
 export const feature = "checkout";
 // Medium risk: the light lane, the code reviewer only.
 export const stories = () => [["ST-001", "place-order", { feature, risk: "medium" }], ["ST-002", "pay-order", { feature, risk: "medium" }]];

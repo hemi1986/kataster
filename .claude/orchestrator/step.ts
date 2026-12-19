@@ -30,6 +30,7 @@ import type { Price, PriceTable } from "../lib/metrics.ts";
 import { schemaErrors } from "../lib/json-schema.ts";
 import type { OrchestratorConfig } from "./config.ts";
 import { siblingFindings } from "./decide.ts";
+import { earlierFindings } from "./store.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import type { FailureKind, HarnessAdapter, ModelChoice, StepReply, StepRequest, StepUsage } from "./harness/types.ts";
 import {
@@ -250,6 +251,7 @@ export function gatherFacts(opts: { worktree: string; story: StoryRun; base: str
       status: status.stdout,
       diff,
       fromSiblings: opts.fromSiblings ?? [],
+      reported: story.interactions ?? [],
       decided: decidedAnswers(story.answered),
       ...(fixDiff === undefined ? {} : { fixDiff }),
     },
@@ -463,7 +465,7 @@ export async function runStep(deps: StepDeps, job: StepJob): Promise<StepResult>
     const aside: AsideFact[] = (story.proposals ?? []).map((p) => ({ paths: p.paths, patch: patchText(join(store.dir, p.file)) }));
     if (isImplement && !full) return { ok: true, prompt: implementPrompt(order, { ...story, aside }, { harness, schema, full: false }) };
     const since = isImplement || !previous.length ? null : lastReview(story, step as ReviewerName)?.commit ?? null;
-    const gathered = gatherFacts({ worktree, story, base: run.integrationBranch, rules: isImplement ? "build" : "review", diff: !isImplement, since, fromSiblings: siblingFindings(run, story) });
+    const gathered = gatherFacts({ worktree, story, base: run.integrationBranch, rules: isImplement ? "build" : "review", diff: !isImplement, since, fromSiblings: siblingFindings(run, story, earlierFindings(store.root, run.run, story)) });
     if (!gathered.ok) return { ok: false, detail: gathered.detail };
     return {
       ok: true,

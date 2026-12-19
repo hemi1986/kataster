@@ -688,9 +688,9 @@ kataster staffellauf --dry-run --markdown > plan.md
 kataster staffellauf --stories ST-001 --no-push
 kataster staffellauf                        # a run: --stories, --max-stories, --parallel, --harness, --budget-usd, --no-push
 kataster staffellauf status [--json]
-kataster staffellauf answers [<run>]        # apply your answers and go on (--budget-usd <n>)
-kataster staffellauf resume [<run>]         # go on with a run that was cut off or has stopped (--budget-usd <n>)
-kataster staffellauf retry ST-001           # try a blocked story again without an answer (--budget-usd <n>)
+kataster staffellauf answers [<run>]        # apply your answers and go on (--budget-usd <n>, --max-stories <n>)
+kataster staffellauf resume [<run>]         # go on with a run that was cut off or has stopped (--budget-usd <n>, --max-stories <n>)
+kataster staffellauf retry ST-001           # try a blocked story again without an answer (--budget-usd <n>, --max-stories <n>)
 kataster staffellauf export <run> --out <dir>   # the sessions of a run as kataster.run files, plus index.json
 ```
 
@@ -780,6 +780,9 @@ agent file's (`agents` in the profile, *Models and effort of the agents*) or Ope
 environment file of the project; `--check` warns when `worktree.copy` does not list it. A setup that leaves the worktree dirty (a
 rewritten lock file) fails the story's setup.
 
+**What earlier runs found.** A story's prompts name what builders and reviewers of the same feature reported about it, in this run or
+in an earlier one in the same checkout.
+
 ### Questions and answers
 
 As soon as a story blocks, and when the run ends, the run writes its questions to `.kataster/questions-<run>.md` in your checkout
@@ -830,7 +833,8 @@ whose file another story proposes to change does not start in that run.
 `--parallel n` (1 to 4; `orchestrator.maxParallel`, default 1) builds up to n stories at the same time, each in a worktree of its own.
 A story's **`touches:`** (paths or globs) and its aggregate decide what may run together: stories whose paths overlap wait for each
 other, and a story without `touches` – and every `tech-task` – runs alone. Say what a story changes, a module folder rather than single
-files; what it changes beyond that is a note in the summary. Merges go one after the other, each after a rebase and a gate run of its
+files; what it changes beyond that is a note in the summary. Tests are not listed – every story changes them: a test path in
+`touches` holds no other story up, and a changed test is no deviation. Merges go one after the other, each after a rebase and a gate run of its
 own.
 
 Every story runs in a **slot** (`KATASTER_SLOT`, 0 to n-1, in the environment of its steps and gates, next to `KATASTER_ORCHESTRATED`,
@@ -852,7 +856,8 @@ stories until the reset; Ctrl+C lets every step in hand end. The default stays 1
   reports no cost, or 0 for tokens it used (OpenCode with a subscription), the cost is computed from `metrics.prices` or the built-in
   Claude list, for the model `orchestrator.steps` names. A step without a named model or a price does not count; `--check` warns about
   those when a budget is set. `kataster staffellauf resume`, `answers` and `retry` take `--budget-usd <n>` as the new limit of the run.
-- **Stories and failures.** `maxStories` bounds a run; `maxFailures` stops it after that many blocked stories in a row.
+- **Stories and failures.** `maxStories` bounds a run; `maxFailures` stops it after that many blocked stories in a row. `answers`,
+  `resume` and `retry` take `--max-stories <n>` as the new limit of the whole run, the stories it has started included.
 - **Metrics without markers.** The orchestrator knows every step's model, session, time, wait and tokens, so it writes the story's
   `docs/stories/metrics/ST-NNN.json` itself, with the books of the merge (`ST-NNN: done`): one entry per model step, a `steps` list with
   the gates and the merge as well, and the reviews. `story-metrics.ts report` shows a story's steps and, over all stories, cost, tokens and
@@ -925,7 +930,7 @@ The terminal and `kataster staffellauf status` show a *stop reason* when the run
 | Ready stories listed under *Waiting*; exit 3 | A story waits for a blocked story, or for a story whose file another story proposes to change | Unblock the story it waits for (`answers`, `retry`); the others start in the next run |
 | The run stops: `integration-red` after stories were built | A merge changed the integration branch in a way the run did not expect (the trees differ, or the bookkeeping failed). Nothing is repaired | Look at the integration worktree and fix the branch by hand; `kataster staffellauf resume` when it is as it should be |
 | The run stops: `finish-failed` | The push or the pull request failed (no rights, no `gh`, no network); the stories stay done | Fix the cause, then `kataster staffellauf resume` – it tries only the finish again |
-| The run ends at a limit: `max-failures`, `budget`, `foundation-gate`, `max-stories` | Blocked stories in a row, the cost budget, a merged `tech-task` before the first other story, or the number of stories | The run is `finished` and opens its pull request for what merged. Look at what is blocked or at the foundation, merge, then start a new run (`kataster staffellauf`), with a higher limit if you want. Only where a story was still under way is the run `stopped`: `resume` |
+| The run ends at a limit: `max-failures`, `budget`, `foundation-gate`, `max-stories` | Blocked stories in a row, the cost budget, a merged `tech-task` before the first other story, or the number of stories | The run is `finished` and opens its pull request for what merged. Look at what is blocked or at the foundation, merge, then start a new run (`kataster staffellauf`), with a higher limit if you want; `answers` and `retry` take `--max-stories <n>` where a story is blocked. Only where a story was still under way is the run `stopped`: `resume` |
 | The run ends `finished` with exit 3 | A story is blocked, or stories wait for one; the pull request is open for what merged | `answers` or `retry` – not `resume` |
 
 Two stop reasons are no problem: `nothing-left` (no story is left that can start) and `interrupted` (Ctrl+C). The block kinds are `question`, `spec`, `review-block`, `still-open`, `fix-rounds`, `invalid-output`,

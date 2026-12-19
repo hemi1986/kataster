@@ -10,11 +10,14 @@
  *                                                     `--markdown` prints it as a document with the criteria of
  *                                                     every story, on stdout and nothing else (no file is written)
  *   kataster staffellauf status [--json]                      the latest run: story, phase, rounds, time, tokens, reason
- *   kataster staffellauf answers [<run>] [--budget-usd n]     apply what was typed into `.kataster/questions-<run>.md` and go
+ *   kataster staffellauf answers [<run>] [--budget-usd n] [--max-stories n]
+ *                                                     apply what was typed into `.kataster/questions-<run>.md` and go
  *                                                     on (`answers.ts`); without a run: the latest with open questions
- *   kataster staffellauf resume [<run>] [--budget-usd n]      go on with a run that was cut off or stopped (`resume.ts`);
+ *   kataster staffellauf resume [<run>] [--budget-usd n] [--max-stories n]
+ *                                                     go on with a run that was cut off or stopped (`resume.ts`);
  *                                                     without a run: the latest of those
- *   kataster staffellauf retry ST-NNN [--budget-usd n]        try a blocked story again without an answer (`resume.ts`)
+ *   kataster staffellauf retry ST-NNN [--budget-usd n] [--max-stories n]
+ *                                                     try a blocked story again without an answer (`resume.ts`)
  *   kataster staffellauf export <run> --out <dir>             the sessions of a run as `kataster.run` files and `index.json`
  *                                                     (`export.ts`)
  *
@@ -62,9 +65,9 @@ const USAGE = `Usage:
   kataster staffellauf --check
   kataster staffellauf --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>] [--markdown]
   kataster staffellauf status [--json]
-  kataster staffellauf answers [<run>] [--budget-usd <n>]
-  kataster staffellauf resume [<run>] [--budget-usd <n>]
-  kataster staffellauf retry ST-NNN [--budget-usd <n>]
+  kataster staffellauf answers [<run>] [--budget-usd <n>] [--max-stories <n>]
+  kataster staffellauf resume [<run>] [--budget-usd <n>] [--max-stories <n>]
+  kataster staffellauf retry ST-NNN [--budget-usd <n>] [--max-stories <n>]
   kataster staffellauf export <run> --out <dir>
 
   resume [<run>]       go on with a run that was cut off or has stopped (the latest one without <run>); harness, limits
@@ -77,7 +80,8 @@ const USAGE = `Usage:
   answers [<run>]      apply what you typed into .kataster/questions-<run>.md (the latest run with open questions
                        without <run>) and go on: a story continues when every question that blocks it is answered
   --stories <ids>      build only these stories (comma separated)
-  --max-stories <n>    stories the run may start (default: orchestrator.limits.maxStories)
+  --max-stories <n>    stories the run may start (default: orchestrator.limits.maxStories). With answers, resume and
+                       retry: the new limit for the whole run that goes on
   --parallel <n>       stories at the same time, 1 to 4 (default: orchestrator.maxParallel, 1)
   --harness <name>     opencode (default) or claude (orchestrator.harness) – one harness for the whole run
   --budget-usd <n>     stop starting stories when the steps have cost this much. With answers, resume and retry: the new
@@ -396,10 +400,19 @@ function budgetOf(raw: string | undefined): number | undefined {
   return n;
 }
 
+/** `--max-stories`, checked the same way for `run`, `answers`, `resume` and `retry`. */
+function maxStoriesOf(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) usage(`--max-stories must be a whole number from 1 up, is '${raw}'.`);
+  return n;
+}
+
 async function answersCommand(argv: string[]): Promise<number> {
   const name = argv[0] && !argv[0].startsWith("-") ? argv[0] : null;
-  const args = parseArgs({ usage: USAGE, values: ["--budget-usd"] }, name ? argv.slice(1) : argv);
+  const args = parseArgs({ usage: USAGE, values: ["--budget-usd", "--max-stories"] }, name ? argv.slice(1) : argv);
   const budgetUsd = budgetOf(args.values.get("--budget-usd"));
+  const maxStories = maxStoriesOf(args.values.get("--max-stories"));
   if (insideHarness()) return 2;
 
   const run = name ? listRuns(ROOT).find((r) => r.run === name) : runWithOpenQuestions(ROOT);
@@ -418,7 +431,7 @@ async function answersCommand(argv: string[]): Promise<number> {
   if (report(await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? run.limits.budgetUsd }))) return 1;
 
   return asDriver(adapter, async () => {
-    const answered = applyAnswers({ root: ROOT, config, profile, now: () => new Date(), run, budgetUsd });
+    const answered = applyAnswers({ root: ROOT, config, profile, now: () => new Date(), run, budgetUsd, maxStories });
     if (!answered.ok) {
       warn(`error: ${answered.detail}`);
       return 1;
@@ -444,18 +457,18 @@ async function answersCommand(argv: string[]): Promise<number> {
 // resume and retry
 // --------------------------------------------------------------------------
 /** A run that is taken up again: its harness, the checks, the driver's place, its preparation and the loop. */
-async function goOn(run: RunState, budgetUsd: number | undefined, prepare: (options: ResumeOptions) => Resumed): Promise<number> {
+async function goOn(run: RunState, limits: { budgetUsd?: number; maxStories?: number }, prepare: (options: ResumeOptions) => Resumed): Promise<number> {
   const profile = readProfile(ROOT);
   const loaded = loadOrchestratorConfig(profile);
   // Harness, limits and `finish` are the run's (the last two are in its state), not the configuration's of today.
   const config: OrchestratorConfig = { ...loaded.config, harness: run.harness, finish: run.finish ?? loaded.config.finish };
   const adapter = adapterFor(config.harness, config);
-  if (report(await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? run.limits.budgetUsd }))) return 1;
+  if (report(await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: limits.budgetUsd ?? run.limits.budgetUsd }))) return 1;
 
   return asDriver(adapter, async () => {
     // Read again: what the driver before this one still wrote counts.
     const fresh = listRuns(ROOT).find((r) => r.run === run.run) ?? run;
-    const prepared = prepare({ root: ROOT, config, profile, now: () => new Date(), run: fresh, budgetUsd });
+    const prepared = prepare({ root: ROOT, config, profile, now: () => new Date(), run: fresh, ...limits });
     if (!prepared.ok) {
       warn(`error: ${prepared.detail}`);
       return 1;
@@ -468,8 +481,8 @@ async function goOn(run: RunState, budgetUsd: number | undefined, prepare: (opti
 
 async function resumeCommand(argv: string[]): Promise<number> {
   const name = argv[0] && !argv[0].startsWith("-") ? argv[0] : null;
-  const args = parseArgs({ usage: USAGE, values: ["--budget-usd"] }, name ? argv.slice(1) : argv);
-  const budgetUsd = budgetOf(args.values.get("--budget-usd"));
+  const args = parseArgs({ usage: USAGE, values: ["--budget-usd", "--max-stories"] }, name ? argv.slice(1) : argv);
+  const limits = { budgetUsd: budgetOf(args.values.get("--budget-usd")), maxStories: maxStoriesOf(args.values.get("--max-stories")) };
   if (insideHarness()) return 2;
   const runs = listRuns(ROOT);
   const run = name ? runs.find((r) => r.run === name) : runs.find((r) => r.status !== "finished");
@@ -485,21 +498,21 @@ async function resumeCommand(argv: string[]): Promise<number> {
     warn(`error: run ${run.run} is finished – \`kataster staffellauf answers ${run.run}\` or \`kataster staffellauf retry ST-NNN\` continue blocked stories, \`kataster staffellauf\` starts a new run`);
     return 1;
   }
-  return goOn(run, budgetUsd, resumeRun);
+  return goOn(run, limits, resumeRun);
 }
 
 async function retryCommand(argv: string[]): Promise<number> {
   const id = argv[0]?.toUpperCase() ?? "";
   if (!/^ST-\d+$/.test(id)) usage("retry takes the ID of a blocked story, like ST-001.");
-  const args = parseArgs({ usage: USAGE, values: ["--budget-usd"] }, argv.slice(1));
-  const budgetUsd = budgetOf(args.values.get("--budget-usd"));
+  const args = parseArgs({ usage: USAGE, values: ["--budget-usd", "--max-stories"] }, argv.slice(1));
+  const limits = { budgetUsd: budgetOf(args.values.get("--budget-usd")), maxStories: maxStoriesOf(args.values.get("--max-stories")) };
   if (insideHarness()) return 2;
   const run = listRuns(ROOT).find((r) => r.stories[id]?.phase === "blocked");
   if (!run) {
     warn(`error: ${id} is not blocked in any run here`);
     return 1;
   }
-  return goOn(run, budgetUsd, (options) => retryStory({ ...options, story: id }));
+  return goOn(run, limits, (options) => retryStory({ ...options, story: id }));
 }
 
 // --------------------------------------------------------------------------
@@ -554,7 +567,7 @@ export async function main(argv: string[]): Promise<number> {
     if (!Number.isInteger(n) || n < min || n > max) usage(`${name} must be a whole number from ${min}${max < Number.MAX_SAFE_INTEGER ? ` to ${max}` : " up"}, is '${raw}'.`);
     return n;
   };
-  const maxStories = int("--max-stories", 1);
+  const maxStories = maxStoriesOf(args.values.get("--max-stories"));
   const parallel = int("--parallel", 1, 4);
   const budgetUsd = budgetOf(args.values.get("--budget-usd"));
   const harness = args.values.get("--harness");

@@ -180,13 +180,18 @@ export function nextEntry(entries: readonly BacklogEntry[], taken: ReadonlySet<s
  * nobody builds it any more, so the line would only use up the room (`MAX_SIBLINGS`) of those who still can act on it;
  * a finding about this story itself always stays. The prompt cuts the list; the state keeps everything, and the summary
  * of the run lists what is left (`summary.ts`).
+ *
+ * `earlier` are the findings of earlier runs about this story (`earlierFindings`): they stand after the run's own findings
+ * about it and before the rest, without those the run holds itself.
  */
-export function siblingFindings(run: Pick<RunState, "stories">, story: Pick<StoryRun, "id" | "feature">): SiblingFinding[] {
+export function siblingFindings(run: Pick<RunState, "stories">, story: Pick<StoryRun, "id" | "feature">, earlier: readonly SiblingFinding[] = []): SiblingFinding[] {
   const feature = story.feature ?? null;
   if (feature === null) return [];
   const all = Object.values(run.stories)
     .filter((other) => other.id !== story.id && (other.feature ?? null) === feature)
     .flatMap((other) => (other.interactions ?? []).map((i) => ({ from: other.id, story: i.story, effect: i.effect })))
     .filter((i) => i.story === story.id || run.stories[i.story]?.phase !== "done");
-  return [...all.filter((i) => i.story === story.id), ...all.filter((i) => i.story !== story.id)];
+  const about = all.filter((i) => i.story === story.id);
+  const before = earlier.filter((e) => !about.some((i) => i.from === e.from && i.story === e.story && i.effect === e.effect));
+  return [...about, ...before, ...all.filter((i) => i.story !== story.id)];
 }

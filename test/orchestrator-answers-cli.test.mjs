@@ -26,6 +26,11 @@ test("kataster staffellauf answers: refuses inside a harness session, knows no u
   assert.match(unknown.stderr, /no run '2026-01-01' here/);
   const wrong = run(p, ["answers", "--stories", "ST-001"]);
   assert.equal(wrong.status, 2);
+  for (const command of [["answers"], ["resume"], ["retry", "ST-001"]]) {
+    const none = run(p, [...command, "--max-stories", "0"]);
+    assert.equal(none.status, 2, `${command}: ${none.stderr}`);
+    assert.match(none.stderr, /--max-stories must be a whole number from 1 up, is '0'/);
+  }
   assert.match(run(p, ["--help"]).stdout, /kataster staffellauf answers \[<run>\]/);
 });
 

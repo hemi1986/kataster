@@ -22,7 +22,7 @@ test("a reviewer of story A reports about B: the builder and the reviewer of B r
   const line = `- ST-001 about ST-002: ${effect}\n`;
   assert.ok(seen["ST-002:build"].includes(FOUND) && seen["ST-002:build"].includes(line), "the builder of B");
   assert.ok(seen["ST-002:review"].includes(FOUND) && seen["ST-002:review"].includes(line), "the reviewer of B");
-  assert.ok(seen["ST-002:build"].includes("Reports of the builders and reviewers of those stories, not decisions"));
+  assert.ok(seen["ST-002:build"].includes("Reports of the builders and reviewers of those stories, from this run or an earlier one in this checkout, not decisions"));
   assert.deepEqual(r.state.stories["ST-001"].interactions, [x("ST-002", effect)]);
   assert.deepEqual(openStore(p.dir, RUN).read().stories["ST-001"].interactions, [x("ST-002", effect)], "in the file, so after `resume` too");
 });
