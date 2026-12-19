@@ -1947,6 +1947,14 @@ what would the same work cost on another model. Independent of the orchestrator;
 3. An unassigned entry's range starts at 1970 for a session's first finalisation: `--since` and the order take its end,
    and a pot whose start is unknown shows `–`.
 
+### T22 – ADR hygiene
+
+**Goal:** a read-only query names what there is to tidy in the decision log, and the `architect` skill says how to turn
+that into proposals (idea 11). Nothing of it is a gate; independent of the orchestrator, like T21.
+1. `q adr hygiene`: undecided (`proposed`), changed in place (an accepted ADR with a dated section), broken
+   replacements, same topic (candidates from mentions and shared title words).
+2. `architect/HYGIENE.md`: sort each group, merge or supersede; the user decides each proposal and alone accepts.
+
 ---
 
 ## 7. Migrationspfad

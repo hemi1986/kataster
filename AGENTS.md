@@ -275,6 +275,8 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   unknown ID or section is exit 2 with the three nearest. `feature-pack` opens the three best contexts and names the rest.
   A skill says *ask, read a whole file only to edit it*; an agent without a shell (`researcher`, `domain-architect`) gets
   no shell for it. `ALLOW` carries `domain-model/scripts/*`; the script must stay read-only (`query.test.mjs`).
+  `q adr hygiene` (`adrHygiene`) proposes candidates for tidying the decision log and is never a gate; the thresholds are
+  `ADR_TOPIC_MENTIONS` and `ADR_TOPIC_WORDS`, and what becomes of them is in `architect/HYGIENE.md`.
 - **Skill size:** `implement`, `marathon` and `adopt` keep the normal path in `SKILL.md` and a case that not every
   session meets in its own file, named in `SKILL.md` where the case starts (`WORKER.md`, `BATCH.md`, `REVIEW.md`, `FINISH.md`,
   `PROTOTYPE.md`, `SPIKE.md`, `FOUNDATION.md`; `RESUME.md`, `HARNESS.md`, `END.md`, `BATCH.md`; `MARATHON.md`, `RESUME.md`,

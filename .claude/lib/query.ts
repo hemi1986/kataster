@@ -39,6 +39,8 @@ export interface StoryRow {
 }
 
 export interface AdrDoc extends pack.AdrInfo {
+  /** The `date:` of the frontmatter; empty when there is none. */
+  date: string;
   /** The text without the frontmatter and the `# Title` line. */
   body: string;
 }
@@ -362,6 +364,147 @@ export function adr(data: QueryData, number: string, full: boolean): Answer {
     text: [...head, first ? `Decision: ${first}` : "No `## Decision` section.", "", "Full text: `--full`."].join("\n"),
     data: { file: doc.file, title: doc.title, status: doc.status, decision: first },
   };
+}
+
+// --------------------------------------------------------------------------
+// q adr hygiene
+// --------------------------------------------------------------------------
+/** Two binding ADRs are about the same topic when one names the other this often … */
+export const ADR_TOPIC_MENTIONS = 4;
+/** … or their titles share this many words. */
+export const ADR_TOPIC_WORDS = 3;
+/** How many of the longest binding ADRs the head line names. */
+export const ADR_LONGEST = 5;
+
+interface TopicPair {
+  a: string;
+  b: string;
+  mentions?: { from: string; to: string; count: number };
+  words?: string[];
+}
+
+const hasStatus = (a: AdrDoc, status: string): boolean => a.status.toLowerCase().startsWith(status);
+const adrWords = (a: AdrDoc): number => wordCount(a.body);
+const adrRef = (a: AdrDoc) => ({ number: pack.adrNumber(a.file), title: a.title });
+const adrName = (a: { number: string; title: string }): string => `${a.number} ${a.title}`;
+const count = (n: number): string => n.toLocaleString("en-US");
+
+/** The headings of level 2 to 4 that carry a date: a section added after the decision was made. */
+const datedHeadings = (body: string): string[] =>
+  pack
+    .headingBlocks(body, (title) => /\d{4}-\d{2}-\d{2}/.test(title))
+    .map((b) => b.text.split("\n")[0].replace(/^#+\s+/, "").trim());
+
+/** Why the replacement a `superseded` ADR names does not hold, or null. A superseded target is a chain and fine. */
+function brokenReason(doc: AdrDoc, byNumber: Map<string, AdrDoc>): string | null {
+  const number = /\bADR-(\d{4})\b/i.exec(doc.status)?.[1];
+  if (!number) return "no replacement named";
+  const target = byNumber.get(number);
+  if (!target) return `ADR-${number} does not exist`;
+  return hasStatus(target, "proposed") || hasStatus(target, "rejected") ? `ADR-${number} is ${target.status}` : null;
+}
+
+const mentionsOf = (doc: AdrDoc, number: string): number =>
+  [...doc.body.matchAll(/\bADR[- ]?(\d{4})\b/gi)].filter((m) => m[1] === number).length;
+
+const titleWords = (title: string): Set<string> =>
+  new Set(title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => [...w].length >= 4 && !/^\p{N}+$/u.test(w)));
+
+/** What makes two ADRs candidates for the same topic, or null. */
+function topicPair(first: AdrDoc, second: AdrDoc): TopicPair | null {
+  const a = pack.adrNumber(first.file);
+  const b = pack.adrNumber(second.file);
+  const pair: TopicPair = { a, b };
+  const forth = a === b ? 0 : mentionsOf(first, b);
+  const back = a === b ? 0 : mentionsOf(second, a);
+  if (Math.max(forth, back) >= ADR_TOPIC_MENTIONS) {
+    pair.mentions = forth >= back ? { from: a, to: b, count: forth } : { from: b, to: a, count: back };
+  }
+  const other = titleWords(second.title);
+  const words = [...titleWords(first.title)].filter((w) => other.has(w)).sort();
+  if (words.length >= ADR_TOPIC_WORDS) pair.words = words;
+  return pair.mentions || pair.words ? pair : null;
+}
+
+/** The connected components of the pairs, each in file order, the group with the smallest number first. */
+function topicGroups(adrs: AdrDoc[]) {
+  const group = adrs.map((_, i) => i);
+  const pairs: { at: number; pair: TopicPair }[] = [];
+  for (let i = 0; i < adrs.length; i += 1) {
+    for (let j = i + 1; j < adrs.length; j += 1) {
+      const pair = topicPair(adrs[i], adrs[j]);
+      if (!pair) continue;
+      pairs.push({ at: i, pair });
+      const [keep, drop] = [group[i], group[j]].sort((x, y) => x - y);
+      for (let k = 0; k < group.length; k += 1) if (group[k] === drop) group[k] = keep;
+    }
+  }
+  return [...new Set(pairs.map(({ at }) => group[at]))]
+    .sort((x, y) => x - y)
+    .map((id) => ({
+      members: adrs.filter((_, i) => group[i] === id).map(adrRef),
+      pairs: pairs.filter(({ at }) => group[at] === id).map(({ pair }) => pair),
+    }));
+}
+
+const pairLines = (p: TopicPair): string[] => [
+  ...(p.mentions ? [`  - ${p.mentions.from} names ${p.mentions.to} ${count(p.mentions.count)} times`] : []),
+  ...(p.words ? [`  - ${p.a} and ${p.b} share: ${p.words.join(", ")}`] : []),
+];
+
+/** What there is to tidy in the decision log. Candidates for a person, never a gate. */
+export function adrHygiene(data: QueryData): Answer {
+  const adrs = [...data.adrs].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+  const byNumber = new Map(adrs.map((a) => [pack.adrNumber(a.file), a]));
+  const binding = adrs.filter((a) => hasStatus(a, "accepted"));
+  const words = binding.reduce((sum, a) => sum + adrWords(a), 0);
+  const longest = binding
+    .map((a) => ({ ...adrRef(a), words: adrWords(a) }))
+    .sort((a, b) => b.words - a.words)
+    .slice(0, ADR_LONGEST);
+  // No date sorts last: "~" is after every digit.
+  const undecided = adrs
+    .filter((a) => hasStatus(a, "proposed"))
+    .sort((a, b) => ((a.date || "~") < (b.date || "~") ? -1 : (a.date || "~") > (b.date || "~") ? 1 : 0))
+    .map((a) => ({ ...adrRef(a), date: a.date }));
+  const changed = binding.map((a) => ({ ...adrRef(a), headings: datedHeadings(a.body) })).filter((a) => a.headings.length);
+  const broken = adrs
+    .filter((a) => hasStatus(a, "superseded"))
+    .flatMap((a) => {
+      const reason = brokenReason(a, byNumber);
+      return reason ? [{ ...adrRef(a), status: a.status, reason }] : [];
+    });
+  const topics = topicGroups(binding);
+  const out = { adrs: adrs.length, binding: binding.length, words, longest, undecided, changed, broken, topics };
+  if (!adrs.length) return { text: "# ADR hygiene\n\nNo ADR.", data: out };
+
+  const named = longest.map((a) => `${adrName(a)} (${count(a.words)} words)`).join(", ");
+  const text = [
+    "# ADR hygiene",
+    "",
+    `${count(adrs.length)} ADRs, ${count(binding.length)} bind (${count(words)} words).${named ? ` Longest: ${named}` : ""}`,
+  ];
+  const section = (title: string, intro: string | null, lines: string[]): void => {
+    if (lines.length) text.push("", `## ${title}`, "", ...(intro ? [intro, ""] : []), ...lines);
+  };
+  section(
+    `Undecided (${count(undecided.length)})`,
+    "`proposed` – only the user accepts or rejects.",
+    undecided.map((a) => `- ${adrName(a)} – ${a.date ? `since ${a.date}` : "no date"}`),
+  );
+  section(
+    `Changed in place (${count(changed.length)})`,
+    "An accepted ADR with a dated section. A changed decision is a new ADR.",
+    changed.map((a) => `- ${adrName(a)} – ${a.headings.map((h) => `"${h}"`).join(", ")}`),
+  );
+  section(`Broken replacements (${count(broken.length)})`, null, broken.map((a) => `- ${adrName(a)} – ${a.reason}`));
+  section(
+    `Same topic (${count(topics.length)} groups)`,
+    "Candidates, not findings – read them before proposing anything.",
+    topics.flatMap((t) => [`- ${t.members.map(adrName).join(" · ")}`, ...t.pairs.flatMap(pairLines)]),
+  );
+  if (!(undecided.length || changed.length || broken.length || topics.length)) text.push("", "Nothing to tidy.");
+  return { text: text.join("\n"), data: out };
 }
 
 // --------------------------------------------------------------------------

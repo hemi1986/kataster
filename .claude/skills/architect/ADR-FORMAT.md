@@ -28,6 +28,8 @@ The `status` frontmatter is mandatory, because decisions here go through the use
 - `rejected`
 - `superseded by ADR-NNNN` – a changed decision is a new ADR that replaces the accepted one
 
+One ADR may replace several: each of them gets `superseded by ADR-NNNN` once the user has accepted it ([HYGIENE.md](./HYGIENE.md)).
+
 ## Editorial changes
 
 An accepted ADR keeps its decision. An editorial fix – a typo, an outdated file path, formatting – is allowed when

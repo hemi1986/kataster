@@ -18,7 +18,7 @@ stands in `docs/plans/README.md`. The old `/marathon` gets no new features; what
 | 12 | flaky tests in the run's summary: T08b, T11; the docs and the switch: T20. A list of tests that are flaky only in CI is not built: Kataster only sees what `verify.ts` itself ran, such a test is in the CI log |
 | 6–8 | planned in `docs/plans/feature-spec.md` (F1–F4); the part inside a run is T09b of the orchestrator plan |
 | 9, 13 | I2 of `docs/plans/issue-feedback.md` |
-| 11 | open, independent of the orchestrator. The feature spec is the readable version of idea 11; ADR hygiene is still open |
+| 11 | the readable version: the feature spec (F1–F4). ADR hygiene: T22 |
 | 14 | T20 |
 | 15 | T09c |
 | 16 | a decision after F4 and T09c: D1 of `docs/plans/issue-feedback.md` |
