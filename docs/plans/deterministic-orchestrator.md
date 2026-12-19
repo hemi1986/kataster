@@ -1936,6 +1936,17 @@ Bericht nennt die Ursache.
 4. Findings of earlier runs reach the story they are about (`earlierFindings`).
 5. `--max-stories` for `answers`, `resume` and `retry`.
 
+### T21 – The metrics report: trend, and the cost on another model
+
+**Goal:** the report answers two questions of the field report (idea 5): do stories get more expensive, and why – and
+what would the same work cost on another model. Independent of the orchestrator; it stands here because the list of tasks does.
+1. `report --as-model <model|provider/model>`: every entry's tokens at that model's prices (`resolvePrice`; a name
+   without a price is refused). A column in the stories table and a section with the parts and the total.
+2. A section *Trend*: the stories in the order they were started, in at most eight groups of at least three – cost,
+   tokens, requests per story, tokens per request, tracked files of the repository at the end of the group.
+3. An unassigned entry's range starts at 1970 for a session's first finalisation: `--since` and the order take its end,
+   and a pot whose start is unknown shows `–`.
+
 ---
 
 ## 7. Migrationspfad
