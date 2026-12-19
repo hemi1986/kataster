@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.18.0 – 2026-12-19
+
+A minor release: the metrics report shows whether stories get more expensive, and a query names what there is to tidy in
+the decision log.
+
+- **Trend in the metrics report.** From six stories on, `report` groups the stories in the order they were started: cost,
+  tokens, requests per story, tokens per request and the repository's tracked files. A story that got more expensive shows
+  whether its context grew or it took more steps.
+- **The same work on another model.** `report --as-model <model>` prices the same tokens at another model's prices and
+  compares them with what the work cost. A name without a price is refused. It is a calculation, not a forecast – another
+  model takes other steps.
+- **ADR hygiene.** `kataster q adr hygiene` reads `docs/adr/` and lists the `proposed` ADRs, accepted ADRs that were changed
+  in place, replacements that do not hold and binding ADRs that look like one topic. It changes nothing and is no gate.
+  `HYGIENE.md` in the `architect` skill says how to turn the list into proposals – the user decides each one.
+- **Fix:** `report --since` dropped a session's first work outside a phase, and such a pot showed `1970-01-01` as its start.
+
+**Upgrade.** Nothing turns red and nothing needs a change. The trend appears by itself once there are six stories.
+
 ## 0.17.0 – 2026-12-19
 
 A minor release: German names for the `kataster` CLI, what the first real runs of `kataster staffellauf` showed, and two checks
