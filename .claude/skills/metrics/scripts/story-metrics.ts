@@ -11,8 +11,9 @@
  *   review <ST-NNN> <agent> --verdict <verdict> [--blocker n] [--major n] [--minor n] [--question n]
  *       Records one review of a story – who reviewed, the verdict, the findings per severity – in the story's
  *       metrics file. Whoever started the reviewer records it (a marathon run does it through marathon-state.ts).
- *   report [--story ST-NNN] [--feature <slug>] [--since YYYY-MM-DD] [--json]
- *       Tables per story, feature and size; cost from metrics.prices in .claude/project.json.
+ *   report [--story ST-NNN] [--feature <slug>] [--since YYYY-MM-DD] [--as-model <model>] [--json]
+ *       Tables per story, feature and size, and the trend; cost from metrics.prices in .claude/project.json, else
+ *       from the built-in list. `--as-model` adds what the same tokens cost at the prices of another model.
  */
 import type { Harness, Marker } from "../../../lib/metrics.ts";
 import type { ReviewVerdict } from "../../../lib/metrics.ts";
@@ -24,7 +25,7 @@ const USAGE = `Usage:
   node .claude/skills/metrics/scripts/story-metrics.ts mark <ST-NNN|feature:<slug>> <phase> start|end
   node .claude/skills/metrics/scripts/story-metrics.ts collect [--session <id>] [--stale] [--idle-minutes <n>] [--since <ISO time>]
   node .claude/skills/metrics/scripts/story-metrics.ts review <ST-NNN> <agent> --verdict <verdict> [--blocker <n>] [--major <n>] [--minor <n>] [--question <n>]
-  node .claude/skills/metrics/scripts/story-metrics.ts report [--story ST-NNN] [--feature <slug>] [--since YYYY-MM-DD] [--json]
+  node .claude/skills/metrics/scripts/story-metrics.ts report [--story ST-NNN] [--feature <slug>] [--since YYYY-MM-DD] [--as-model <model|provider/model>] [--json]
 
 Phases: ${PHASES.join(", ")}, review-<agent>
 Verdicts: ${REVIEW_VERDICTS.join(", ")}
@@ -149,7 +150,7 @@ if (command === "review") {
 }
 
 if (command === "report") {
-  const { pos, opts, flags } = parse(rest, ["--story", "--feature", "--since"], ["--json"]);
+  const { pos, opts, flags } = parse(rest, ["--story", "--feature", "--since", "--as-model"], ["--json"]);
   if (pos.length) fail(`Unexpected argument: ${pos[0]}`);
   const story = opts.get("--story")?.toUpperCase();
   if (story && !/^ST-\d{3,}$/.test(story)) fail(`--story '${story}' is not a story id.`);
@@ -157,7 +158,7 @@ if (command === "report") {
   // The report reads the story files – it needs the tooling dependencies, the hooks and `mark` do not.
   const { buildReport, renderReport } = await import("../../../lib/metrics-report.ts");
   try {
-    const data = buildReport({ story, feature, since: opts.get("--since") });
+    const data = buildReport({ story, feature, since: opts.get("--since"), asModel: opts.get("--as-model") });
     console.log(flags.has("--json") ? JSON.stringify(data, null, 2) : renderReport(data, { story, feature }));
   } catch (e) {
     console.error(e instanceof Error ? e.message : String(e));

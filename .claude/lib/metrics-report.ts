@@ -9,11 +9,15 @@
  *     tech task, spike). When every story has a weight > 0 the split is proportional to it; otherwise it is equal.
  *     A feature without stories stays undistributed.
  *   - size vs. actual: the stories' `size` against their total cost (own + spec share)
+ *   - on another model (`asModel`): the same tokens at the prices of a model the caller names – a calculation, no forecast
+ *   - trend: the stories in the order they were started, in groups – cost, tokens, requests and prompt size per story,
+ *     and the tracked files of the repository at the end of each group
  */
 import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
 import { flakySummary, readFlaky } from "./flaky.ts";
-import type { Entry, PriceTable, ReviewRecord, RunStep, Tokens } from "./metrics.ts";
+import { gitRaw } from "./git.ts";
+import type { Entry, Price, PriceTable, ReviewRecord, RunStep, Tokens } from "./metrics.ts";
 import { addTokens, cachedTokens, costOf, featureSlug, isStoryTarget, loadPrices, metricsFiles, PHASES, readMetricsFile, resolvePrice, STEP_KINDS, stepKind, totalTokens, uncachedTokens, UNASSIGNED, UNASSIGNED_POT_SINCE, withoutFixRound, zeroTokens } from "./metrics.ts";
 import { canonicalModel, PRICES_AS_OF, TIERED } from "./model-prices.ts";
 
@@ -68,6 +72,115 @@ function sumEntries(entries: Entry[], prices: PriceTable, priced: Priced): Sum {
     s = addSum(s, { tokens: x.tokens, costUsd: cost, agentMs: x.agentMs, userWaitMs: x.userWaitMs, entries: 1, passes: 0 });
   }
   return { ...s, passes: passes.size };
+}
+
+/**
+ * When the work of an entry began. The range of an unassigned entry starts where the session was finalised last – at
+ * 1970 for the first time – so its end stands for it.
+ */
+const beganAt = (x: Entry): string => (x.phase === UNASSIGNED ? x.end : x.start);
+
+/** A sum of costs; unknown as soon as one part is. */
+const sumCost = (xs: (number | null)[]): number | null => xs.reduce<number | null>((s, x) => (s === null || x === null ? null : s + x), 0);
+const mean = (xs: number[]): number => (xs.length ? xs.reduce((n, x) => n + x, 0) / xs.length : 0);
+function median(xs: number[]): number {
+  const sorted = [...xs].sort((a, b) => a - b);
+  return sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+}
+
+/**
+ * The price behind `--as-model`: `<model>` or `<provider>/<model>`, looked up like the model of an entry
+ * (`resolvePrice`) – the project's `metrics.prices` first, then the built-in list. A name without a price is an error:
+ * a what-if on a guessed price would be worse than none.
+ */
+export function namedPrice(prices: PriceTable, name: string): { price: Price; builtin: boolean } {
+  const at = name.indexOf("/");
+  const { price, builtin } = at > 0 ? resolvePrice(prices, name.slice(at + 1), name.slice(0, at)) : resolvePrice(prices, name, null);
+  if (!price) throw new Error(`--as-model '${name}' has no price – name a Claude model of the built-in list (.claude/lib/model-prices.ts) or a model of metrics.prices in .claude/project.json`);
+  return { price, builtin };
+}
+
+/** `--as-model`: what the report's tokens cost at the prices of another model. */
+export interface AsModel {
+  model: string;
+  /** Where its price comes from: the project's `metrics.prices`, or the built-in list. */
+  source: "project" | "list";
+  /** One row per part of the report: the stories (or the one story), a feature without stories, the sessions' pots. */
+  rows: { label: string; actual: number | null; cost: number | null }[];
+  total: { actual: number | null; cost: number | null };
+}
+
+/** What the trend needs of one story: its own entries (no spec share) and which of them are steps of `kataster staffellauf`. */
+export interface TrendStory {
+  entries: Entry[];
+  costUsd: number | null;
+  /** Keys of the entries that are one step of a run each – such an entry does not say how many requests it took. */
+  stepKeys: Set<string>;
+}
+
+/** One group of the trend: stories started one after the other. */
+export interface TrendRow {
+  from: string;
+  to: string;
+  stories: number;
+  meanCost: number | null;
+  medianCost: number | null;
+  meanUncached: number;
+  meanCached: number;
+  /** Requests to the model per story, and tokens sent per request (input, cache write, cache read) – null when no entry of the group counts requests. */
+  meanRequests: number | null;
+  meanPrompt: number | null;
+  /** Tracked files of the repository at `to`; null outside a git repository or before its first commit. */
+  files: number | null;
+}
+
+export const TREND_MIN_STORIES = 6;
+const TREND_MAX_GROUPS = 8;
+
+/**
+ * The stories in the order they were started, cut into groups of equal size (at least three stories, at most eight
+ * groups). Fewer than `TREND_MIN_STORIES` stories are no trend.
+ */
+export function trendOf(stories: TrendStory[], filesAt: (iso: string) => number | null): TrendRow[] {
+  const started = stories
+    .filter((s) => s.entries.length)
+    .map((s) => ({ ...s, start: s.entries.map(beganAt).sort()[0], end: s.entries.map((x) => x.end).sort().reverse()[0] }))
+    .sort((a, b) => a.start.localeCompare(b.start));
+  if (started.length < TREND_MIN_STORIES) return [];
+  const groups = Math.min(TREND_MAX_GROUPS, Math.floor(started.length / 3));
+  const rows: TrendRow[] = [];
+  for (let i = 0; i < groups; i++) {
+    const part = started.slice(Math.round((i * started.length) / groups), Math.round(((i + 1) * started.length) / groups));
+    const costs = part.map((s) => s.costUsd);
+    const known = costs.every((c) => c !== null) ? (costs as number[]) : null;
+    const tokens = part.map((s) => s.entries.reduce((t, x) => addTokens(t, x.tokens), zeroTokens()));
+    // Requests are counted where a harness adapter read the messages; a step of a run is one entry for all its requests.
+    const counted = part.map((s) => s.entries.filter((x) => !s.stepKeys.has(x.key) && x.messages > 0)).filter((list) => list.length);
+    const requests = counted.flat().reduce((k, x) => k + x.messages, 0);
+    const sent = counted.flat().reduce((k, x) => k + x.tokens.input + x.tokens.cacheWrite + x.tokens.cacheRead, 0);
+    const to = part.map((s) => s.end).sort().reverse()[0];
+    rows.push({
+      from: part[0].start,
+      to,
+      stories: part.length,
+      meanCost: known ? mean(known) : null,
+      medianCost: known ? median(known) : null,
+      meanUncached: mean(tokens.map(uncachedTokens)),
+      meanCached: mean(tokens.map(cachedTokens)),
+      meanRequests: requests ? requests / counted.length : null,
+      meanPrompt: requests ? sent / requests : null,
+      files: filesAt(to),
+    });
+  }
+  return rows;
+}
+
+/** How many files the repository tracked at a point in time: the tree of the last commit before it. */
+function trackedFilesAt(root: string, iso: string): number | null {
+  const commit = gitRaw(root, ["rev-list", "-1", `--before=${iso}`, "HEAD"])?.trim();
+  if (!commit) return null;
+  const files = gitRaw(root, ["ls-tree", "-r", "--name-only", "-z", commit]);
+  return files === null ? null : files.split("\0").filter(Boolean).length;
 }
 
 export interface StoryInfo {
@@ -128,6 +241,8 @@ export interface ReportData {
     unassigned: Sum;
     spec: Sum;
     total: Sum;
+    /** With `asModel`: the story's total at that model's prices. */
+    asCost?: number | null;
     phases: { phase: string; sum: Sum; models: string[] }[];
     /** Reviews recorded for the story (`story-metrics.ts review`), oldest first. */
     reviews: ReviewRecord[];
@@ -139,9 +254,13 @@ export interface ReportData {
   features: (Distribution & { phases: { phase: string; sum: Sum; models: string[] }[] })[];
   /** Everything outside a phase, in the sessions' own pots (`unassigned.json`). */
   orphan: Sum;
-  /** The same, per session: one row per run, oldest first. */
+  /** The same, per session: one row per run, oldest first. `start` is empty when the pot holds only the session's first range. */
   pots: { run: string; harness: string; start: string; end: string; sum: Sum }[];
   sizes: { size: string; stories: number; meanCost: number | null; medianCost: number | null; meanTokens: number; meanUncached: number; meanCached: number; meanAgentMs: number }[];
+  /** The stories in the order they were started, in groups; empty for a report on one story, one feature or a list of stories, and for fewer than `TREND_MIN_STORIES`. */
+  trend: TrendRow[];
+  /** The same tokens at the prices of another model; null without `asModel`. */
+  asModel: AsModel | null;
   /** Models that have no price in `metrics.prices` and none in the built-in list – their cost is unknown. */
   unpriced: string[];
   /** Models priced from the built-in list (`lib/model-prices.ts`), and the day that list is from. */
@@ -226,6 +345,8 @@ export interface ReportOptions {
   /** Only these stories (and the features they belong to). */
   stories?: string[];
   since?: string;
+  /** Price everything a second time, at the prices of this model (`<model>` or `<provider>/<model>`). */
+  asModel?: string;
   extra?: { entries: Entry[]; reviews: { target: string; review: ReviewRecord }[] };
 }
 
@@ -235,6 +356,8 @@ export function buildReport(opts: ReportOptions): ReportData {
   warnings.push(...errors);
   const since = opts.since ? Date.parse(opts.since) : null;
   if (opts.since && (since === null || Number.isNaN(since))) throw new Error(`--since '${opts.since}' is not a date (YYYY-MM-DD)`);
+  const other = opts.asModel ? namedPrice(prices, opts.asModel) : null;
+  const asCost = (list: Entry[]): number | null => (other ? sumCost(list.map((x) => costOf(x.tokens, other.price))) : null);
 
   const byTarget = new Map<string, Entry[]>();
   const reviewsOf = new Map<string, ReviewRecord[]>();
@@ -244,7 +367,7 @@ export function buildReport(opts: ReportOptions): ReportData {
   const add = (x: Entry): void => {
     // An entry of an unmerged branch may be in this checkout as well once the branch is merged: count it once.
     const id = `${x.target}\0${x.key}`;
-    if (seen.has(id) || (since !== null && Date.parse(x.start) < since)) return;
+    if (seen.has(id) || (since !== null && Date.parse(beganAt(x)) < since)) return;
     seen.add(id);
     if (x.unclosed) unclosed += 1;
     byTarget.set(x.target, [...(byTarget.get(x.target) ?? []), x]);
@@ -272,9 +395,11 @@ export function buildReport(opts: ReportOptions): ReportData {
   const unpriced: Priced = { unpriced: new Set<string>(), builtin: new Set<string>() };
 
   const features: ReportData["features"] = [];
+  const asFeature = new Map<string, number | null>();
   for (const [target, list] of byTarget) {
     const slug = featureSlug(target);
     if (!slug) continue;
+    asFeature.set(slug, asCost(list));
     features.push({ ...distribute(slug, sumEntries(list, prices, unpriced), stories), phases: byPhase(list, prices, unpriced) });
   }
   const specOf = (id: string): Sum => {
@@ -299,7 +424,12 @@ export function buildReport(opts: ReportOptions): ReportData {
       const entry = byKey.get(`${step.run}|${step.n}`);
       return { step, sum: entry ? sumEntries([entry], prices, unpriced) : null };
     });
-    return { id, info: stories.get(id) ?? null, own, unassigned, spec, total: addSum(addSum(own, unassigned), spec), phases: byPhase(list, prices, unpriced), reviews, steps };
+    const shares = features.flatMap((f) => f.shares.filter((x) => x.story === id).map((x) => { const c = asFeature.get(f.feature) ?? null; return c === null ? null : c * x.fraction; }));
+    return {
+      id, info: stories.get(id) ?? null, own, unassigned, spec, total: addSum(addSum(own, unassigned), spec),
+      ...(other ? { asCost: sumCost([asCost(list), ...shares]) } : {}),
+      phases: byPhase(list, prices, unpriced), reviews, steps,
+    };
   });
 
   const potEntries = byTarget.get(UNASSIGNED) ?? [];
@@ -309,22 +439,22 @@ export function buildReport(opts: ReportOptions): ReportData {
   const pots = [...byRun].map(([run, list]) => ({
     run,
     harness: list[0].harness,
-    start: list.map((x) => x.start).sort()[0],
+    // The first range of a session starts at 1970: when the session began is not known then.
+    start: list.map((x) => x.start).filter((at) => at >= "2000").sort()[0] ?? "",
     end: list.map((x) => x.end).sort().reverse()[0],
     sum: sumEntries(list, prices, unpriced),
-  })).sort((a, b) => a.start.localeCompare(b.start) || a.run.localeCompare(b.run));
+  })).sort((a, b) => (a.start || a.end).localeCompare(b.start || b.end) || a.run.localeCompare(b.run));
 
   const SIZE_ORDER = ["XS", "S", "M", "L", "XL", "–"];
   const sizes = SIZE_ORDER.map((size) => {
     const rows = storyRows.filter((r) => (r.info?.size ?? "–") === size && (r.total.entries > 0 || totalTokens(r.total.tokens) > 0));
     const costs = rows.map((r) => r.total.costUsd);
-    const known = costs.every((c) => c !== null) ? (costs as number[]).sort((a, b) => a - b) : null;
-    const mean = (xs: number[]) => (xs.length ? xs.reduce((n, x) => n + x, 0) / xs.length : 0);
+    const known = costs.every((c) => c !== null) ? (costs as number[]) : null;
     return {
       size,
       stories: rows.length,
       meanCost: known && known.length ? mean(known) : null,
-      medianCost: known && known.length ? (known.length % 2 ? known[(known.length - 1) / 2] : (known[known.length / 2 - 1] + known[known.length / 2]) / 2) : null,
+      medianCost: known && known.length ? median(known) : null,
       meanTokens: mean(rows.map((r) => totalTokens(r.total.tokens))),
       meanUncached: mean(rows.map((r) => uncachedTokens(r.total.tokens))),
       meanCached: mean(rows.map((r) => cachedTokens(r.total.tokens))),
@@ -355,7 +485,29 @@ export function buildReport(opts: ReportOptions): ReportData {
   }
   const flaky = flakySummary(readFlaky(d.ROOT), since);
   const listPriced = { models: [...unpriced.builtin].sort(), asOf: PRICES_AS_OF };
-  return { since: opts.since ?? null, stories: storyOut, runs: runSteps(storyOut), features: featureOut, orphan, pots, sizes, unpriced: [...unpriced.unpriced].sort(), listPriced, flaky, warnings };
+  const whole = !opts.story && !opts.feature && !opts.stories;
+  const trend = whole
+    ? trendOf(
+        storyRows.map((r) => ({ entries: byTarget.get(r.id) ?? [], costUsd: addSum(r.own, r.unassigned).costUsd, stepKeys: new Set(r.steps.map((x) => `${x.step.run}|${x.step.n}`)) })),
+        (iso) => trackedFilesAt(d.ROOT, iso),
+      )
+    : [];
+  let asModel: AsModel | null = null;
+  if (other && opts.asModel) {
+    const rows: AsModel["rows"] = [];
+    if (storyOut.length) {
+      rows.push({
+        label: opts.story ?? `${storyOut.length} ${storyOut.length === 1 ? "story" : "stories"}`,
+        actual: sumCost(storyOut.map((r) => r.total.costUsd)),
+        cost: sumCost(storyOut.map((r) => r.asCost ?? null)),
+      });
+    }
+    // A feature nobody points to is in no story's share; the sessions' pots belong to the whole report only.
+    for (const f of featureOut) if (f.key === "none") rows.push({ label: `feature:${f.feature} (no stories)`, actual: f.sum.costUsd, cost: asFeature.get(f.feature) ?? null });
+    if (whole && orphan.entries) rows.push({ label: "outside every phase", actual: orphan.costUsd, cost: asCost(potEntries) });
+    asModel = { model: opts.asModel, source: other.builtin ? "list" : "project", rows, total: { actual: sumCost(rows.map((x) => x.actual)), cost: sumCost(rows.map((x) => x.cost)) } };
+  }
+  return { since: opts.since ?? null, stories: storyOut, runs: runSteps(storyOut), features: featureOut, orphan, pots, sizes, trend, asModel, unpriced: [...unpriced.unpriced].sort(), listPriced, flaky, warnings };
 }
 
 // --------------------------------------------------------------------------
@@ -401,19 +553,55 @@ function phaseTable(phases: { phase: string; sum: Sum; models: string[] }[], ext
   return table(["Phase", "Passes", "Models", "Input", "Output", "Cache read", "Cache write", "Cost", "Agent", "Wait"], rows, new Set([1, 3, 4, 5, 6, 7, 8, 9]));
 }
 
-/** The overview table: one row per story with its cost, tokens and times. */
-export function storiesTable(rows: ReportData["stories"]): string {
+/** The overview table: one row per story with its cost, tokens and times; `asModel` adds the total at that model's prices. */
+export function storiesTable(rows: ReportData["stories"], asModel?: string): string {
   // Work of a worker between its phases; shown only where there is some.
   const legacy = rows.some((s) => s.unassigned.entries > 0);
   const cells = (s: ReportData["stories"][number]): string[] => [
     s.id, s.info?.size ?? "–", s.info?.status ?? "?", usd(s.own.costUsd), ...(legacy ? [usd(s.unassigned.costUsd)] : []), usd(s.spec.costUsd), usd(s.total.costUsd),
-    ...splitCells(s.total.tokens), duration(s.total.agentMs), duration(s.total.userWaitMs),
+    ...(asModel ? [usd(s.asCost ?? null)] : []), ...splitCells(s.total.tokens), duration(s.total.agentMs), duration(s.total.userWaitMs),
   ];
-  return table(
-    ["Story", "Size", "Status", "Own", ...(legacy ? ["Unassigned"] : []), "Spec share", "Total", ...SPLIT_HEAD, "Agent", "Wait"],
-    rows.map(cells),
-    new Set(legacy ? [3, 4, 5, 6, 7, 8, 9, 10] : [3, 4, 5, 6, 7, 8, 9]),
-  );
+  const head = ["Story", "Size", "Status", "Own", ...(legacy ? ["Unassigned"] : []), "Spec share", "Total", ...(asModel ? [`On ${asModel}`] : []), ...SPLIT_HEAD, "Agent", "Wait"];
+  return table(head, rows.map(cells), new Set(head.map((_, i) => i).filter((i) => i >= 3)));
+}
+
+/** `--as-model`: the parts of the report at their actual cost and at the other model's prices. */
+export function asModelSection(a: AsModel): string[] {
+  const of = (x: { actual: number | null; cost: number | null }): string => (x.actual === null || x.cost === null || x.actual <= 0 ? "–" : `${Math.round((x.cost / x.actual) * 100)}%`);
+  const row = (label: string, x: { actual: number | null; cost: number | null }): string[] => [label, usd(x.actual), usd(x.cost), of(x)];
+  return [
+    `## On \`${a.model}\``,
+    "",
+    `The same tokens at the prices of \`${a.model}\` (${a.source === "list" ? `API list prices of ${PRICES_AS_OF}` : "`metrics.prices`"}). A calculation, not a forecast: another model takes other steps, counts tokens differently and reads a different share from the cache.`,
+    "",
+    table(["", "Actual", `On ${a.model}`, "Of actual"], [...a.rows.map((x) => row(x.label, x)), ...(a.rows.length > 1 ? [row("total", a.total)] : [])], new Set([1, 2, 3])),
+    "",
+  ];
+}
+
+/** The trend: one row per group of stories, oldest first. */
+export function trendSection(rows: TrendRow[]): string[] {
+  const files = rows.some((x) => x.files !== null);
+  const requests = rows.some((x) => x.meanRequests !== null);
+  const day = (iso: string): string => iso.slice(0, 10);
+  const head = ["From", "To", "Stories", "Ø cost", "Median cost", "Ø uncached", "Ø cached", ...(requests ? ["Ø requests", "Ø prompt"] : []), ...(files ? ["Files"] : [])];
+  return [
+    "## Trend",
+    "",
+    `Stories in the order they were started, in ${rows.length} groups – their own work, without the spec share.${requests ? " **Ø prompt** is what one request sends to the model (input, cache write, cache read): when it rises, the context grows; when **Ø requests** rises, a story takes more steps." : ""}${files ? " **Files** are the tracked files of the repository at the end of the group." : ""}`,
+    "",
+    table(
+      head,
+      rows.map((x) => [
+        day(x.from), day(x.to), String(x.stories), usd(x.meanCost), usd(x.medianCost), n(x.meanUncached), n(x.meanCached),
+        ...(requests ? [x.meanRequests === null ? "–" : n(x.meanRequests), x.meanPrompt === null ? "–" : n(x.meanPrompt)] : []),
+        ...(files ? [x.files === null ? "–" : String(x.files)] : []),
+      ]),
+      new Set(head.map((_, i) => i).filter((i) => i >= 2)),
+    ),
+    "",
+    ...(requests && rows.some((x) => x.meanRequests === null) ? ["A step of `kataster staffellauf` reports its tokens as one sum, so a group built only by runs has no requests and no prompt size.", ""] : []),
+  ];
 }
 
 /** Reviews with their verdict and findings per severity; `story` adds the story column. */
@@ -469,13 +657,15 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
       if (feat && share) extra.push({ label: `spec share (feature:${feat.feature}, ${feat.key}, ${(share.fraction * 100).toFixed(0)}%)`, sum: s.spec });
       extra.push({ label: "total", sum: s.total });
       out.push(phaseTable(own, extra), "");
+      if (r.asModel) out.push(...asModelSection(r.asModel));
       if (s.steps.length) out.push("## Steps", "", stepsTable(s.steps), "");
       if (s.reviews.length) out.push("## Reviews", "", reviewsTable(s.reviews.map((review) => ({ review }))), "");
     }
   } else {
     if (r.stories.length) {
-      out.push("## Stories", "", storiesTable(r.stories), "");
+      out.push("## Stories", "", storiesTable(r.stories, r.asModel?.model), "");
     }
+    if (r.asModel?.rows.length) out.push(...asModelSection(r.asModel));
     if (r.runs && !opts.feature) {
       out.push(
         "## Steps of `kataster staffellauf`",
@@ -522,7 +712,7 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
         table(
           ["Session", "Harness", "From", "To", "Cost", ...SPLIT_HEAD, "Agent", "Wait"],
           [
-            ...r.pots.map((p) => [p.run, p.harness, p.start.slice(0, 16).replace("T", " "), p.end.slice(0, 16).replace("T", " "), usd(p.sum.costUsd), ...splitCells(p.sum.tokens), duration(p.sum.agentMs), duration(p.sum.userWaitMs)]),
+            ...r.pots.map((p) => [p.run, p.harness, p.start ? p.start.slice(0, 16).replace("T", " ") : "–", p.end.slice(0, 16).replace("T", " "), usd(p.sum.costUsd), ...splitCells(p.sum.tokens), duration(p.sum.agentMs), duration(p.sum.userWaitMs)]),
             ...(r.pots.length > 1 ? [["total", "", "", "", usd(r.orphan.costUsd), ...splitCells(r.orphan.tokens), duration(r.orphan.agentMs), duration(r.orphan.userWaitMs)]] : []),
           ],
           new Set([4, 5, 6, 7, 8]),
@@ -541,6 +731,7 @@ export function renderReport(r: ReportData, opts: { story?: string; feature?: st
         "",
       );
     }
+    if (r.trend.length) out.push(...trendSection(r.trend));
     if (!r.stories.length && !r.features.length && !r.orphan.entries) out.push("No metrics yet – `docs/stories/metrics/` is empty.", "");
     else out.push(tokenLegend(r), "");
   }

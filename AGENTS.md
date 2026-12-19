@@ -232,6 +232,12 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   the list (`listPriced`) and warns where the list is the lower of two tiers (`TIERED`). A new model is a new row
   and a new date; the prices come from the provider's pricing page, never from memory. Reports show `Uncached` and
   `Cached` tokens apart (`uncachedTokens`, `cachedTokens`) – a single sum hides that most tokens are cache reads.
+  `report --as-model` prices the same entries at a model the caller names (`namedPrice`, `lib/metrics-report.ts` – it
+  goes through `resolvePrice` and refuses a name without a price); the report calls it a calculation, never a forecast.
+- **Trend:** `trendOf` (`lib/metrics-report.ts`) groups the stories in the order they were started. `beganAt` is the
+  one place that says when an entry began – the first unassigned range of a session starts at 1970. Requests and
+  prompt size come from entries a harness adapter wrote; an orchestrator entry is one step, not one request. The file
+  count is read from git (`gitRaw`, read-only) – the script's directory is pre-approved.
 - **Tooling install:** `toolingManager` / `toolingInstall` (`src/install.mjs`) pick npm, pnpm or bun from the profile
   (anything else is npm). The npm lock file ships to npm projects only; an upgrade removes an unmodified one elsewhere.
   `hooks/session-start.ts` has a copy of the commands – change both.
