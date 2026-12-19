@@ -15,13 +15,23 @@ const VERIFY = "implement/scripts/verify.ts";
 /** One space for every run of whitespace, and `npm run x` as `npm x` – the same script, written either way. */
 const normalize = (text) => text.replace(/\s+/g, " ").replace(/\b(npm|pnpm|yarn|bun) run /g, "$1 ").trim();
 
+/** Whether the command stands in the text on its own – not inside a longer word (`pnpm test`) or script name (`npm test:e2e`). */
+function runs(text, command) {
+  for (let at = text.indexOf(command); at !== -1; at = text.indexOf(command, at + 1)) {
+    const before = text[at - 1] ?? " ";
+    const after = text[at + command.length] ?? " ";
+    if (!/\w/.test(before) && !/[\w:-]/.test(after)) return true;
+  }
+  return false;
+}
+
 const gate = (commands) => GATE.filter((key) => typeof commands?.[key] === "string" && commands[key].trim());
 
 /** The keys of the gate whose command stands in none of the CI texts; none when one of them runs `verify.ts`. */
 export function missingInCi(commands, texts) {
   if (texts.some((text) => text.includes(VERIFY))) return [];
   const searched = texts.map(normalize);
-  return gate(commands).filter((key) => !searched.some((text) => text.includes(normalize(commands[key]))));
+  return gate(commands).filter((key) => !searched.some((text) => runs(text, normalize(commands[key]))));
 }
 
 /** The project's CI files and their content. What cannot be read is no CI file. */

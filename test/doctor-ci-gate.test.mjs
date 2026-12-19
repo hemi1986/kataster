@@ -31,6 +31,15 @@ test("missingInCi: `npm run x` is `npm x`, on both sides and for each package ma
   assert.deepEqual(missingInCi({ test: "pnpm test" }, ["run: yarn test"]), ["test"], "another manager is another command");
 });
 
+test("missingInCi: a command inside a longer word or script name is another command", () => {
+  assert.deepEqual(missingInCi({ test: "npm test" }, ["run: pnpm test"]), ["test"]);
+  assert.deepEqual(missingInCi({ test: "npm test" }, ["run: npm run test:e2e"]), ["test"]);
+  assert.deepEqual(missingInCi({ lint: "npm run lint" }, ["run: npm run lint-staged"]), ["lint"]);
+  assert.deepEqual(missingInCi({ test: "npm test" }, ["run: npm run test:e2e && npm test -- --coverage"]), []);
+  assert.deepEqual(missingInCi({ test: "npm test" }, ['script: ["npm test"]', "sh 'npm test'"]), []);
+  assert.deepEqual(missingInCi({ typecheck: "npx tsc --noEmit" }, ["run: npx tsc --noEmit -p ."]), []);
+});
+
 test("missingInCi: verify.ts runs the whole gate; commands spread over several files count; e2e and empty ones do not", () => {
   assert.deepEqual(missingInCi(commands, ["x", "run: node .claude/skills/implement/scripts/verify.ts"]), []);
   assert.deepEqual(missingInCi(commands, ["npm lint", "npx tsc --noEmit", "npm test"]), []);
