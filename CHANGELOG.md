@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 – 2026-12-19
+
+A minor release: German names for the `kataster` CLI, what the first real runs of `kataster staffellauf` showed, and two checks
+around CI and flaky tests.
 
 - **CI and flaky tests.** `kataster doctor` warns when the project's CI files run neither `verify.ts` nor the `lint`,
   `typecheck` and `test` commands of `project.json`. `verify.retryFlaky: false` turns the retry of failed test files off;
@@ -12,6 +15,10 @@
   What a story changed outside `touches` is one short note in a section of its own. A later pass of a builder or reviewer
   reports only what is new, so decisions and findings are not listed several times. A story is told what an earlier run in
   the same checkout found about it. `answers`, `resume` and `retry` take `--max-stories` to raise the limit of a run.
+
+**Upgrade.** Nothing turns red. Every English name works as before. `kataster doctor` may show one new warning, `CI runs the
+gate`; it never fails. `verify.retryFlaky` is optional and the retry stays on without it. A test path in a story's `touches`
+is now a warning of the linter – take it out, tests no longer count.
 
 ## 0.16.0 – 2026-12-18
 
