@@ -152,11 +152,22 @@ function pendingWork(s: StoryRun): WorkOrder | undefined {
   return s.order;
 }
 
+/** The same text for a person: white space and case do not count. */
+const same = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** What of `found` the story does not hold yet joins `have`, once each – `key` says what makes two entries equal. */
+function addNew<T>(have: T[], found: readonly T[], key: (entry: T) => string): void {
+  const held = new Set(have.map(key));
+  for (const entry of found) {
+    if (held.has(key(entry))) continue;
+    held.add(key(entry));
+    have.push({ ...entry });
+  }
+}
+
 /** What a builder or a reviewer found joins the story's, once each: the same story and the same text is one finding. */
 function addInteractions(s: StoryRun, found: Interaction[]): void {
-  const have = s.interactions ?? [];
-  for (const f of found) if (!have.some((h) => h.story === f.story && h.effect === f.effect)) have.push({ ...f });
-  s.interactions = have;
+  addNew((s.interactions ??= []), found, (i) => JSON.stringify([i.story, same(i.effect)]));
 }
 
 function addNotes(s: StoryRun, lines: string[]): void {
@@ -201,9 +212,10 @@ export function transition(story: StoryRun, event: StoryEvent, limits: Limits, n
         s.asked = structuredClone(out.questions);
         return block(s, out.result === "blocked" ? "question" : "spec", out.summary, now);
       }
-      s.decisions.push(...out.decisions);
-      s.newTerms.push(...out.newTerms);
-      s.adrProposals.push(...out.adrProposals);
+      // A later pass may name again what an earlier one did: it is held once.
+      addNew(s.decisions, out.decisions, (d) => JSON.stringify([same(d.question), same(d.decision)]));
+      addNew(s.newTerms, out.newTerms, (t) => same(t.term));
+      addNew(s.adrProposals, out.adrProposals, (a) => same(a.title));
       s.builderSession = event.session;
       if (out.riskFound.trim() !== "" && s.lane !== "full") {
         s.lane = "full";

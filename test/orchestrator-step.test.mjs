@@ -244,7 +244,7 @@ const facts = (over = {}) => ({
   diff: { kind: "full", text: "diff --git a/x b/x\n+line" }, ...over,
 });
 const OUT = { harness: "claude", schema: IMPLEMENT_SCHEMA };
-const PARTS = new Set(["Task", "Rules", "Context pack", "Found by other stories of this run", "Files", "State of the branch", "What the checks found", "Findings to fix", "Merge conflict", "Answers", "Earlier findings", "Changes since your last review", "Output"]);
+const PARTS = new Set(["Task", "Rules", "Context pack", "Found by other stories of the feature", "Files", "State of the branch", "What the checks found", "Findings to fix", "Merge conflict", "Answers", "Earlier findings", "Changes since your last review", "Output"]);
 /** The parts of a prompt in order. Headings inside a fence (the story file in the pack) and those of the pack or the rules are not parts. */
 const sections = (prompt) => {
   const out = [];

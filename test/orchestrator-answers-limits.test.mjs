@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { answers, openQuestionsOf, readDoc, storeOf, type } from "./fixtures/orchestrator/answers.mjs";
-import { commit, finding, implemented, ok, reviewed } from "./fixtures/orchestrator/fake-harness.mjs";
+import { commit, finding, implemented, ok, question, reviewed } from "./fixtures/orchestrator/fake-harness.mjs";
+import { builder } from "./fixtures/orchestrator/interactions.mjs";
 import { builds, launch, project, subjects } from "./fixtures/orchestrator/project.mjs";
 
 // --------------------------------------------------------------------------
@@ -60,4 +61,16 @@ test("still-open: free text is the order of one more round, past the round limit
   const story = a.state.stories["ST-001"];
   assert.equal(story.phase, "done", story.blocked?.detail);
   assert.equal(story.fixRounds, 2, "not reset, and the extra round counted");
+});
+
+test("a run that finished with max-stories: `answers --max-stories` continues the blocked story and starts the next one", async () => {
+  const p = project({ stories: [["ST-001", "extract-helper", {}], ["ST-002", "second-thing", {}]], limits: { maxStories: 1 } });
+  const r = await launch(p, [() => ok(implemented({ result: "blocked", summary: "open", criteria: [], questions: [question()] }))]);
+  assert.equal(r.state.stop.reason, "max-stories");
+  assert.deepEqual(Object.keys(r.state.stories), ["ST-001"]);
+
+  type(p, "Q-001", "ok");
+  const a = await answers(p, r, [builds(), builder("ST-002", "second-thing")], { maxStories: 2 });
+  assert.equal(a.state.limits.maxStories, 2);
+  assert.deepEqual(Object.values(a.state.stories).map((s) => [s.id, s.phase]), [["ST-001", "done"], ["ST-002", "done"]], JSON.stringify(a.state.stories));
 });

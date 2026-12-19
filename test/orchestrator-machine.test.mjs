@@ -135,7 +135,7 @@ test("implementing: ready appends what the builder reported and goes to verifyin
   assert.equal(next.builderSession, "sess-9");
   assert.deepEqual([next.decisions, next.newTerms, next.adrProposals], [out.decisions, out.newTerms, out.adrProposals]);
   const again = go(next.phase === "verifying" ? { ...next, phase: "implementing" } : next, { type: "implemented", output: out, session: "sess-9" });
-  assert.equal(again.decisions.length, 2, "a second pass adds to the first");
+  assert.equal(again.decisions.length, 1, "what a second pass reports again is held once");
 });
 
 test("implementing: blocked and spec-wrong block with their kind", () => {
@@ -761,4 +761,19 @@ test("gates: a flaky file becomes one note per file, once, green or red", () => 
   assert.deepEqual(red.notes, ["flaky: test/a.test.mjs", "flaky: test/b.test.mjs"]);
   assert.equal(red.phase, "implementing");
   assert.deepEqual(go(at("verifying"), { type: "gates", report: report(true) }).notes, [], "no flaky file, no note");
+});
+
+test("a later pass adds only what is new: decisions, terms, ADR proposals and interactions are held once", () => {
+  const decision = { question: "Which rounding?", decision: "round up", why: "money" };
+  const first = go(at("implementing"), { type: "implemented", session: "s", output: output({
+    decisions: [decision], newTerms: [{ term: "Basket", meaning: "a" }], adrProposals: [{ title: "Use UTC", why: "a" }], interactions: [{ story: "ST-002", effect: "reads the status" }],
+  }) });
+  const second = go({ ...first, phase: "implementing" }, { type: "implemented", session: "s", output: output({
+    decisions: [{ question: "which  rounding?", decision: "Round up", why: "other words" }, { ...decision, decision: "round down" }],
+    newTerms: [{ term: "basket", meaning: "b" }], adrProposals: [{ title: "use\n UTC", why: "b" }], interactions: [{ story: "ST-002", effect: "Reads  the status" }],
+  }) });
+  assert.deepEqual(second.decisions.map((d) => d.decision), ["round up", "round down"]);
+  assert.equal(second.newTerms.length, 1);
+  assert.equal(second.adrProposals.length, 1);
+  assert.equal(second.interactions.length, 1);
 });

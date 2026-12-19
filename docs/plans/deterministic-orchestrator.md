@@ -1927,6 +1927,15 @@ Bericht nennt die Ursache.
 **Tests:** Installation, Upgrade von 0.14.0, `doctor`.
 **Abhängigkeiten:** T16b. T17 blockiert T18 nicht mehr (entschieden 2026-12-17); `/marathon` bleibt, wird nicht abgekündigt.
 
+### T19 – Findings from the first real runs
+
+**Goal:** shorter summaries, more stories side by side, nothing found by a run gets lost.
+1. Tests are neither a deviation from `touches` nor a conflict key (`isTestPath`); the linter warns about a test entry.
+2. One note per story for what was changed outside `touches`, in a section of its own.
+3. A later pass reports only what is new; reviewers are told what the story already reported.
+4. Findings of earlier runs reach the story they are about (`earlierFindings`).
+5. `--max-stories` for `answers`, `resume` and `retry`.
+
 ---
 
 ## 7. Migrationspfad

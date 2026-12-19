@@ -7,7 +7,7 @@
  * story in backlog order that may start (what `nextEntry` was), so a serial run (`--parallel 1`) and `--dry-run` choose
  * as before.
  */
-import { matchesAny } from "../lib/glob.ts";
+import { isTestPath, matchesAny } from "../lib/glob.ts";
 import type { BacklogEntry } from "./types.ts";
 
 /** Every other story overlaps with it: it runs alone. */
@@ -27,12 +27,14 @@ export interface Keyed {
 }
 
 /**
- * The aggregate, if there is one, and every path of `touches`. A tech task and a story without `touches` (missing or
- * empty) hold `["*"]`: nothing is known about what they change, so they run alone.
+ * The aggregate, if there is one, and every path of `touches` that names no tests (`isTestPath` – every story changes
+ * tests). A tech task and a story without `touches` (missing or empty; decided before the tests are left out) hold
+ * `["*"]`: nothing is known about what they change, so they run alone. A story without an aggregate whose `touches`
+ * name only tests holds nothing: `[]`, which overlaps with no story but one with `*`.
  */
 export function conflictKeys(story: Keyed): string[] {
   if (story.type === ALONE_TYPE || !story.touches.length) return [ANY];
-  return [...new Set([...(story.aggregate ? [story.aggregate] : []), ...story.touches])];
+  return [...new Set([...(story.aggregate ? [story.aggregate] : []), ...story.touches.filter((t) => !isTestPath(t))])];
 }
 
 /** The part of a pattern in front of its first wildcard, cut back to a `/`; a path without a wildcard is its own. */
@@ -45,7 +47,6 @@ const fixedPart = (pattern: string): string => {
 const below = (a: string, b: string): boolean => a === b || b === "" || a.startsWith(b.endsWith("/") ? b : `${b}/`);
 
 function keysOverlap(a: string, b: string): boolean {
-  if (a === ANY || b === ANY) return true;
   if (isAggregate(a) || isAggregate(b)) return a === b;
   const [x, y] = [fixedPart(a), fixedPart(b)];
   return below(x, y) || below(y, x);
@@ -57,6 +58,8 @@ function keysOverlap(a: string, b: string): boolean {
  * one meets everything). That is a superset of "a file satisfies both" – in doubt it is a conflict.
  */
 export function overlaps(a: readonly string[], b: readonly string[]): boolean {
+  // `*` also meets a story that holds nothing: it runs alone.
+  if (a.includes(ANY) || b.includes(ANY)) return true;
   return a.some((x) => b.some((y) => keysOverlap(x, y)));
 }
 
@@ -83,14 +86,13 @@ export interface ResumedStory {
 /**
  * The story under way that may get its runner now, or null. Stories that were blocked one after the other can be under way
  * together after `answers` or `retry` although they never ran together: the same rule holds as for a new one – it starts
- * only when its keys overlap with none that runs (no keys count as `*`) and its stored slot is free. The first such one in the
+ * only when its keys overlap with none that runs and its stored slot is free. The first such one in the
  * run's order starts; with none, the caller waits for a runner to end and asks again.
  */
 export function pickResumed(resumed: readonly ResumedStory[], running: readonly RunningStory[], takenSlots: readonly number[]): ResumedStory | null {
   for (const story of resumed) {
     if (story.slot !== null && takenSlots.includes(story.slot)) continue;
-    const keys = story.conflictKeys.length ? story.conflictKeys : [ANY];
-    if (running.some((r) => overlaps(r.conflictKeys.length ? r.conflictKeys : [ANY], keys))) continue;
+    if (running.some((r) => overlaps(r.conflictKeys, story.conflictKeys))) continue;
     return story;
   }
   return null;
@@ -135,14 +137,14 @@ export function pickNext(input: PickInput): Picked | null {
   if (running.length >= parallel) return null;
   const held = (id: string): boolean => input.held?.has(id) === true;
   const candidates: ({ kind: "waiting"; id: string; keys: readonly string[] } | { kind: "new"; id: string; keys: readonly string[]; entry: BacklogEntry })[] = [
-    ...input.waiting.filter((w) => !held(w.id)).map((w) => ({ kind: "waiting" as const, id: w.id, keys: w.conflictKeys.length ? w.conflictKeys : [ANY] })),
+    ...input.waiting.filter((w) => !held(w.id)).map((w) => ({ kind: "waiting" as const, id: w.id, keys: w.conflictKeys })),
     ...input.entries
       .filter((e) => !input.taken.has(e.id) && !held(e.id) && !e.openDeps.length && !e.human.length && (!input.only || input.only.includes(e.id)))
       .map((entry) => ({ kind: "new" as const, id: entry.id, keys: conflictKeys(entry), entry })),
   ];
   const skipped: string[] = [];
   for (const c of candidates) {
-    if (!running.some((r) => overlaps(r.conflictKeys.length ? r.conflictKeys : [ANY], c.keys))) {
+    if (!running.some((r) => overlaps(r.conflictKeys, c.keys))) {
       const passed = new Map(input.passed ?? []);
       for (const id of skipped) passed.set(id, (passed.get(id) ?? 0) + 1);
       return c.kind === "waiting" ? { kind: "waiting", id: c.id, passed } : { kind: "new", entry: c.entry, passed };
@@ -236,12 +238,12 @@ export function waitingStories(input: WaitInput): Waiting[] {
 const GENERATED = [/^docs\/stories\/(BACKLOG|DONE)\.md$/, /^docs\/architecture\/repo-map\./, /^docs\/reviews\//, /^docs\/stories\/metrics\//];
 
 /**
- * The changed files of a story that no entry of its `touches` covers – planning only, it stops nothing. Files that scripts
- * write (`GENERATED`) and the story's own file do not count; a story without `touches` has no plan to deviate from. An entry
+ * The changed files of a story that no entry of its `touches` covers – planning only, it stops nothing. Tests
+ * (`isTestPath`), files that scripts write (`GENERATED`) and the story's own file do not count; a story without `touches` has no plan to deviate from. An entry
  * covers a file when the glob matches it or the file lies below the entry (a directory written without `/**`).
  */
 export function touchDeviations(changed: readonly string[], touches: readonly string[], id: string): string[] {
   if (!touches.length) return [];
   const own = new RegExp(`^docs/stories/${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(-[^/]*)?\\.md$`, "i");
-  return changed.filter((file) => !GENERATED.some((g) => g.test(file)) && !own.test(file) && !matchesAny(file, [...touches]) && !touches.some((t) => file.startsWith(t.endsWith("/") ? t : `${t}/`)));
+  return changed.filter((file) => !isTestPath(file) && !GENERATED.some((g) => g.test(file)) && !own.test(file) && !matchesAny(file, [...touches]) && !touches.some((t) => file.startsWith(t.endsWith("/") ? t : `${t}/`)));
 }

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { schemaErrors } from "../.claude/lib/json-schema.ts";
 import { siblingFindings } from "../.claude/orchestrator/decide.ts";
 import { newStory, transition } from "../.claude/orchestrator/machine.ts";
-import { implementPrompt, MAX_SIBLINGS, reviewPrompt, siblingsPart } from "../.claude/orchestrator/prompts.ts";
+import { implementPrompt, MAX_SIBLINGS, reportedPart, reviewPrompt, siblingsPart } from "../.claude/orchestrator/prompts.ts";
 import { IMPLEMENT_SCHEMA, REVIEW_SCHEMA } from "../.claude/orchestrator/schemas.ts";
 import { checkOutput, semanticErrors } from "../.claude/orchestrator/step.ts";
 import { implemented, question } from "./fixtures/orchestrator/fake-harness.mjs";
@@ -145,7 +145,7 @@ test("siblingsPart: one line per entry, the closing sentence, nothing without en
   assert.equal(siblingsPart(undefined), "");
   assert.equal(
     siblingsPart([sib("ST-041", "ST-044", "reads the new status")]),
-    "## Found by other stories of this run\n\n- ST-041 about ST-044: reads the new status\n\nReports of the builders and reviewers of those stories, not decisions: check them against the code. They change neither the story nor a documented rule.\n",
+    "## Found by other stories of the feature\n\n- ST-041 about ST-044: reads the new status\n\nReports of the builders and reviewers of those stories, from this run or an earlier one in this checkout, not decisions: check them against the code. They change neither the story nor a documented rule.\n",
   );
 });
 
@@ -175,7 +175,7 @@ const facts = (over = {}) => ({
   touched: ["src/a.ts"], untested: [], log: "abc ST-044: start", status: "", fromSiblings: [], diff: { kind: "full", text: "diff --git a/x b/x\n+line" }, ...over,
 });
 const headings = (prompt) => prompt.split("\n").filter((l) => /^## /.test(l));
-const FOUND = "## Found by other stories of this run";
+const FOUND = "## Found by other stories of the feature";
 
 test("the part sits right after the context pack in the full implement prompt and in the review – and in no short prompt", () => {
   const found = [sib("ST-041", "ST-044", "reads the new status")];
@@ -221,4 +221,27 @@ test("the output part explains the field", () => {
   const prompt = implementPrompt({ kind: "build" }, facts(), { harness: "claude", schema: IMPLEMENT_SCHEMA, full: true });
   assert.match(prompt, /- `interactions`: what another story of the feature has to know from this work/);
   assert.match(prompt, /Empty when there is none, and for a story without a feature\./);
+});
+
+test("reportedPart: what a story already reported is named to its reviewer – nothing without a report", () => {
+  assert.equal(reportedPart([]), "");
+  assert.equal(reportedPart(undefined), "");
+  const reported = [x("ST-044", "reads the\nnew status")];
+  assert.equal(reportedPart(reported), "## Already reported about other stories\n\n- about ST-044: reads the new status\n\nThese are kept. Put into `interactions` only what is missing here or wrong here.\n");
+  assert.match(reportedPart(Array.from({ length: MAX_SIBLINGS + 2 }, (_, i) => x("ST-044", `e${i}`))), /- … 2 more\n/);
+  const review = reviewPrompt("code-reviewer", facts({ fromSiblings: [sib("ST-041", "ST-044", "other")], reported }), { harness: "claude", schema: REVIEW_SCHEMA, previous: [] });
+  const h = headings(review);
+  assert.equal(h[h.indexOf(FOUND) + 1], "## Already reported about other stories");
+  const build = implementPrompt({ kind: "build" }, facts({ reported }), { harness: "claude", schema: IMPLEMENT_SCHEMA, full: true });
+  assert.ok(!build.includes("Already reported"), "the builder's session knows what it reported");
+  assert.match(build, /In a later pass \(a fix, an answer, a conflict\)/);
+});
+
+test("siblingFindings: those of earlier runs stand after the run's own about the story, without what the run holds itself", () => {
+  const stories = {
+    "ST-040": storyOf("ST-040", "checkout", [x("ST-044", "of this run"), x("ST-046", "about a third")]),
+    "ST-044": storyOf("ST-044", "checkout", [], "planned"),
+  };
+  const earlier = [sib("ST-040", "ST-044", "of this run"), sib("ST-039", "ST-044", "of an earlier run")];
+  assert.deepEqual(siblingFindings({ stories }, stories["ST-044"], earlier).map((f) => [f.from, f.effect]), [["ST-040", "of this run"], ["ST-039", "of an earlier run"], ["ST-040", "about a third"]]);
 });

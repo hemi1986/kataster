@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { buildsStory, gatedHarness, parallelProject } from "./fixtures/orchestrator/parallel.mjs";
+import { commit } from "./fixtures/orchestrator/fake-harness.mjs";
 import { launch, sh } from "./fixtures/orchestrator/project.mjs";
 
 // --------------------------------------------------------------------------
@@ -44,10 +45,36 @@ describe("parallel", { concurrency: true }, () => {
     const extra = { "ST-001": { "src/shared.ts": "export const shared = 2;\n" }, "ST-002": { "src/other.ts": "export const other = 2;\n" } };
     const r = await launch(p, null, { adapter: gatedHarness(buildsStory(p.slugs, { extra })) });
     assert.deepEqual(phases(r.state), { "ST-001": "done", "ST-002": "done" });
-    assert.match(r.state.stories["ST-001"].notes.join("\n"), /also changed outside touches \(src\/one\/\*\*\): src\/shared\.ts/);
+    assert.match(r.state.stories["ST-001"].notes.join("\n"), /changed outside touches: src\/shared\.ts/);
     assert.doesNotMatch(r.state.stories["ST-001"].notes.join("\n"), /index\.ts|ST-001-one\.md/, "its own files and its story file are no deviation");
     assert.deepEqual(r.state.stories["ST-002"].notes.filter((n) => n.includes("outside touches")), [], "no touches, no comparison");
-    assert.match(readFileSync(join(r.store.dir, "summary.md"), "utf8"), /ST-001: also changed outside touches/);
+    assert.match(readFileSync(join(r.store.dir, "summary.md"), "utf8"), /## Changed outside `touches`[^\n]*\n\n- ST-001: src\/shared\.ts/);
+  });
+  test("a second pass replaces the note on what lies outside touches, and removes it when nothing does", async () => {
+    // [what the second pass commits, the notes on `touches` at the end]
+    const cases = [
+      [["src/other.ts", "export const other = 2;\n"], ["changed outside touches: src/other.ts, src/shared.ts"]],
+      [["src/shared.ts", "export const shared = 1;\n"], []],
+    ];
+    await Promise.all(cases.map(async ([[path, content], expected]) => {
+      const p = parallelProject([["ST-001", "one", {}]]);
+      const builds = buildsStory(p.slugs, { extra: { "ST-001": { "src/shared.ts": "export const shared = 2;\n" } } });
+      let passes = 0;
+      let first;
+      const r = await launch(p, null, { adapter: gatedHarness((request) => {
+        passes += 1;
+        // The first pass proves no criterion: the gates are red and the builder has a second pass.
+        if (passes === 1) {
+          first = builds(request);
+          return { ...first, output: { ...first.output, criteria: [] } };
+        }
+        commit(request.cwd, path, content, "ST-001: fix");
+        return first;
+      }) });
+      assert.equal(r.state.stories["ST-001"].phase, "done", r.state.stories["ST-001"].blocked?.detail);
+      assert.equal(passes, 2);
+      assert.deepEqual(r.state.stories["ST-001"].notes.filter((n) => n.includes("outside touches")), expected);
+    }));
   });
   test("--parallel 1 builds one story after the other, as before", async () => {
     const p = parallelProject([["ST-001", "one", {}], ["ST-002", "two", {}]]);

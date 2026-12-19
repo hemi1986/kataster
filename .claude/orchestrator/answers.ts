@@ -8,7 +8,7 @@
  *   3. apply      the answers into the state (`answered`, `accepted`, `replanned`), the ones no merge will carry into
  *                 `OPEN_QUESTIONS.md` on the integration branch, `appliedAt` into the store
  *
- * A story that goes on in the same run is refused while the run's cost budget is used up (`--budget-usd` raises it).
+ * A story that goes on in the same run is refused while the run's cost budget is used up (`--budget-usd` raises it; `--max-stories` sets its story limit).
  *
  * The loop itself is `drive` (`driver.ts`), which the caller starts with what this returns. An answer is applied once:
  * the store says so, and writing a row that is there adds nothing.
@@ -44,6 +44,8 @@ export interface AnswersOptions {
   run: RunState;
   /** `--budget-usd`: the cost limit of the whole run that goes on. */
   budgetUsd?: number;
+  /** `--max-stories`: the story limit of the whole run that goes on. */
+  maxStories?: number;
 }
 
 export interface Continuation {
@@ -255,6 +257,7 @@ function sameRun(ctx: Applying): Answered {
     st.status = "running";
     st.stop = null;
     st.limits.budgetUsd = budget;
+    st.limits.maxStories = ctx.maxStories ?? st.limits.maxStories;
     // Only a story that goes on breaks the row of blocked ones; an answer beside it must not start further stories.
     if (decisions.some((d) => d.action !== "replan")) st.consecutiveBlocked = 0;
     return st;
@@ -292,7 +295,7 @@ function newRun(ctx: Applying): Answered {
     now: ctx.now(),
     only: resume.map((d) => d.story.id),
     // The limit goes with the stories; what they used up does not – the new run counts from zero.
-    overrides: budgetUsd === null ? {} : { budgetUsd },
+    overrides: { ...(budgetUsd === null ? {} : { budgetUsd }), ...(ctx.maxStories === undefined ? {} : { maxStories: ctx.maxStories }) },
   });
   if (!started.ok) return { ok: false, detail: started.detail };
   ctx.warnings.push(...started.warnings);

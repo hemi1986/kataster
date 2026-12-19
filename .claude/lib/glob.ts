@@ -34,6 +34,13 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(`${out}$`);
 }
 
+const TEST_PATH = /(^|\/)(tests?|__tests__|e2e|specs?)\/|\.(test|spec|test-support)\.[^\/.]+$|_test\.[^\/.]+$|(^|\/)test_[^\/]+$/;
+
+/** Whether a path or a glob names tests – a naming rule across stacks. A directory may be written without its `/`. */
+export function isTestPath(path: string): boolean {
+  return TEST_PATH.test(path) || TEST_PATH.test(`${path.replace(/\/+$/, "")}/`);
+}
+
 export function matchesAny(path: string, patterns: string[]): boolean {
   return patterns.some((pattern) => globToRegExp(pattern).test(path));
 }

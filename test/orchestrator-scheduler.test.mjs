@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { isTestPath } from "../.claude/lib/glob.ts";
 import { nextEntry } from "../.claude/orchestrator/decide.ts";
 import { Mutex } from "../.claude/orchestrator/mutex.ts";
 import { ANY, conflictKeys, heldStories, overlaps, pickNext, pickResumed, touchDeviations, waitingStories } from "../.claude/orchestrator/scheduler.ts";
@@ -43,6 +44,7 @@ const OVERLAP = [
   [["src/a/**", "src/b/**"], ["lib/**", "src/b/x.ts"], true, "one pair is enough"],
   [["src/a/**", "src/b/**"], ["lib/**", "docs/**"], false, "no pair"],
   [[], ["src/a/**"], false, "nothing held"],
+  [[], ["*"], true, "a story that holds nothing still waits for one that runs alone"],
 ];
 test("overlaps: a table", () => {
   for (const [a, b, expected, why] of OVERLAP) {
@@ -73,7 +75,7 @@ test("pickNext: a story that overlaps with a running one waits and a later one p
   assert.equal(pick({ entries, running: [run("ST-009", ["src/a/x.ts"]), run("ST-008", ["src/b/**"])] }), null);
   assert.equal(pick({ entries, running: [run("ST-009", ["lib/**"])] }).entry.id, "ST-001");
   assert.equal(pick({ entries, parallel: 1, running: [run("ST-009", ["lib/**"])] }), null, "--parallel 1: one at a time");
-  assert.equal(pick({ entries, running: [run("ST-009", [])] }), null, "a running story without keys is taken for `*`");
+  assert.equal(pick({ entries, running: [run("ST-009", [])] }).entry.id, "ST-001", "a running story that holds nothing is in nobody's way");
 });
 
 test("pickNext: a story of the run that is `planned` again goes before every new one – and through the scheduler as well", () => {
@@ -181,16 +183,17 @@ test("Mutex: one at a time in the order they came; a wait that is cut short gets
   assert.equal(lock.busy, false, "the lock is released when the work throws");
 });
 
-test("pickResumed: the first story under way that overlaps with none that runs and whose slot is free; no keys count as `*`", () => {
+test("pickResumed: the first story under way that overlaps with none that runs and whose slot is free; a story that holds nothing", () => {
   const s = (id, slot, keys) => ({ id, slot, conflictKeys: keys });
   const running = [{ id: "ST-009", conflictKeys: ["src/a/**"] }];
   assert.equal(pickResumed([s("ST-001", 0, ["src/a/**"]), s("ST-002", 1, ["src/b/**"])], running, [0]).id, "ST-002", "the first overlaps with a runner");
   assert.equal(pickResumed([s("ST-001", 0, ["src/b/**"]), s("ST-002", 1, ["src/c/**"])], running, [0]).id, "ST-002", "its slot is taken");
   assert.equal(pickResumed([s("ST-001", 0, ["src/b/**"])], running, [0]), null, "the slot never changes");
-  assert.equal(pickResumed([s("ST-001", 1, [])], running, [0]), null, "no keys: `*` meets the runner");
+  assert.equal(pickResumed([s("ST-001", 1, [])], running, [0]).id, "ST-001", "no keys: it holds nothing and meets no path");
+  assert.equal(pickResumed([s("ST-001", 1, [])], [{ id: "ST-009", conflictKeys: [ANY] }], [0]), null, "…but a runner with `*` runs alone");
   assert.equal(pickResumed([s("ST-001", 1, [])], [], [0]).id, "ST-001", "nothing runs");
   assert.equal(pickResumed([s("ST-001", null, ["src/b/**"])], running, [0]).id, "ST-001", "a story without a slot takes a free one");
-  assert.equal(pickResumed([s("ST-001", 0, ["src/b/**"])], [{ id: "ST-009", conflictKeys: [] }], []), null, "a runner without keys holds `*`");
+  assert.equal(pickResumed([s("ST-001", 0, ["src/b/**"])], [{ id: "ST-009", conflictKeys: [] }], []).id, "ST-001", "a runner that holds nothing is in nobody's way");
 });
 
 // --------------------------------------------------------------------------
@@ -246,4 +249,28 @@ test("waitingStories: a limit alone is not waiting; `only` narrows the selection
   assert.deepEqual(planned.map((w) => [w.id, w.why]), [["ST-002", "held: ST-001 proposes a change to it"]]);
   const cycle = waitingStories({ entries: [ready("ST-002", "ST-003"), ready("ST-003", "ST-002")], stories: {}, held: new Map(), only: null });
   assert.deepEqual(cycle, []);
+});
+
+test("isTestPath: a naming rule across stacks – a file, a directory or a glob", () => {
+  for (const path of ["tests/a.test.ts", "tests/helpers/fake.ts", "tests/**", "test", "test/", "src/**/*.test.ts", "pkg/a_test.go", "test_orders.py", "src/__tests__/a.ts", "e2e/**", "src/a.spec.ts", "src/x.test-support.ts"]) {
+    assert.equal(isTestPath(path), true, path);
+  }
+  for (const path of ["src/contest/a.ts", "src/testing.ts", "src/latest.ts", "src/orders/**", "*"]) assert.equal(isTestPath(path), false, path);
+});
+
+test("tests are no conflict key: stories that share only tests run side by side, and a story with only tests is not `*`", () => {
+  const a = { type: "domain", aggregate: null, touches: ["src/a/**", "tests/**"] };
+  const b = { type: "domain", aggregate: null, touches: ["src/b/**", "tests/**"] };
+  assert.deepEqual(conflictKeys(a), ["src/a/**"]);
+  assert.equal(overlaps(conflictKeys(a), conflictKeys(b)), false);
+  const only = { type: "chore", aggregate: null, touches: ["tests/**"] };
+  assert.deepEqual(conflictKeys(only), []);
+  const entries = [entry("ST-001", { type: "chore", touches: ["tests/**"] }), entry("ST-002")];
+  assert.equal(pick({ entries, running: [run("ST-009", ["src/a/**"])] }).entry.id, "ST-001");
+  assert.equal(pick({ entries, running: [run("ST-009", conflictKeys(only))] }).entry.id, "ST-001");
+  assert.equal(pick({ entries, running: [run("ST-009", [ANY])] }), null, "a story with `*` still runs alone");
+});
+
+test("touchDeviations leaves test files out", () => {
+  assert.deepEqual(touchDeviations(["tests/a.test.ts", "tests/helpers/fake.ts", "src/x.test.ts", "src/shared.ts", "src/orders/a.ts"], ["src/orders/**"], "ST-001"), ["src/shared.ts"]);
 });

@@ -208,3 +208,10 @@ test("Waiting and Proposed changes: after the stories not merged, with the patch
   assert.match(text, /git -C <integration worktree> apply --3way --index <patch>/);
   assert.match(text, /commit and push/);
 });
+
+test("changed outside `touches` has a section of its own before the other notes; the old prefix stays there", () => {
+  const text = render([done("ST-001", { notes: ["changed outside touches: src/shared.ts", "also changed outside touches (src/a/**): src/old.ts"] })]);
+  assert.deepEqual(headings(text), ["Merged stories", "Changed outside `touches` – planning only, nothing was held back", "Other notes"]);
+  assert.match(text, /nothing was held back\n\n- ST-001: src\/shared\.ts\n/);
+  assert.match(text, /## Other notes\n\n- ST-001: also changed outside touches/);
+});

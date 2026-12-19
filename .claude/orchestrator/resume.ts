@@ -110,6 +110,8 @@ export interface ResumeOptions {
   run: RunState;
   /** `--budget-usd`: the cost limit of the whole run. */
   budgetUsd?: number;
+  /** `--max-stories`: the story limit of the whole run. */
+  maxStories?: number;
 }
 
 export type Resumed = { ok: true; state: RunState; store: Store; warnings: string[] } | { ok: false; detail: string };
@@ -334,6 +336,7 @@ export function resumeRun(opts: ResumeOptions): Resumed {
     st.status = "running";
     st.stop = null;
     st.limits.budgetUsd = budget;
+    st.limits.maxStories = opts.maxStories ?? st.limits.maxStories;
     for (const s of working(st)) {
       const story = transition(s, { type: "resumed" }, st.limits, at);
       const note = notes.get(story.id);
@@ -410,6 +413,7 @@ export function retryStory(opts: ResumeOptions & { story: string }): Resumed {
     st.stop = null;
     st.consecutiveBlocked = 0;
     st.limits.budgetUsd = budget;
+    st.limits.maxStories = opts.maxStories ?? st.limits.maxStories;
     return st;
   });
   store.log({ type: "event", story: id, event: "retry", phase: state.stories[id].phase });

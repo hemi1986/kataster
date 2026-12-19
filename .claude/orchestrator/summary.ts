@@ -56,7 +56,10 @@ export const free = (text: string): string => neutralize(oneLine(text));
 // --------------------------------------------------------------------------
 // Notes
 // --------------------------------------------------------------------------
-export type NoteKind = "minor" | "accepted" | "question-noted" | "unproven" | "flaky" | "refused" | "open-question" | "other";
+export type NoteKind = "minor" | "accepted" | "question-noted" | "unproven" | "flaky" | "refused" | "open-question" | "outside-touches" | "other";
+
+/** The note of the driver on files outside a story's `touches`; a story has at most one. */
+export const OUTSIDE_TOUCHES = "changed outside touches: ";
 
 /** The prefixes the steps and the machine give a note (`machine.ts`, `driver.ts`); anything else is `other`. */
 const NOTE_PREFIXES: [string, NoteKind][] = [
@@ -67,6 +70,7 @@ const NOTE_PREFIXES: [string, NoteKind][] = [
   ["flaky: ", "flaky"],
   ["the harness refused: ", "refused"],
   ["open question (", "open-question"],
+  [OUTSIDE_TOUCHES, "outside-touches"],
 ];
 
 /** The kind of a note and the note without its prefix (the section says what it is; an open question keeps its kind). */
@@ -295,6 +299,7 @@ export function renderSummary(run: RunState, facts: SummaryFacts): string {
   const refused = new Map<string, string[]>();
   for (const n of byKind.get("refused") ?? []) refused.set(n.text, [...new Set([...(refused.get(n.text) ?? []), n.story])]);
   parts.push(section("Refused commands – candidates for new allow rules", [...refused].map(([text, who]) => `- ${free(text)} (${who.join(", ")})`)));
+  parts.push(section("Changed outside `touches` – planning only, nothing was held back", lines("outside-touches")));
   parts.push(section("Other notes", lines("other")));
 
   // ---- terms and ADRs ------------------------------------------------------------
