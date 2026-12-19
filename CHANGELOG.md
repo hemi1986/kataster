@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **CI and flaky tests.** `kataster doctor` warns when the project's CI files run neither `verify.ts` nor the `lint`,
+  `typecheck` and `test` commands of `project.json`. `verify.retryFlaky: false` turns the retry of failed test files off;
+  the README says where a flaky file shows up.
 - **German names.** Every command, subcommand and option of the `kataster` CLI also has a German name (`kataster einrichten
   --trockenlauf`, `kataster staffellauf stand`); the English ones work as before, and `kataster --help` lists both.
 - **Findings from the first real runs of `kataster staffellauf`.** Tests no longer count for `touches`: stories that both

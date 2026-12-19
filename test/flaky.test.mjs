@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { failedTestFiles, flakySummary, retryCommand, retryGreen, retryRefusal } from "../.claude/lib/flaky.ts";
+import { failedTestFiles, flakySummary, retryCommand, retryEnabled, retryGreen, retryRefusal } from "../.claude/lib/flaky.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
@@ -61,6 +61,16 @@ test("retryRefusal and retryGreen: few files, a command, and a retry that shows 
   assert.equal(retryGreen(0, "No tests found, exiting with code 0\nPattern: src/order.test.ts - 0 matches", "src/order.test.ts", retry), false);
   assert.equal(retryGreen(0, " ✓ src/order.test.ts (3)", "src/order.test.ts", retry), true);
   assert.equal(retryGreen(0, "", "src/order.test.ts", { command: "x", derived: false }), true, "a configured command is trusted");
+});
+
+test("retryEnabled and retryRefusal: only an explicit false turns the retry off, and it is checked first", () => {
+  assert.equal(retryEnabled({ verify: { retryFlaky: false } }), false);
+  for (const profile of [undefined, null, {}, { verify: {} }, { verify: { retryFlaky: true } }, { verify: { retryFlaky: "false" } }]) {
+    assert.equal(retryEnabled(profile), true, JSON.stringify(profile));
+  }
+  const off = "the retry is turned off (`verify.retryFlaky` in .claude/project.json)";
+  assert.equal(retryRefusal(["a"], { command: "x", derived: true }, false), off);
+  assert.equal(retryRefusal([], null, false), off);
 });
 
 test("flakySummary: per file how often and when last, the most frequent first", () => {

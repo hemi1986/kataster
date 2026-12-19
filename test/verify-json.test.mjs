@@ -351,6 +351,22 @@ test("without KATASTER_ORCHESTRATED the shared log is still written, one line pe
   assert.equal(JSON.parse(lines[0]).file, "test/a.test.mjs");
 });
 
+test("verify.retryFlaky: false – a flaky file stays red, is not run again and is logged nowhere", () => {
+  const dir = flakyProject();
+  const file = join(dir, ".claude", "project.json");
+  writeFileSync(file, JSON.stringify({ ...readJson(file), verify: { retryFlaky: false } }, null, 2), "utf8");
+  const out = join(dir, "verify.json");
+  const r = verify(dir, "--json", out);
+  assert.equal(r.status, 1, `${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /not retried: the retry is turned off \(`verify\.retryFlaky` in \.claude\/project\.json\)/);
+  assert.doesNotMatch(r.stdout, /once more/);
+  const doc = readJson(out);
+  assert.equal(step(doc, "test").ok, false);
+  assert.equal(doc.flaky, undefined);
+  assert.equal(readJson(join(dir, ".claude", "state", "last-verify.json")).flaky, undefined);
+  assert.ok(!existsSync(join(dir, "docs", "stories", "metrics", "flaky.jsonl")));
+});
+
 test("--json with --reuse: the flaky files of the reused run stay in the JSON", () => {
   const dir = project({ lint: OK });
   const head = git(dir, "rev-parse", "--short", "HEAD");

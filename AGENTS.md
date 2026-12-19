@@ -5,7 +5,7 @@ payload that `npx kataster init` copies into a target repository.
 
 - **Installer:** `src/cli.mjs` (commands, prompts), `src/install.mjs` (copy, merge, manifest, upgrade), `src/jsonc.mjs`
   (edits an existing `opencode.jsonc` in place – comments and formatting stay),
-  `src/aliases.mjs` (German names of the CLI), `src/detect.mjs` (stack detection), `src/repo.mjs` (monorepo tooling and workspaces), `src/util.mjs`.
+  `src/aliases.mjs` (German names of the CLI), `src/ci-gate.mjs` (`doctor`: CI runs the gate's commands – a warning, never a failure), `src/detect.mjs` (stack detection), `src/repo.mjs` (monorepo tooling and workspaces), `src/util.mjs`.
 - **Payload:** `.claude/` (skills, agents, hooks, lib, settings), `.opencode/` (commands, agents, plugin),
   `templates/` (docs skeleton, project profile defaults, conventions template).
 - **Tests:** `npm test` (installs into temp directories and asserts the result); one file: `npm run test:file <file>`. Both load
@@ -223,6 +223,8 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   report. The retry is conservative – more than `MAX_RETRY_FILES` failed files, a file that cannot be read from the
   output or no command for one file (`commands.testFile`, else derived by `retryCommand`) leaves the step red, and
   a derived retry counts only when its output names the file (`retryGreen`). Only the `test` step is retried.
+  `verify.retryFlaky: false` in `project.json` turns the retry off (`retryEnabled`; only an explicit `false`, `init`
+  does not write it, `doctor` does not check it).
 - **Prices:** `resolvePrice` (`lib/metrics.ts`) is the one place that prices a model: the project's
   `metrics.prices` first, then the built-in list `lib/model-prices.ts` – API list prices of the Claude models with
   `PRICES_AS_OF`, for the first-party provider only. A model outside the list has no price: a family name is never
