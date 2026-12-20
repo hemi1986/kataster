@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.20.0 – 2026-12-20
+
+A minor release: `kataster staffellauf` can run on a feature branch, and what a field report of unattended runs found is fixed.
 
 - **A run on a feature branch.** `kataster staffellauf --base <branch>` (German `--basis`) cuts the run from `origin/<branch>`
   instead of the default branch and opens its pull request against that branch, so a larger feature can be built in several runs
