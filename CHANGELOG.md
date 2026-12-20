@@ -8,9 +8,22 @@
   `retry` go on against it, and the finish never pushes it. `--dry-run` and `--dry-run --markdown` name the base branch, and
   `--check --base` warns about a branch that is neither local nor on origin yet. A run that starts from a branch origin does not
   have says to push it: the pull request at the end needs the branch on origin.
+- **The builder is told how to use the shell.** In a field report (#75) builders of `kataster staffellauf` gave up on refused
+  commands: `cd <worktree> && git …`, `git -C` and test commands they had guessed. The build rules now have a *Shell* section
+  (plain commands from the worktree, one per call, files through the write and edit tools), and the builder's task names the
+  project's `commands.test`, `commands.testFile`, `commands.typecheck` and `commands.lint` as the forms of its checks.
+- **`--check` knows more.** With Claude Code it asks for an allow rule for `commands.testFile` too. In both harnesses it warns
+  about the commands the harness refused in the newest run, up to five of them, with the path of that run's summary.
+- **A leftover worktree is an error before the run.** A new run (`--check` and `--dry-run` too) refuses a story whose branch
+  another worktree holds – mostly one an earlier run left for a blocked story – and names what frees it: `retry`, `answers`,
+  `resume` or git. Before, the run verified the base first and failed at the story.
+- **A changed hostname no longer locks the checkout.** The driver removes its claim by process ID and time. A claim of another
+  host counts only while a run of the checkout is `running`, and the refusal names `driver.json`.
 
 **Upgrade.** Nothing turns red and nothing needs a change. Without `--base` a run is cut from the default branch as before; a
-`run.json` written before has no `baseBranch` and goes on against the default branch.
+`run.json` written before has no `baseBranch` and goes on against the default branch. A project with `commands.testFile` and no
+allow rule for it gets a new warning from `--check`; a run that is resumed in a worktree from before the upgrade tells its
+builder no commands, as before.
 
 ## 0.19.0 – 2026-12-19
 
