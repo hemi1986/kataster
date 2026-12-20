@@ -6,7 +6,8 @@
   instead of the default branch and opens its pull request against that branch, so a larger feature can be built in several runs
   and reach the default branch as one pull request. The run keeps the branch in `run.json` (`baseBranch`): `answers`, `resume` and
   `retry` go on against it, and the finish never pushes it. `--dry-run` and `--dry-run --markdown` name the base branch, and
-  `--check --base` warns about a branch that is neither local nor on origin yet.
+  `--check --base` warns about a branch that is neither local nor on origin yet. A run that starts from a branch origin does not
+  have says to push it: the pull request at the end needs the branch on origin.
 
 **Upgrade.** Nothing turns red and nothing needs a change. Without `--base` a run is cut from the default branch as before; a
 `run.json` written before has no `baseBranch` and goes on against the default branch.

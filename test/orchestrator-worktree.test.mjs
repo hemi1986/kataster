@@ -273,6 +273,15 @@ test("createIntegration: a `baseBranch` that exists nowhere is a failure that na
   assert.equal(r.baseBranch, "feature/local");
 });
 
+test("createIntegration: a `baseBranch` that is only local while origin exists starts from it and says to push it", () => {
+  const p = project();
+  run(p.dir, "branch", "feature/local");
+  const r = integration(p, { baseBranch: "feature/local" });
+  assert.equal(r.base, "feature/local");
+  // The failed fetch is a warning of its own.
+  assert.match(r.warnings.join("\n"), /origin\/feature\/local does not exist – the run starts from the local branch 'feature\/local'; push 'feature\/local' before the run ends/);
+});
+
 test("runWorktrees: next to the repository, or below `worktree.root`", () => {
   assert.equal(runWorktrees("/work/shop", "2026-12-15", config()), "/work/shop/../.shop-worktrees/2026-12-15".replace("/shop/..", ""));
   assert.equal(runWorktrees("/work/shop", "r", config({ root: "/fast/wt" })), "/fast/wt/r");
