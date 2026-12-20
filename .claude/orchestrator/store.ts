@@ -177,6 +177,8 @@ export function runStateErrors(raw: unknown): string[] {
   for (const key of ["run", "integrationBranch", "integrationWorktree", "base", "baseCommit", "startedAt"]) {
     if (!str(raw[key])) errs.push(`${key} is missing`);
   }
+  // Written since `--base`; a state from before has none, which is no error.
+  if (raw.baseBranch !== undefined && !str(raw.baseBranch)) errs.push("baseBranch must be the name of a branch");
   if (!member(HARNESS_NAMES, raw.harness)) errs.push(`harness must be opencode or claude, is ${JSON.stringify(raw.harness)}`);
   if (!(Number.isInteger(raw.parallel) && (raw.parallel as number) >= 1 && (raw.parallel as number) <= MAX_PARALLEL)) errs.push(`parallel must be a whole number from 1 to ${MAX_PARALLEL}`);
   errs.push(...limitsErrors(raw.limits, "limits"));

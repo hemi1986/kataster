@@ -26,7 +26,7 @@ import { writeReviews } from "./reviews.ts";
 import { spentUsd, stashLeftovers } from "./step.ts";
 import { openStore, type Store } from "./store.ts";
 import type { RunState, StoryRun } from "./types.ts";
-import { defaultBranch, type Outcome, prepareWorktree, probeBacklog, removeWorktree } from "./worktree.ts";
+import { type Outcome, prepareWorktree, probeBacklog, removeWorktree, runBase } from "./worktree.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -36,9 +36,9 @@ const refExists = (root: string, branch: string): boolean => git(root, ["rev-par
 // --------------------------------------------------------------------------
 // Shared with `answers`
 // --------------------------------------------------------------------------
-/** Whether the run's integration branch is merged into the default branch, or gone. */
+/** Whether the run's integration branch is merged into its base branch (`runBase`), or gone. */
 export function isMerged(root: string, run: RunState, profile: Obj, warnings: string[]): { ok: true; merged: boolean } | { ok: false; detail: string } {
-  const main = defaultBranch(profile);
+  const main = runBase(run, profile);
   const remotes = git(root, ["remote"]);
   if (!remotes.ok) return fail(`git remote: ${why(remotes)}`);
   const origin = lines(remotes.stdout).includes("origin");

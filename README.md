@@ -186,6 +186,7 @@ spelled the same in both languages (`--json`, `--repo`, …) are not listed, and
 | `--parallel` | `--gleichzeitig` |
 | `--harness` | `--geschirr` |
 | `--no-push` | `--ohne-push` |
+| `--base` | `--basis` |
 | `--out` | `--ziel` |
 | `--session` | `--sitzung` |
 | `--redact` | `--schwaerzen` |
@@ -682,6 +683,7 @@ story keeps its worktree and branch for you to look at.
    criteria of every story and four questions to check by reading; `--markdown` alone is wrong use (exit 2). `--stories`,
    `--max-stories` and `--budget-usd` count as in a run (a budget cannot be predicted, so a line says so).
 4. **Start small.** `kataster staffellauf --stories ST-001 --no-push` builds one story and keeps the run local.
+   `--dry-run` names the base branch the run would be cut from (*A feature in several runs*).
 5. **Start.** `kataster staffellauf` builds up to `maxStories` (6) stories. Before the first one the integration worktree is set up
    like a story's and `verify.ts` runs there: a red base (or a failing install) ends the run at once – no story, no model call,
    exit 1 – because every story would inherit the failure. Fix the base and start again.
@@ -699,13 +701,25 @@ kataster staffellauf --check                # the checks before a run, no model 
 kataster staffellauf --dry-run              # … then the rehearsal
 kataster staffellauf --dry-run --markdown > plan.md
 kataster staffellauf --stories ST-001 --no-push
-kataster staffellauf                        # a run: --stories, --max-stories, --parallel, --harness, --budget-usd, --no-push
+kataster staffellauf                        # a run: --stories, --max-stories, --parallel, --harness, --budget-usd, --base, --no-push
+kataster staffellauf --base feature/search  # a run cut from feature/search, its pull request goes to feature/search
 kataster staffellauf status [--json]
 kataster staffellauf answers [<run>]        # apply your answers and go on (--budget-usd <n>, --max-stories <n>)
 kataster staffellauf resume [<run>]         # go on with a run that was cut off or has stopped (--budget-usd <n>, --max-stories <n>)
 kataster staffellauf retry ST-001           # try a blocked story again without an answer (--budget-usd <n>, --max-stories <n>)
 kataster staffellauf export <run> --out <dir>   # the sessions of a run as kataster.run files, plus index.json
 ```
+
+**A feature in several runs.** A run is cut from `origin/<default branch>` (`repo.defaultBranch`) and opens its pull request
+against it. A larger feature that should reach the default branch as *one* pull request is built in several runs on a feature branch
+instead: `kataster staffellauf --base feature/search` fetches `origin/feature/search`, cuts `staffellauf/<date>` from it, checks that
+base before the first story and opens the run's pull request against `feature/search`. You merge it there, start the next run with the
+same `--base`, and open the pull request `feature/search` → default branch yourself when the feature is complete. The run keeps its base
+branch in `run.json`, so `answers`, `resume` and `retry` go on against it without the flag. The finish never pushes the base branch,
+just as it never pushes the default branch; what the hooks protect stays `repo.defaultBranch`. Without `origin` the run starts from the
+local branch; a base that exists nowhere stops the run before anything is created (`--check --base <branch>` warns when it is not known
+yet). The story files are read from the base branch, like from the default branch – `--dry-run` reads them from the checkout you stand
+in, so switch to the feature branch for an accurate rehearsal.
 
 A checklist item that starts with `(human)` (`- [ ] (human) Check the layout on two devices`, in any language, ticked or not) marks
 work only a person can do: the run never starts that story, the rehearsal lists it as `needs a person: …`, and a story that depends on
@@ -920,7 +934,8 @@ A story goes from `ready` to `done` on the integration branch `staffellauf/<date
    (`verify.ts` without `--reuse`, log `final-verify.log`), `summary.md` is written next to `run.json` (merged and blocked stories, open
    questions, decisions made with a default, interactions found, minors, refused commands, flaky tests, time, tokens and cost per story and
    step; paths and secrets are redacted, `@name` and `#12` are defused), `staffellauf/<date>` is pushed with `git push -u origin` (never
-   `--force`, never the default branch) and a pull request is opened with `gh` – or the open one of the branch is edited – whose text is the
+   `--force`, never the default branch, never the base branch) and a pull request against the base branch (`--base`, else the default
+   branch) is opened with `gh` – or the open one of the branch is edited – whose text is the
    summary (cut at 60 000 characters; the file stays whole). The pull request is never merged. A red final check does not stop the run:
    the status is still *finished*, the pull request is a **draft**, and the first line of the summary says so. Without a remote `origin`
    nothing is pushed and no pull request is opened – one line in the summary and in the terminal, no error. `--no-push` (or

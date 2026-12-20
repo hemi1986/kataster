@@ -105,6 +105,8 @@ export interface StartOptions {
   profile: Obj;
   now: Date;
   only: string[] | null;
+  /** `--base`: the branch to cut the run from and to open its pull request against; the default branch when not given. */
+  baseBranch?: string;
   /** Flags of the command line, over the configuration. */
   overrides?: { maxStories?: number; budgetUsd?: number; parallel?: number };
 }
@@ -117,7 +119,7 @@ export type Started = { ok: true; state: RunState; warnings: string[] } | { ok: 
  */
 export function startRun(opts: StartOptions): Started {
   const { root, config, profile } = opts;
-  const made = createIntegration({ root, config, profile, now: opts.now });
+  const made = createIntegration({ root, config, profile, now: opts.now, ...(opts.baseBranch === undefined ? {} : { baseBranch: opts.baseBranch }) });
   if (!made.ok) return { ok: false, detail: made.detail };
   // Scripts only (the probe, `yaml`): the project's install runs later, and only when a story can start (`checkBase`).
   const prepared = prepareWorktree({ root, worktree: made.worktree, config: { ...config, worktree: { ...config.worktree, setup: [], copy: [] } }, profile });
@@ -129,6 +131,8 @@ export function startRun(opts: StartOptions): Started {
     integrationBranch: made.branch,
     integrationWorktree: made.worktree,
     base: made.base,
+    // Fixed for the run: `resume`, `answers` and `retry` go on against it, and the pull request targets it.
+    baseBranch: made.baseBranch,
     baseCommit: made.baseCommit,
     harness: config.harness,
     // `--parallel` over `orchestrator.maxParallel`; fixed for the run, a `resume` goes on with it.

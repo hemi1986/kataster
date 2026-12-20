@@ -44,6 +44,14 @@ export function defaultBranch(profile: Obj): string {
   return typeof name === "string" && name.trim() ? name.trim() : "main";
 }
 
+/**
+ * The branch a run is cut from and whose pull request it opens against: `baseBranch` of its state (`--base`), else the
+ * default branch – a state written before `--base` existed has none.
+ */
+export function runBase(run: Pick<RunState, "baseBranch">, profile: Obj): string {
+  return run.baseBranch ?? defaultBranch(profile);
+}
+
 /** Branch → path of every worktree that has the branch checked out (the main checkout included). */
 function checkedOut(root: string): Map<string, string> | null {
   const r = git(root, ["worktree", "list", "--porcelain"]);
@@ -67,6 +75,8 @@ export interface IntegrationOptions {
   config: Pick<OrchestratorConfig, "worktree">;
   profile: Obj;
   now: Date;
+  /** `--base`: the branch to cut the run from; the default branch when it is not given. */
+  baseBranch?: string;
 }
 
 export interface Integration {
@@ -74,20 +84,24 @@ export interface Integration {
   /** `staffellauf/<date>`, with `-2` for a second run of the day. */
   branch: string;
   worktree: string;
-  /** The ref the run is cut from: `origin/<default>`, or the local default branch without a remote. */
+  /** The ref the run is cut from: `origin/<base branch>`, or the local base branch without a remote. */
   base: string;
+  /** The branch the run is cut from and its pull request targets: `baseBranch`, else the default branch. */
+  baseBranch: string;
   baseCommit: string;
   warnings: string[];
 }
 
 /**
- * The integration branch and its worktree. The base is `origin/<default branch>` after `git fetch origin <default>`;
- * a repository without `origin` starts from the local branch. A fetch that fails falls back to the `origin/<default>`
- * that is already there, with a warning – a run offline is better than none, but the user is told.
+ * The integration branch and its worktree. The base branch is `baseBranch` (`--base`), else the default branch; the run
+ * is cut from `origin/<base branch>` after `git fetch origin <base branch>`, and a repository without `origin` starts from
+ * the local branch. A fetch that fails falls back to the `origin/<base branch>` that is already there, with a warning – a
+ * run offline is better than none, but the user is told.
  */
 export function createIntegration(opts: IntegrationOptions): Outcome<Integration> {
   const { root } = opts;
-  const main = defaultBranch(opts.profile);
+  const main = opts.baseBranch ?? defaultBranch(opts.profile);
+  const missing = opts.baseBranch === undefined ? `the default branch '${main}' does not exist (repo.defaultBranch in .claude/project.json)` : `the base branch '${main}' does not exist (--base)`;
   const warnings: string[] = [];
 
   const remotes = git(root, ["remote"]);
@@ -100,9 +114,9 @@ export function createIntegration(opts: IntegrationOptions): Outcome<Integration
     else if (refExists(root, `refs/heads/${main}`)) {
       base = main;
       warnings.push(`origin/${main} does not exist – the run starts from the local branch '${main}'`);
-    } else return fail(`neither origin/${main} nor a local branch '${main}' exists`);
+    } else return fail(`${missing}: neither origin/${main} nor a local branch '${main}' exists`);
   } else {
-    if (!refExists(root, `refs/heads/${main}`)) return fail(`the default branch '${main}' does not exist (repo.defaultBranch in .claude/project.json)`);
+    if (!refExists(root, `refs/heads/${main}`)) return fail(missing);
     base = main;
   }
   const baseCommit = git(root, ["rev-parse", "--verify", `${base}^{commit}`]);
@@ -123,7 +137,7 @@ export function createIntegration(opts: IntegrationOptions): Outcome<Integration
   // `--no-track`: a branch cut from `origin/main` would otherwise track it and look like a branch to pull.
   const added = git(root, ["worktree", "add", "--no-track", "-b", branch, worktree, base]);
   if (!added.ok) return fail(`git worktree add ${worktree}: ${why(added)}`);
-  return { ok: true, run, branch, worktree, base, baseCommit: baseCommit.stdout.trim(), warnings };
+  return { ok: true, run, branch, worktree, base, baseBranch: main, baseCommit: baseCommit.stdout.trim(), warnings };
 }
 
 // --------------------------------------------------------------------------

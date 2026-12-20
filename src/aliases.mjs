@@ -44,6 +44,7 @@ export const OPTIONS = {
   "--gleichzeitig": "--parallel",
   "--geschirr": "--harness",
   "--ohne-push": "--no-push",
+  "--basis": "--base",
   "--ziel": "--out",
   "--sitzung": "--session",
   "--schwaerzen": "--redact",

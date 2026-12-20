@@ -126,7 +126,13 @@ export interface RunState {
   /** `staffellauf/<date>` from runName() (`marathon/<date>` for a run started before the rename). */
   integrationBranch: string;
   integrationWorktree: string;
+  /** The ref the run was cut from: `origin/<base branch>`, or the local branch without a remote. */
   base: string;
+  /**
+   * The branch the run was cut from and its pull request targets (`--base`, else the default branch). Absent in a state
+   * written before `--base` – the default branch applies then (`runBase`).
+   */
+  baseBranch?: string;
   baseCommit: string;
   harness: HarnessName;
   parallel: number;

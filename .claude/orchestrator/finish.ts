@@ -7,8 +7,10 @@
  *                        the summary says so
  *   3. summary           `<run>/summary.md` (`summary.ts`), redacted: it holds absolute paths and refused commands
  *   4. push              `git push -u origin refs/heads/<b>:refs/heads/<b>`, never `--force`, never the default branch
+ *                        and never the run's base branch
  *   5. pull request      `gh pr list --head <b> --state open` – found: `gh pr edit` (and, with a red check, `gh pr ready
  *                        --undo` for one that is not a draft yet; green never changes the state), else `gh pr create`
+ *                        against the run's base branch (`runBase`: `--base`, else the default branch)
  *
  * `finishRun` can be called again after it failed: the check runs again, a push of what is there is no harm, and an open
  * pull request is edited, not opened a second time. `resume` (T13) calls it that way. The integration worktree stays –
@@ -28,7 +30,7 @@ import type { Store } from "./store.ts";
 import { prBody, prTitle, renderSummary, type SummaryFacts } from "./summary.ts";
 import type { RunState } from "./types.ts";
 import { heldStories, type Waiting, waitingStories } from "./scheduler.ts";
-import { defaultBranch, probeBacklog, RUN_BRANCH_PREFIXES, RUN_PREFIX } from "./worktree.ts";
+import { defaultBranch, probeBacklog, RUN_BRANCH_PREFIXES, RUN_PREFIX, runBase } from "./worktree.ts";
 
 type Obj = Record<string, unknown>;
 
@@ -91,9 +93,13 @@ function baseFlakyOf(store: Store): string[] {
   return [...out];
 }
 
-/** Why a push is refused before it starts, or null. The integration branch is the only branch this run pushes. */
-export function pushRefusal(branch: string, profile: Obj): string | null {
+/**
+ * Why a push is refused before it starts, or null. The integration branch is the only branch this run pushes – never the
+ * default branch, never the run's base branch (`--base`).
+ */
+export function pushRefusal(branch: string, profile: Obj, baseBranch?: string): string | null {
   if (branch === defaultBranch(profile)) return `refusing to push '${branch}': it is the default branch`;
+  if (baseBranch !== undefined && branch === baseBranch) return `refusing to push '${branch}': it is the base branch of the run`;
   if (!RUN_BRANCH_PREFIXES.some((prefix) => branch.startsWith(`${prefix}/`))) return `refusing to push '${branch}': a run pushes only its own ${RUN_PREFIX}/ branch`;
   return null;
 }
@@ -202,7 +208,7 @@ export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
   // ---- 4. push ----------------------------------------------------------------------
   if (!wantsPush) return { ok: true, report };
   const branch = run.integrationBranch;
-  const refused = pushRefusal(branch, profile);
+  const refused = pushRefusal(branch, profile, runBase(run, profile));
   if (refused) return failed("finish-failed", refused);
   if (interrupted()) return failed("interrupted", "the run was interrupted before the push");
   say(`pushing ${branch}`);
@@ -262,7 +268,7 @@ export async function finishRun(deps: FinishDeps): Promise<FinishOutcome> {
     }
     url = open[0].url;
   } else {
-    const created = await gh(["pr", "create", "--base", defaultBranch(profile), "--head", branch, "--title", title, "--body-file", bodyFile, ...(green ? [] : ["--draft"])]);
+    const created = await gh(["pr", "create", "--base", runBase(run, profile), "--head", branch, "--title", title, "--body-file", bodyFile, ...(green ? [] : ["--draft"])]);
     const createProblem = problem("gh pr create", created);
     if (createProblem) return createProblem;
     url = lastUrl(created.output);

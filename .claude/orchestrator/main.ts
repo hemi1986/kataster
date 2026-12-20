@@ -2,9 +2,9 @@
  * `kataster staffellauf` (plan 5.10, T08): the command line of the orchestrator.
  *
  *   kataster staffellauf [--stories ST-001,ST-002] [--max-stories n] [--parallel n] [--harness opencode|claude]
- *                [--budget-usd n] [--no-push]        a new run
- *   kataster staffellauf --check                              the checks before a run, no model call
- *   kataster staffellauf --dry-run [--stories …] [--max-stories n] [--budget-usd n] [--markdown]
+ *                [--budget-usd n] [--base <branch>] [--no-push]        a new run
+ *   kataster staffellauf --check [--base <branch>]            the checks before a run, no model call
+ *   kataster staffellauf --dry-run [--stories …] [--max-stories n] [--budget-usd n] [--base <branch>] [--markdown]
  *                                                     the checks, then the rehearsal: the order, where the run
  *                                                     would end, what it leaves and the open questions on the way;
  *                                                     `--markdown` prints it as a document with the criteria of
@@ -25,6 +25,10 @@
  * for one (`answers`, `retry`; the run is `finished`, so `resume` refuses it).
  *
  * Ctrl+C: the first lets the step in hand end, the second ends the children, a third one quits at once.
+ *
+ * `--base <branch>` cuts the run from `origin/<branch>` instead of the default branch and opens its pull request against
+ * that branch – a larger feature built in several runs on a feature branch. The run keeps it (`baseBranch` in its state),
+ * so `resume`, `answers` and `retry` go on against it; the finish never pushes it.
  *
  * `--parallel n` (1 to 4, over `orchestrator.maxParallel`) builds up to n stories at the same time (`scheduler.ts`): those whose
  * `touches` and aggregate overlap never run together. `--harness` (or `orchestrator.harness`)
@@ -54,24 +58,25 @@ import { rehearse, renderPlan, renderRehearsal } from "./rehearsal.ts";
 import { resumeRun, retryStory, type ResumeOptions, type Resumed } from "./resume.ts";
 import { localTime, priceOfChoice } from "./step.ts";
 import type { HarnessName, RunState } from "./types.ts";
-import { probeBacklog, probeRehearsal } from "./worktree.ts";
+import { defaultBranch, probeBacklog, probeRehearsal } from "./worktree.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const MIN_NODE = [22, 18] as const;
 
 const USAGE = `Usage:
   kataster staffellauf [--stories ST-001,ST-002] [--max-stories <n>] [--parallel <n>] [--harness opencode|claude]
-               [--budget-usd <n>] [--no-push]
-  kataster staffellauf --check
-  kataster staffellauf --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>] [--markdown]
+               [--budget-usd <n>] [--base <branch>] [--no-push]
+  kataster staffellauf --check [--base <branch>]
+  kataster staffellauf --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>] [--base <branch>]
+               [--markdown]
   kataster staffellauf status [--json]
   kataster staffellauf answers [<run>] [--budget-usd <n>] [--max-stories <n>]
   kataster staffellauf resume [<run>] [--budget-usd <n>] [--max-stories <n>]
   kataster staffellauf retry ST-NNN [--budget-usd <n>] [--max-stories <n>]
   kataster staffellauf export <run> --out <dir>
 
-  resume [<run>]       go on with a run that was cut off or has stopped (the latest one without <run>); harness, limits
-                       and delivery are the run's
+  resume [<run>]       go on with a run that was cut off or has stopped (the latest one without <run>); harness, limits,
+                       base branch and delivery are the run's
   retry ST-NNN         try a blocked story of the newest run that has it blocked again, without an answer (not a
                        question: \`answers\`; not a \`spec\` block: rework the story)
   export <run>         write the sessions of the run (a builder's session over all its rounds is one) as \`kataster.run\`
@@ -86,6 +91,9 @@ const USAGE = `Usage:
   --harness <name>     opencode (default) or claude (orchestrator.harness) – one harness for the whole run
   --budget-usd <n>     stop starting stories when the steps have cost this much. With answers, resume and retry: the new
                        limit for the whole run that goes on; a used-up limit refuses to continue a story
+  --base <branch>      cut the run from origin/<branch> instead of the default branch (repo.defaultBranch) and open its
+                       pull request against <branch> – for a feature built in several runs that goes to the default
+                       branch as one pull request. The run keeps it: answers, resume and retry go on against it
   --no-push            do not push the integration branch or open a pull request (the run is local, \`finish.push\` off)
   --check              only the checks before a run; calls no model
   --dry-run            the checks, then a rehearsal with the same limits: the order the stories would be built in
@@ -95,8 +103,9 @@ const USAGE = `Usage:
                        and nothing else, to stdout (\`kataster staffellauf --dry-run --markdown > plan.md\`)
 
 At the end of a run that merged a story: a last check of the integration branch (no reuse of an earlier run), the summary in
-<run>/summary.md, a push of the integration branch (never the default branch, never --force) and a pull request through
-gh – a draft when the last check is red. No remote 'origin': nothing is pushed, and that is no error.
+<run>/summary.md, a push of the integration branch (never the default branch, never the base branch, never --force) and a
+pull request through gh against the base branch – a draft when the last check is red. No remote 'origin': nothing is
+pushed, and that is no error.
 
 Ctrl+C once: the step in hand ends, then the run stops. Twice: the step is stopped. A third one quits at once.
 
@@ -137,7 +146,7 @@ export function unpricedWarning(config: OrchestratorConfig, budgetUsd: number | 
 /** Everything that keeps a run from starting (`error`) or is worth knowing (`warning`), without a model call. */
 export async function preflight(
   root: string, profile: Record<string, unknown>, adapter: HarnessAdapter | null, configErrors: string[],
-  budget?: { config: OrchestratorConfig; usd: number | null }, stories?: PreflightStory[],
+  budget?: { config: OrchestratorConfig; usd: number | null }, stories?: PreflightStory[], baseBranch?: string,
 ): Promise<PreflightIssue[]> {
   const issues: PreflightIssue[] = [];
   const error = (message: string): void => void issues.push({ level: "error", message });
@@ -159,6 +168,11 @@ export async function preflight(
     }
     const stories = git(root, ["status", "--porcelain", "--", "docs/stories"]);
     if (stories.ok && lines(stories.stdout).length) warning(`uncommitted files in docs/stories/ – the run is cut from a commit and does not see them: ${lines(stories.stdout).slice(0, 5).join(", ")}`);
+  }
+  // `--base`: the run fetches it first, so a branch that is only on origin and not fetched yet is no error – but worth a word.
+  if (top.ok && baseBranch !== undefined) {
+    const known = [`refs/heads/${baseBranch}`, `refs/remotes/origin/${baseBranch}`].some((ref) => git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).ok);
+    if (!known) warning(`the base branch '${baseBranch}' (--base) is neither a local branch nor origin/${baseBranch} yet – the run fetches it and stops when origin does not have it either`);
   }
   if (!existsSync(join(root, ".claude", "node_modules", "yaml"))) error(".claude/node_modules/yaml is missing – run `npm install --prefix .claude`");
 
@@ -418,6 +432,16 @@ function maxStoriesOf(raw: string | undefined): number | undefined {
   return n;
 }
 
+/** `--base`: a name git accepts for a branch, without a leading `origin/` (the run fetches from origin itself). */
+function baseOf(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const name = raw.trim();
+  if (!name || name.startsWith("-")) usage(`--base takes the name of a branch, is '${raw}'.`);
+  if (name.startsWith("origin/")) usage(`--base takes the branch, not the remote ref: --base ${name.slice("origin/".length)}`);
+  if (!git(ROOT, ["check-ref-format", "--branch", name]).ok) usage(`--base takes the name of a branch, '${raw}' is none.`);
+  return name;
+}
+
 async function answersCommand(argv: string[]): Promise<number> {
   const name = argv[0] && !argv[0].startsWith("-") ? argv[0] : null;
   const args = parseArgs({ usage: USAGE, values: ["--budget-usd", "--max-stories"] }, name ? argv.slice(1) : argv);
@@ -561,7 +585,7 @@ export async function main(argv: string[]): Promise<number> {
   if (word === "export") return exportCommand(rest);
   if (word && word !== "status") usage(`Unknown command: ${word}`);
   const args = parseArgs(
-    { usage: USAGE, flags: ["--check", "--dry-run", "--markdown", "--no-push", "--json"], values: ["--stories", "--max-stories", "--parallel", "--harness", "--budget-usd"] },
+    { usage: USAGE, flags: ["--check", "--dry-run", "--markdown", "--no-push", "--json"], values: ["--stories", "--max-stories", "--parallel", "--harness", "--budget-usd", "--base"] },
     word ? rest : argv,
   );
 
@@ -586,6 +610,7 @@ export async function main(argv: string[]): Promise<number> {
     ? (args.values.get("--stories") ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)
     : null;
   if (only && (!only.length || only.some((s) => !/^ST-\d+$/.test(s)))) usage("--stories takes story IDs like ST-001,ST-002.");
+  const baseBranch = baseOf(args.values.get("--base"));
 
   const profile = readProfile(ROOT);
   const loaded = loadOrchestratorConfig(profile);
@@ -594,7 +619,7 @@ export async function main(argv: string[]): Promise<number> {
   if (args.flags.has("--no-push")) config.finish.push = false;
   const adapter = adapterFor(config.harness, config);
 
-  const issues = await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? config.limits.budgetUsd }, backlogStories(only));
+  const issues = await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? config.limits.budgetUsd }, backlogStories(only), baseBranch);
   const failed = report(issues);
   if (failed) return 1;
   if (args.flags.has("--check")) {
@@ -609,11 +634,13 @@ export async function main(argv: string[]): Promise<number> {
     }
     const limits = runLimits(config.limits, { maxStories, budgetUsd });
     const rehearsal = rehearse({ probe: probed.probe, only, limits });
+    const base = baseBranch ?? defaultBranch(profile);
     if (args.flags.has("--markdown")) {
-      for (const line of renderPlan(rehearsal, { probe: probed.probe, only, limits })) say(line);
+      for (const line of renderPlan(rehearsal, { probe: probed.probe, only, limits, base })) say(line);
       return 0;
     }
     for (const line of renderRehearsal(rehearsal, { probe: probed.probe, only, limits })) say(line);
+    say(`Base branch: ${base}${baseBranch === undefined ? " (the default branch; --base picks another)" : ""} – the run is cut from it (origin/${base} after a fetch) and its pull request targets it.`);
     say("The order is the serial one: with --parallel, stories whose touches and aggregate do not overlap start together.");
     say("The base is not verified by --dry-run; `kataster staffellauf` does it before the first story.");
     return 0;
@@ -621,7 +648,7 @@ export async function main(argv: string[]): Promise<number> {
 
   // ---- the run ----------------------------------------------------------------
   return asDriver(adapter, async () => {
-    const started = startRun({ root: ROOT, config, profile, now: new Date(), only, overrides: { maxStories, budgetUsd, parallel } });
+    const started = startRun({ root: ROOT, config, profile, now: new Date(), only, ...(baseBranch === undefined ? {} : { baseBranch }), overrides: { maxStories, budgetUsd, parallel } });
     if (!started.ok) {
       warn(`error: ${started.detail}`);
       return 1;
