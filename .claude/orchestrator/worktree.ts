@@ -113,7 +113,8 @@ export function createIntegration(opts: IntegrationOptions): Outcome<Integration
     if (refExists(root, `refs/remotes/origin/${main}`)) base = `origin/${main}`;
     else if (refExists(root, `refs/heads/${main}`)) {
       base = main;
-      warnings.push(`origin/${main} does not exist – the run starts from the local branch '${main}'`);
+      // The pull request at the end targets this branch, and only origin can take one.
+      warnings.push(`origin/${main} does not exist – the run starts from the local branch '${main}'; push '${main}' before the run ends, its pull request needs the branch on origin`);
     } else return fail(`${missing}: neither origin/${main} nor a local branch '${main}' exists`);
   } else {
     if (!refExists(root, `refs/heads/${main}`)) return fail(missing);

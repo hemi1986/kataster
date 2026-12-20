@@ -717,7 +717,8 @@ base before the first story and opens the run's pull request against `feature/se
 same `--base`, and open the pull request `feature/search` → default branch yourself when the feature is complete. The run keeps its base
 branch in `run.json`, so `answers`, `resume` and `retry` go on against it without the flag. The finish never pushes the base branch,
 just as it never pushes the default branch; what the hooks protect stays `repo.defaultBranch`. Without `origin` the run starts from the
-local branch; a base that exists nowhere stops the run before anything is created (`--check --base <branch>` warns when it is not known
+local branch, and so does it – with a warning – when `origin` does not have the branch: push it before the run ends, the pull
+request needs it there; a base that exists nowhere stops the run before anything is created (`--check --base <branch>` warns when it is not known
 yet). The story files are read from the base branch, like from the default branch – `--dry-run` reads them from the checkout you stand
 in, so switch to the feature branch for an accurate rehearsal.
 
