@@ -424,17 +424,50 @@ test("the claim of a dead driver is taken over with a warning; release removes i
   assert.ok(!existsSync(join(root, ".claude", "state", "orchestrator", "driver.json")));
 });
 
-test("a driver on another host counts as alive; a claim that does not parse counts as none", () => {
+test("a driver on another host counts as alive while a run is running; a claim that does not parse counts as none", () => {
   const root = scratch("host");
   const dir = join(root, ".claude", "state", "orchestrator");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "driver.json"), JSON.stringify({ pid: 99999999, host: "elsewhere", at: NOW }));
-  assert.throws(() => takeDriver(root), /another driver is at work: pid 99999999 on elsewhere/);
-  writeFileSync(join(dir, "driver.json"), "garbage");
+  const file = join(dir, "driver.json");
+  writeFileSync(file, JSON.stringify({ pid: 99999999, host: "elsewhere", at: NOW }));
+  openStore(root, "2026-12-15").create(runState());
+  assert.throws(() => takeDriver(root), (err) => err instanceof StoreError
+    && err.message.includes("another driver is at work: pid 99999999 on elsewhere")
+    && err.message.includes(`if no \`kataster staffellauf\` runs on elsewhere, delete ${file}`));
+  writeFileSync(file, "garbage");
   assert.equal(readDriver(root), null);
   const taken = takeDriver(root);
   assert.equal(taken.warning, null);
   taken.release();
+});
+
+test("a driver on another host is gone when no run is running: the claim is taken over with a warning", () => {
+  for (const runs of [[], [runState({ status: "stopped", stop: { at: NOW, reason: "interrupted", detail: "Ctrl+C" } })], [runState({ status: "finished" })]]) {
+    const root = scratch("gone-host");
+    const file = join(root, ".claude", "state", "orchestrator", "driver.json");
+    mkdirSync(dirname(file), { recursive: true });
+    for (const state of runs) openStore(root, state.run).create(state);
+    // The same pid under another host is not this process.
+    writeFileSync(file, JSON.stringify({ pid: process.pid, host: "elsewhere", at: NOW }));
+    const taken = takeDriver(root);
+    assert.match(taken.warning, /is gone – taking over/);
+    assert.equal(readDriver(root).host, hostname());
+    taken.release();
+  }
+});
+
+test("release removes the claim this process wrote, whatever the hostname is now – and no other", () => {
+  const root = scratch("renamed");
+  const file = join(root, ".claude", "state", "orchestrator", "driver.json");
+  const first = takeDriver(root, { now: () => new Date(NOW) });
+  writeFileSync(file, JSON.stringify({ pid: process.pid, host: "the-name-before", at: NOW }));
+  first.release();
+  assert.ok(!existsSync(file));
+
+  const second = takeDriver(root, { now: () => new Date(NOW) });
+  writeFileSync(file, JSON.stringify({ pid: process.pid, host: hostname(), at: "2026-12-16T08:00:00.000Z" }));
+  second.release();
+  assert.ok(existsSync(file), "a claim of another time is not ours");
 });
 
 // --------------------------------------------------------------------------

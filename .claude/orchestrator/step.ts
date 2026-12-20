@@ -31,6 +31,7 @@ import { schemaErrors } from "../lib/json-schema.ts";
 import type { OrchestratorConfig } from "./config.ts";
 import { siblingFindings } from "./decide.ts";
 import { earlierFindings } from "./store.ts";
+import { probeCommands } from "./worktree.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import type { FailureKind, HarnessAdapter, ModelChoice, StepReply, StepRequest, StepUsage } from "./harness/types.ts";
 import {
@@ -217,7 +218,12 @@ export function gatherFacts(opts: { worktree: string; story: StoryRun; base: str
 
   let touched: string[] = [];
   let untested: string[] = [];
+  let commands: PromptFacts["commands"];
   if (!opts.diff) {
+    // A worktree cut before `probe.ts commands` existed (a run resumed after an upgrade) answers with a failure: the
+    // builder is then told no commands.
+    const probed = probeCommands(worktree);
+    if (probed.ok) commands = probed.commands;
     if (story.touches.length) {
       const tracked = git(worktree, ["ls-files"]);
       if (!tracked.ok) return { ok: false, detail: `git ls-files: ${why(tracked)}` };
@@ -247,6 +253,7 @@ export function gatherFacts(opts: { worktree: string; story: StoryRun; base: str
       contextPack: pack.stdout,
       touched,
       untested,
+      ...(commands === undefined ? {} : { commands }),
       log: log.stdout,
       status: status.stdout,
       diff,

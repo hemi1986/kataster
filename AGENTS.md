@@ -184,6 +184,10 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   outcome from the findings, and a verdict can only make it stricter. **E14:** protection is a check afterwards, since hooks in an agent
   file do not run headless: after the builder's step `setAside` and the gate `protected-paths` look at what changed; what a reviewer
   leaves in a tree is stashed (`stashLeftovers`) – the plan says "after every step", the code does not check a review step's paths.
+  **Commands:** a builder is told the project's commands by `commandsPart` (`prompts.ts`), from `probe.ts commands` of its
+  worktree; how it uses the shell is *Shell* in `prompts/build.md`. **Before a new run** `leftoverWorktrees` (`main.ts`) is the one
+  place that refuses a story whose branch another worktree holds. **Driver:** `driverAlive` (`store.ts`) – a claim of another host
+  counts only while a run of the checkout is `running`; `release` goes by pid and time.
   **Base branch:** `runBase` (`worktree.ts`) is the one place that says which branch a run is cut from and opens its pull request
   against – `baseBranch` of the state (`--base`), else `repo.defaultBranch`; `createIntegration`, `isMerged` and the finish read it,
   and `pushRefusal` refuses both the default and the base branch.

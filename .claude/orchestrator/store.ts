@@ -454,15 +454,24 @@ export function readDriver(root: string): DriverClaim | null {
   }
 }
 
-/** Does the process live? Another host's driver cannot be told, so it counts as alive. */
-export function driverAlive(claim: DriverClaim): boolean {
-  if (claim.host !== hostname()) return true;
+/**
+ * Does the process live? Another host's driver cannot be asked: it counts as alive while a run of this checkout is
+ * `running`, and as gone otherwise – a hostname that changed (WSL, a container, macOS on another network) must not
+ * lock the checkout for good.
+ */
+export function driverAlive(root: string, claim: DriverClaim): boolean {
+  if (claim.host !== hostname()) return listRuns(root).some((run) => run.status === "running");
   try {
     process.kill(claim.pid, 0);
     return true;
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/** The refusal of a second driver, with the file that holds the claim. */
+export function driverAtWork(root: string, claim: DriverClaim): string {
+  return `another driver is at work: pid ${claim.pid} on ${claim.host} since ${claim.at} – if no \`kataster staffellauf\` runs on ${claim.host}, delete ${driverFile(root)}`;
 }
 
 export interface TakenDriver {
@@ -487,18 +496,20 @@ export function takeDriver(root: string, options: { now?: () => Date; lock?: Loc
   return withStateLock(file, () => {
     const old = readDriver(root);
     let warning: string | null = null;
-    if (old && old.pid !== process.pid) {
-      if (driverAlive(old)) throw new StoreError(`another driver is at work: pid ${old.pid} on ${old.host} since ${old.at} (${file})`);
+    if (old && !(old.pid === process.pid && old.host === hostname())) {
+      if (driverAlive(root, old)) throw new StoreError(driverAtWork(root, old));
       warning = `the driver of pid ${old.pid} (since ${old.at}) is gone – taking over`;
     }
-    writeJson(file, { pid: process.pid, host: hostname(), at: now().toISOString() } satisfies DriverClaim);
+    const claim: DriverClaim = { pid: process.pid, host: hostname(), at: now().toISOString() };
+    writeJson(file, claim);
     const ended = endChildren(root);
     const orphans = ended ? `ended ${ended} process group${ended === 1 ? "" : "s"} an earlier driver had left running` : null;
     childrenRoot = root;
     const release = (): void => {
       if (childrenRoot === root) childrenRoot = null;
       const mine = readDriver(root);
-      if (mine?.pid === process.pid && mine.host === hostname()) rmSync(file, { force: true });
+      // By pid and time, not by host: the hostname may have changed while this process ran.
+      if (mine?.pid === claim.pid && mine.at === claim.at) rmSync(file, { force: true });
       process.off("exit", release);
     };
     process.on("exit", release);

@@ -15,7 +15,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { runName } from "../lib/marathon.ts";
 import type { OrchestratorConfig } from "./config.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
-import type { BacklogEntry, RehearsalProbe, RunState, StoryProbe } from "./types.ts";
+import type { BacklogEntry, ProjectCommands, RehearsalProbe, RunState, StoryProbe } from "./types.ts";
 
 type Obj = Record<string, unknown>;
 export type Outcome<T = object> = ({ ok: true } & T) | { ok: false; detail: string };
@@ -53,7 +53,7 @@ export function runBase(run: Pick<RunState, "baseBranch">, profile: Obj): string
 }
 
 /** Branch → path of every worktree that has the branch checked out (the main checkout included). */
-function checkedOut(root: string): Map<string, string> | null {
+export function checkedOut(root: string): Map<string, string> | null {
   const r = git(root, ["worktree", "list", "--porcelain"]);
   if (!r.ok) return null;
   const out = new Map<string, string>();
@@ -372,6 +372,12 @@ export function probeBacklog(worktree: string): Outcome<{ entries: BacklogEntry[
 export function probeRehearsal(worktree: string): Outcome<{ probe: RehearsalProbe }> {
   const r = probe<RehearsalProbe>(worktree, ["rehearsal"]);
   return r.ok ? { ok: true, probe: r.value } : r;
+}
+
+/** The commands of the worktree's project profile that a builder runs. */
+export function probeCommands(worktree: string): Outcome<{ commands: ProjectCommands }> {
+  const r = probe<ProjectCommands>(worktree, ["commands"]);
+  return r.ok ? { ok: true, commands: r.value } : r;
 }
 
 export function probeStory(worktree: string, id: string): Outcome<{ story: StoryProbe }> {

@@ -210,6 +210,14 @@ export interface RehearsalProbe {
   details: Record<string, { file: string; criteria: string[] }>;
 }
 
+/** What `probe.ts commands` prints: the `commands` of the worktree's project profile that a builder runs, those that are set. */
+export interface ProjectCommands {
+  test?: string;
+  testFile?: string;
+  typecheck?: string;
+  lint?: string;
+}
+
 /** What `probe.ts story ST-NNN` prints: the facts of one story in the worktree it runs in. */
 export interface StoryProbe {
   status: string;

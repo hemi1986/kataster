@@ -22,6 +22,19 @@ and the context. These rules hold for every pass.
 - Tick every acceptance item in the story file (`- [x]`), the last one too, and change nothing else in the story
   file. Every pass ends with all work committed and the working tree clean – except for those two files.
 
+## Shell
+
+Nobody can approve a command while you work: a form the project's permissions do not match is refused.
+
+- The shell is already in the story's working tree: no `cd`, no `git -C`, no path that reaches the tree from outside it.
+- One plain command per call.
+- `git add -- <files>` and `git commit -m "<message>"`, as written.
+- Write and change files with the write and edit tools, never through the shell: no redirect, no heredoc, no `sed -i`,
+  no inline script.
+- Run tests, type check and lint only in the form the task names under *Commands*, with no pipe behind them.
+- A refused command is not wrapped differently: use the plain form or another tool. Return `blocked`, naming the command,
+  only when the work cannot be done without it.
+
 ## What is not yours
 
 - Do not change `.claude/`, `.opencode/`, `docs/stories/OPEN_QUESTIONS.md`, `AGENTS.md` or `CLAUDE.md`.

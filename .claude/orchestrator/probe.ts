@@ -4,6 +4,7 @@
  *   node .claude/orchestrator/probe.ts backlog          the `ready` stories in backlog order (`BacklogEntry[]`)
  *   node .claude/orchestrator/probe.ts story ST-NNN     the facts of one story (`StoryProbe`)
  *   node .claude/orchestrator/probe.ts rehearsal        what the rehearsal of a run needs (`RehearsalProbe`)
+ *   node .claude/orchestrator/probe.ts commands         the commands a builder runs (`ProjectCommands`)
  *
  * `ROOT` in `lib/discovery.ts` hangs on the place of the file, so the orchestrator never imports a library to look
  * into a worktree: it starts this file from there. This is the one module of the orchestrator that reads the story
@@ -12,12 +13,13 @@
  * Output is JSON and nothing else. A failure is `{ "error": "…" }` on stdout and exit 1, a wrong call exit 2.
  */
 import { readFileSync } from "node:fs";
+import { loadProfile } from "../lib/config.ts";
 import * as d from "../lib/discovery.ts";
 import * as e from "../lib/engineering.ts";
 import { storyLane } from "../lib/lane.ts";
 import { storyBranch } from "../lib/worker.ts";
 import { firstSentence, isOpenHotspot } from "../lib/pack.ts";
-import type { BacklogEntry, RehearsalProbe, StoryProbe } from "./types.ts";
+import type { BacklogEntry, ProjectCommands, RehearsalProbe, StoryProbe } from "./types.ts";
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
@@ -84,14 +86,24 @@ export function story(id: string): StoryProbe {
   };
 }
 
+export function commands(): ProjectCommands {
+  const set = loadProfile().commands ?? {};
+  const out: ProjectCommands = {};
+  for (const key of ["test", "testFile", "typecheck", "lint"] as const) {
+    if (typeof set[key] === "string" && set[key].trim()) out[key] = set[key].trim();
+  }
+  return out;
+}
+
 function main(argv: string[]): number {
   const [command, id, ...rest] = argv;
   const usage = (): number => {
-    console.error("Usage: node probe.ts backlog | node probe.ts rehearsal | node probe.ts story ST-NNN");
+    console.error("Usage: node probe.ts backlog | node probe.ts rehearsal | node probe.ts commands | node probe.ts story ST-NNN");
     return 2;
   };
   if (command === "backlog" && id === undefined) return print(backlog);
   if (command === "rehearsal" && id === undefined) return print(rehearsal);
+  if (command === "commands" && id === undefined) return print(commands);
   if (command === "story" && id && !rest.length) return print(() => story(id.toUpperCase()));
   return usage();
 }

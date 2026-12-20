@@ -38,7 +38,7 @@
  * The orchestrator commits, merges and pushes (T11: the finish, `finish.ts`). A harness session that started it could get
  * around a `deny` of the project (plan E5), so it refuses to start inside one, and it is in no `ALLOW` list.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { exportRunSessions, scriptExporter } from "./export.ts";
 import { parseArgs } from "../lib/args.ts";
@@ -52,13 +52,14 @@ import { git, lines } from "./git.ts";
 import { createClaudeAdapter } from "./harness/claude.ts";
 import { createOpenCodeAdapter } from "./harness/opencode.ts";
 import type { HarnessAdapter, PreflightIssue, PreflightStory } from "./harness/types.ts";
-import { driverAlive, endChildren, listRuns, openStore, readDriver, takeDriver, type Store, type TakenDriver } from "./store.ts";
+import { driverAlive, driverAtWork, endChildren, listRuns, openStore, readDriver, takeDriver, type Store, type TakenDriver } from "./store.ts";
 import { questionsDocPath } from "./questions.ts";
 import { rehearse, renderPlan, renderRehearsal } from "./rehearsal.ts";
 import { resumeRun, retryStory, type ResumeOptions, type Resumed } from "./resume.ts";
 import { localTime, priceOfChoice } from "./step.ts";
+import { classifyNote } from "./summary.ts";
 import type { HarnessName, RunState } from "./types.ts";
-import { defaultBranch, probeBacklog, probeRehearsal } from "./worktree.ts";
+import { checkedOut, defaultBranch, probeBacklog, probeRehearsal } from "./worktree.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const MIN_NODE = [22, 18] as const;
@@ -181,7 +182,7 @@ export async function preflight(
   const adopt = runningRun(ADOPT_STATE_FILE);
   if (adopt) error(`the adopt run ${adopt} is running – end it first`);
   const driver = readDriver(root);
-  if (driver && driverAlive(driver)) error(`another driver is at work: pid ${driver.pid} on ${driver.host} since ${driver.at}`);
+  if (driver && driverAlive(root, driver)) error(driverAtWork(root, driver));
 
   for (const message of configErrors) error(`.claude/project.json: ${message}`);
 
@@ -210,7 +211,69 @@ export async function preflight(
   if (unpriced) warning(unpriced);
 
   if (adapter) issues.push(...(await adapter.preflight(root, stories)));
+  const refused = refusedWarning(root);
+  if (refused) warning(refused);
   return issues;
+}
+
+/** The commands the harness refused in the newest run of this checkout, as one warning; null when there were none. */
+export function refusedWarning(root: string): string | null {
+  const run = listRuns(root)[0];
+  if (!run) return null;
+  const refused = Object.values(run.stories)
+    .flatMap((story) => story.notes)
+    .map(classifyNote)
+    .filter((note) => note.kind === "refused")
+    .map((note) => note.text.replace(/\s+/g, " ").trim());
+  if (!refused.length) return null;
+  const distinct = [...new Set(refused)];
+  const dir = openStore(root, run.run).dir;
+  // A run that stopped before its finish has no summary; its notes are in the state.
+  const summary = join(dir, "summary.md");
+  const more = distinct.length > 5 ? `; and ${distinct.length - 5} more` : "";
+  return `the harness refused ${refused.length} ${refused.length === 1 ? "command" : "commands"} in run ${run.run}: ${distinct.slice(0, 5).map((c) => `\`${c}\``).join(", ")}${more} – see ${existsSync(summary) ? summary : join(dir, "run.json")}`;
+}
+
+const real = (path: string): string => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+};
+
+/**
+ * A new run only: a selected story whose branch another worktree has checked out cannot be set up
+ * (`createStoryWorktree`), so it is an error before the base verify – most often a worktree an earlier run left.
+ */
+export function leftoverWorktrees(root: string, stories: readonly PreflightStory[]): PreflightIssue[] {
+  const where = checkedOut(root);
+  if (!where) return [];
+  const runs = listRuns(root);
+  return stories.flatMap(({ id, branch }): PreflightIssue[] => {
+    const path = branch ? where.get(branch) : undefined;
+    if (path === undefined) return [];
+    const owner = runs.find((run) => run.stories[id] && real(dirname(run.integrationWorktree)) === real(dirname(path)));
+    return [{ level: "error", message: `${id}: its branch '${branch}' is checked out in ${path} – ${wayOut(root, id, path, owner)} (or leave the story out with --stories)` }];
+  });
+}
+
+/** What frees the branch: the run that owns the worktree goes on, else git. */
+function wayOut(root: string, id: string, path: string, owner: RunState | undefined): string {
+  if (owner) {
+    let open = false;
+    try {
+      open = openStore(root, owner.run).readQuestions()?.questions.some((q) => q.appliedAt === null) ?? false;
+    } catch {
+      // a broken question store: the story's own state still says what to do
+    }
+    const of = `a worktree of run ${owner.run}`;
+    if (open) return `${of}, which has open questions: answer them, then \`kataster staffellauf answers ${owner.run}\``;
+    if (owner.stories[id].phase === "blocked") return `${of}: go on with \`kataster staffellauf retry ${id}\``;
+    if (owner.status !== "finished") return `${of}: go on with \`kataster staffellauf resume ${owner.run}\``;
+  }
+  if (!existsSync(path)) return "that folder is gone: run `git worktree prune`";
+  return real(path) === real(root) ? "switch this checkout to another branch" : `switch that worktree to another branch or remove it (\`git worktree remove ${shellWord(path)}\`)`;
 }
 
 function report(issues: PreflightIssue[]): boolean {
@@ -619,7 +682,9 @@ export async function main(argv: string[]): Promise<number> {
   if (args.flags.has("--no-push")) config.finish.push = false;
   const adapter = adapterFor(config.harness, config);
 
-  const issues = await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? config.limits.budgetUsd }, backlogStories(only), baseBranch);
+  const selected = backlogStories(only);
+  const issues = await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? config.limits.budgetUsd }, selected, baseBranch);
+  issues.push(...leftoverWorktrees(ROOT, selected));
   const failed = report(issues);
   if (failed) return 1;
   if (args.flags.has("--check")) {

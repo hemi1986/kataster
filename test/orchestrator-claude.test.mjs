@@ -400,6 +400,17 @@ test("preflight: a current Claude Code, the agents, a trusted repository and the
   assert.deepEqual(await preflightOn(setup()), []);
 });
 
+test("preflight probes commands.testFile with a file name in the placeholder's place", async () => {
+  const profile = (testFile) => ({ commands: { test: "npm test", testFile } });
+  const allow = ["Edit(/**)", "Bash(git add *)", "Bash(git commit *)", "Bash(npm test)"];
+  const missing = await preflightOn(setup({ profile: profile("npx vitest run {file} --silent") }));
+  assert.equal(missing.length, 1);
+  assert.match(missing[0].message, /no allow rule for `npx vitest run \{file\} --silent`/);
+  // A rule that names the end of the command shows that the placeholder was replaced, not appended to.
+  assert.deepEqual(await preflightOn(setup({ profile: profile("npx vitest run {file} --silent"), settings: { allow: [...allow, "Bash(npx vitest run src/* --silent)"] } })), []);
+  assert.deepEqual(await preflightOn(setup({ profile: profile("npx jest"), settings: { allow: [...allow, "Bash(npx jest src/*)"] } })), []);
+});
+
 test("preflight refuses a version before 2.1.259, a program that is not there, and tells a slow start from a missing program", async () => {
   assert.deepEqual(MIN_CLAUDE_VERSION, { major: 2, minor: 1, patch: 259 });
   const old = await preflightOn(setup(), { version: "2.1.258" });
