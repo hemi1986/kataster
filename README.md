@@ -748,7 +748,14 @@ what is missing:
   it; not with `acceptEdits`; it covers the Write tool as well), `git add`, `git commit` and your test commands. `.claude/settings.local.json`
   is not in a worktree, so it does not count, and `.claude/settings.json` must be committed: the worktrees see the committed state.
 - Worth adding, but not tested by `--check`: `Bash(mkdir *)`. `dontAsk` refuses `mkdir -p` without it (measured), and in one trial the
-  builder gave up on that. Writing a file through the shell (`cat > file <<EOF`) is refused too; the builder then uses the Write tool.
+  builder gave up on that. Writing a file through the shell (`cat > file <<EOF`) may be refused (it ran inside the worktree with
+  2.1.353); the builder is told to use the Write tool.
+- **Shell forms no rule matches.** Unattended, `git -C . status` is refused (no rule matches `git -C`), and so is a `cd` out of the
+  worktree (`cd .. && pwd`); `git add -- f && git commit -m m`, a pipe and a heredoc inside the worktree ran (2.1.353). The builder's
+  prompt asks for plain commands from the worktree, one per call, and names the project's `commands.test`, `commands.testFile`,
+  `commands.typecheck` and `commands.lint` – those that are set – as the only forms of its checks. Set `commands.testFile`
+  (`npx vitest run {file}`) and allow it: `--check` asks for a rule for it too, and after a run with refused commands it lists up to
+  five of them.
 - A step loads no MCP server of yours except the `.mcp.json` of the repository. The adapter never writes a permission or a setting.
   `orchestrator.claude.permissionMode` is `dontAsk` (default) or `acceptEdits`.
 - **Protected folders.** Claude Code protects `.claude/`, `.git/`, `.vscode/`, `.idea/`, `.husky/`, `.cargo/`, `.devcontainer/`,
@@ -861,7 +868,12 @@ whose file another story proposes to change does not start in that run.
   or step, a red gate, or findings that stayed open – the builder is told again what it still owes. A story that waits for an answer goes
   through `answers`; one blocked as `spec` is reworked with `/review-stories`. A story you finished by hand on its branch goes through the
   gates, the merge and the books with `retry` as well; protected changes belong on the integration branch then, not on the story branch.
-- **Only one driver at a time.** A second one is refused while the first is alive. The story marathon and the adopt marathon refuse
+- **A leftover worktree.** A new run (also `--check` and `--dry-run`) refuses, before the base is verified, a story whose branch is
+  checked out in another worktree – mostly one an earlier run left for a blocked story. The error names the worktree and what frees
+  it: `kataster staffellauf retry ST-NNN`, `answers` or `resume` for that run, else git. `--stories` leaves the story out.
+- **Only one driver at a time.** The claim is `.claude/state/orchestrator/driver.json` (process ID, host, time). A claim of another
+  host – also of this machine under an earlier hostname – counts as alive only while a run of the checkout is `running`; delete the
+  file when no `kataster staffellauf` runs on that machine. A second one is refused while the first is alive. The story marathon and the adopt marathon refuse
   to start while an orchestrator run is `running`, and the other way round.
 
 ### Parallel stories
@@ -1102,7 +1114,7 @@ to `/adopt answers`, which you attend, so a prompt there is fine. Three things t
   its work directory and `slice-doc.ts <slug> --from <file>` writes the text; the `paths:` of the document stay as
   `slice-doc.ts` created them.
 
-In Claude Code's `dontAsk` mode a command with a heredoc is refused, so the skills pass JSON to the scripts as files
+In Claude Code's `dontAsk` mode a command with a heredoc may be refused, so the skills pass JSON to the scripts as files
 under `.kataster/details/`. In OpenCode, `.opencode/opencode.jsonc` ships `"automations": false`: an automation runs
 later, outside the session's permissions – in a test run an agent used `automation.create` to get around its shell
 rules. Set it to `true` if the project wants automations; an upgrade keeps the value. During a run the guard blocks

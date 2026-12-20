@@ -7,6 +7,7 @@
  *                   (and a fresh session)      (same session)
  *   task            yes                        yes                             yes
  *   rules           build.md                   –                               review.md
+ *   commands        yes (if any)               –                               –
  *   context pack    yes                        –                               yes
  *   found by others yes (if any)               –                               yes (if any)
  *   already reported –                         –                               yes (if any)
@@ -26,7 +27,7 @@
 import { readFileSync } from "node:fs";
 import { norm } from "./questions.ts";
 import type { HarnessName, Interaction, ReviewerName, SiblingFinding, WorkOrder } from "./types.ts";
-import type { AnsweredQuestion, Finding, GateResult, ImplementOutput } from "./types.ts";
+import type { AnsweredQuestion, Finding, GateResult, ImplementOutput, ProjectCommands } from "./types.ts";
 
 /** The most files of `touches` a prompt names. */
 export const MAX_FILES = 80;
@@ -43,6 +44,8 @@ export interface PromptFacts extends Brief {
   base: string;
   /** `build.md` or `review.md`. */
   rules: string;
+  /** The project's commands as the worktree has them (`probe.ts commands`) – for a builder. */
+  commands?: ProjectCommands;
   /** The output of `story-context.ts`. */
   contextPack: string;
   /** Files that match `touches` and exist, at most MAX_FILES. */
@@ -114,6 +117,18 @@ export function taskPart(order: WorkOrder["kind"] | ReviewerName | "re-review", 
 }
 
 export const rulesPart = (rules: string): string => section("Rules", rules);
+
+/** The forms in which a builder runs the project's checks; nothing when the profile names none. */
+export function commandsPart(commands: ProjectCommands | undefined): string {
+  const { test, testFile, typecheck, lint } = commands ?? {};
+  const rows: string[] = [];
+  if (test) rows.push(`- All tests: \`${test}\` – the whole suite is the orchestrator's gate, not yours${testFile ? "" : "; give it the files you are working on, the way its tool takes them"}`);
+  if (testFile) rows.push(`- One test file: \`${testFile.includes("{file}") ? testFile : `${testFile} {file}`}\` – \`{file}\` is the path of the test file`);
+  if (typecheck) rows.push(`- Type check: \`${typecheck}\``);
+  if (lint) rows.push(`- Lint: \`${lint}\``);
+  if (!rows.length) return "";
+  return section("Commands", `Run them in exactly these forms, with nothing before or behind them:\n\n${rows.join("\n")}`);
+}
 
 export const contextPart = (pack: string): string => section("Context pack", pack);
 
@@ -314,6 +329,7 @@ export function implementPrompt(order: WorkOrder, facts: Brief & Partial<PromptF
   return joinParts([
     taskPart(order.kind, f),
     rulesPart(f.rules),
+    commandsPart(f.commands),
     contextPart(f.contextPack),
     siblingsPart(f.fromSiblings),
     filesPart(f.touched, f.untested),

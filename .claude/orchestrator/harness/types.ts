@@ -44,8 +44,8 @@ export type StepReply =
 
 export interface PreflightIssue { level: "error" | "warning"; message: string }
 
-/** A story the run may build, with its planned paths – for warnings before the run. */
-export interface PreflightStory { id: string; touches: string[] }
+/** A story the run may build, with its planned paths and its branch – for the checks before the run. */
+export interface PreflightStory { id: string; touches: string[]; branch?: string | null }
 
 export interface HarnessAdapter {
   readonly name: HarnessName;

@@ -9,7 +9,7 @@ import { DEFAULT_ORCHESTRATOR_CONFIG } from "../.claude/orchestrator/config.ts";
 import { git } from "../.claude/orchestrator/git.ts";
 import { newStory } from "../.claude/orchestrator/machine.ts";
 import {
-  chooseDiff, contextPart, detailPart, diffPart, fence, filesPart, implementPrompt, isFullPrompt, loadRules, MAX_DIFF, MAX_FILES,
+  chooseDiff, commandsPart, contextPart, detailPart, diffPart, fence, filesPart, implementPrompt, isFullPrompt, loadRules, MAX_DIFF, MAX_FILES,
   continuePrompt, outputPart, previousPart, retryPrompt, reviewPrompt, statePart, taskPart,
 } from "../.claude/orchestrator/prompts.ts";
 import { IMPLEMENT_SCHEMA, REVIEW_SCHEMA } from "../.claude/orchestrator/schemas.ts";
@@ -244,7 +244,7 @@ const facts = (over = {}) => ({
   diff: { kind: "full", text: "diff --git a/x b/x\n+line" }, ...over,
 });
 const OUT = { harness: "claude", schema: IMPLEMENT_SCHEMA };
-const PARTS = new Set(["Task", "Rules", "Context pack", "Found by other stories of the feature", "Files", "State of the branch", "What the checks found", "Findings to fix", "Merge conflict", "Answers", "Earlier findings", "Changes since your last review", "Output"]);
+const PARTS = new Set(["Task", "Rules", "Commands", "Context pack", "Found by other stories of the feature", "Files", "State of the branch", "What the checks found", "Findings to fix", "Merge conflict", "Answers", "Earlier findings", "Changes since your last review", "Output"]);
 /** The parts of a prompt in order. Headings inside a fence (the story file in the pack) and those of the pack or the rules are not parts. */
 const sections = (prompt) => {
   const out = [];
@@ -266,6 +266,34 @@ test("prompt: build has task, rules, pack, files and output – and no state", (
   assert.match(p, /Build story ST-001 – extract helper/);
   assert.match(p, /- src\/a\.ts\n- src\/b\.ts/);
   assert.match(p, /no test yet[^]*- src\/b\.ts/);
+});
+
+test("prompt: a builder is told the commands that are set, in the form to run them; a reviewer is not", () => {
+  const commands = { test: "npm test", testFile: "npx vitest run {file}", typecheck: "npm run typecheck", lint: "npm run lint" };
+  const p = implementPrompt({ kind: "build" }, facts({ commands }), { ...OUT, full: true });
+  assert.deepEqual(sections(p), ["Task", "Rules", "Commands", "Context pack", "Files", "Output"]);
+  for (const command of Object.values(commands)) assert.ok(p.includes(`\`${command}\``), command);
+  assert.match(commandsPart({ testFile: "npx jest" }), /One test file: `npx jest \{file\}`/, "without a placeholder the file goes behind");
+  assert.doesNotMatch(commandsPart({ test: "npm test" }), /One test file|Type check|Lint/);
+  assert.match(commandsPart({ test: "npm test" }), /give it the files you are working on/);
+  assert.equal(commandsPart({}), "");
+  assert.equal(commandsPart(undefined), "");
+  assert.doesNotMatch(reviewPrompt("code-reviewer", facts({ commands }), { ...OUT, previous: [] }), /^## Commands$/m);
+});
+
+test("build.md: the shell is used in plain forms from the worktree, and files are not written through it", () => {
+  const build = loadRules("build").replace(/\s+/g, " ");
+  for (const rule of [/## Shell/, /no `cd`, no `git -C`/, /One plain command per call/, /`git add -- <files>` and `git commit -m "<message>"`, as written/, /never through the shell: no redirect, no heredoc, no `sed -i`/, /with no pipe behind them/, /A refused command is not wrapped differently/]) assert.match(build, rule);
+});
+
+test("gatherFacts gives a builder the commands of the worktree's profile", () => {
+  const s = setup();
+  const file = join(s.wt, ".claude", "project.json");
+  const profile = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...profile, commands: { test: "npm test", testFile: " npx vitest run {file} ", lint: "", install: "npm ci" } }));
+  const g = gatherFacts({ worktree: s.wt, story: s.story, base: s.state.integrationBranch, rules: "build", diff: false });
+  assert.ok(g.ok, g.detail);
+  assert.deepEqual(g.facts.commands, { test: "npm test", testFile: "npx vitest run {file}" });
 });
 
 test("prompt: resume and answers carry the state of the branch; answers also the decisions", () => {

@@ -63,6 +63,7 @@ import { trackChild } from "../store.ts";
 import { askBlocks, nestedClaude, touchRefused } from "./claude-permission.ts";
 import type { HarnessName } from "../types.ts";
 import { extractJson, parseVersion, REQUIRED_AGENTS } from "./opencode.ts";
+import { retryCommand } from "../../lib/flaky.ts";
 import type { FailureKind, HarnessAdapter, PreflightIssue, PreflightStory, StepReply, StepRequest, StepUsage } from "./types.ts";
 
 /** The Claude Code version below which `preflight` refuses (plan T10). */
@@ -502,6 +503,10 @@ export function createClaudeAdapter(options: ClaudeOptions = {}): HarnessAdapter
         const command = str(commands[key]).trim();
         if (command) needed.push([command, command]);
       }
+      // The form a builder runs one test file in, probed with a file name in its place.
+      const testFile = str(commands.testFile).trim();
+      const oneFile = testFile ? retryCommand("", testFile, "src/example.test.ts") : null;
+      if (oneFile) needed.push([testFile, oneFile.command]);
       const allows = (list: string[], probe: string): boolean => list.some((rule) => matchesRule(rule, probe));
       const missing = needed.filter(([, probe]) => !allows(rules, probe));
       const onlyLocal = missing.filter(([, probe]) => allows(localRules, probe));
