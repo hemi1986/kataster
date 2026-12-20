@@ -184,6 +184,9 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   outcome from the findings, and a verdict can only make it stricter. **E14:** protection is a check afterwards, since hooks in an agent
   file do not run headless: after the builder's step `setAside` and the gate `protected-paths` look at what changed; what a reviewer
   leaves in a tree is stashed (`stashLeftovers`) – the plan says "after every step", the code does not check a review step's paths.
+  **Base branch:** `runBase` (`worktree.ts`) is the one place that says which branch a run is cut from and opens its pull request
+  against – `baseBranch` of the state (`--base`), else `repo.defaultBranch`; `createIntegration`, `isMerged` and the finish read it,
+  and `pushRefusal` refuses both the default and the base branch.
   **Rules for the code:** `machine.ts`, `decide.ts`, `scheduler.ts` and `schemas.ts` import neither `node:fs` nor `node:child_process`
   and read no clock (`now` is an argument); only `machine.ts` changes `StoryRun.phase`; no file or folder of `.claude/orchestrator/`
   is named `state`, `node_modules`, `project.json` or `install.json` (`SKIP` in `src/install.mjs` would not ship it); TypeScript with

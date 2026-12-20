@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **A run on a feature branch.** `kataster staffellauf --base <branch>` (German `--basis`) cuts the run from `origin/<branch>`
+  instead of the default branch and opens its pull request against that branch, so a larger feature can be built in several runs
+  and reach the default branch as one pull request. The run keeps the branch in `run.json` (`baseBranch`): `answers`, `resume` and
+  `retry` go on against it, and the finish never pushes it. `--dry-run` and `--dry-run --markdown` name the base branch, and
+  `--check --base` warns about a branch that is neither local nor on origin yet.
+
+**Upgrade.** Nothing turns red and nothing needs a change. Without `--base` a run is cut from the default branch as before; a
+`run.json` written before has no `baseBranch` and goes on against the default branch.
+
 ## 0.19.0 – 2026-12-19
 
 A minor release: in `kataster staffellauf`, the Claude builder can write product payload under a nested `.claude/`.

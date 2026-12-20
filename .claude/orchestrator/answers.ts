@@ -294,6 +294,8 @@ function newRun(ctx: Applying): Answered {
     profile,
     now: ctx.now(),
     only: resume.map((d) => d.story.id),
+    // The new run goes to where the first one went.
+    ...(run.baseBranch === undefined ? {} : { baseBranch: run.baseBranch }),
     // The limit goes with the stories; what they used up does not – the new run counts from zero.
     overrides: { ...(budgetUsd === null ? {} : { budgetUsd }), ...(ctx.maxStories === undefined ? {} : { maxStories: ctx.maxStories }) },
   });

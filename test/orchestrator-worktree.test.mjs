@@ -242,6 +242,37 @@ test("createIntegration: no default branch is a failure, and `repo.defaultBranch
   assert.equal(defaultBranch({ repo: { defaultBranch: 3 } }), "main");
 });
 
+test("createIntegration: `baseBranch` cuts the run from origin/<base> after a fetch, not from the default branch", () => {
+  const p = project();
+  // The feature branch is on origin only: the fetch of the run brings it.
+  const other = join(p.scratch, "other");
+  run(p.scratch, "clone", "-q", p.origin, other);
+  run(other, "switch", "-q", "-c", "feature/big-thing");
+  write(other, "src/big.ts", "export const big = 1;\n");
+  run(other, "add", "-A");
+  run(other, "commit", "-q", "-m", "feature");
+  run(other, "push", "-q", "origin", "feature/big-thing");
+  const pushed = run(other, "rev-parse", "HEAD");
+
+  const r = integration(p, { baseBranch: "feature/big-thing" });
+  assert.equal(r.base, "origin/feature/big-thing");
+  assert.equal(r.baseBranch, "feature/big-thing");
+  assert.equal(r.baseCommit, pushed);
+  assert.equal(run(r.worktree, "rev-parse", "HEAD"), pushed);
+  assert.equal(integration(p).baseBranch, "main", "without it: the default branch");
+});
+
+test("createIntegration: a `baseBranch` that exists nowhere is a failure that names it", () => {
+  const p = project({ remote: false });
+  const missing = createIntegration({ root: p.dir, config: config(), profile: p.profile, now: NOW, baseBranch: "feature/nope" });
+  assert.equal(missing.ok, false);
+  assert.match(missing.detail, /the base branch 'feature\/nope' does not exist/);
+  run(p.dir, "branch", "feature/local");
+  const r = integration(p, { baseBranch: "feature/local" });
+  assert.equal(r.base, "feature/local");
+  assert.equal(r.baseBranch, "feature/local");
+});
+
 test("runWorktrees: next to the repository, or below `worktree.root`", () => {
   assert.equal(runWorktrees("/work/shop", "2026-12-15", config()), "/work/shop/../.shop-worktrees/2026-12-15".replace("/shop/..", ""));
   assert.equal(runWorktrees("/work/shop", "r", config({ root: "/fast/wt" })), "/fast/wt/r");

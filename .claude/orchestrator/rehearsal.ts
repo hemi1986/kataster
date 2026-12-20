@@ -28,6 +28,8 @@ export interface RehearsalOptions {
   /** `--stories`, or null. */
   only: string[] | null;
   limits: Limits;
+  /** The branch the run would be cut from and open its pull request against; the plan names it when given. */
+  base?: string;
 }
 
 /** The ready stories the run may take: all, or those `--stories` names. */
@@ -133,7 +135,9 @@ const CHECK_BY_READING = [
  */
 export function renderPlan(r: Rehearsal, opts: RehearsalOptions): string[] {
   const { probe, limits } = opts;
-  const out = ["# Run plan", "", "Rehearsal of `kataster staffellauf`. The order holds only if each story ends done.", "", "## Stories in order", ""];
+  const out = ["# Run plan", "", "Rehearsal of `kataster staffellauf`. The order holds only if each story ends done.", ""];
+  if (opts.base !== undefined) out.push(`Base branch: \`${opts.base}\` – the run is cut from it and its pull request targets it.`, "");
+  out.push("## Stories in order", "");
   if (!r.order.length) out.push("None.", "");
   r.order.forEach((e, i) => {
     out.push(`### ${i + 1}. ${e.id} – ${e.title}`, "");
