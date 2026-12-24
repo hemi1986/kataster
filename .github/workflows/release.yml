@@ -47,11 +47,11 @@ jobs:
 
       - run: npm install --prefix .claude --no-audit --no-fund
       - run: npm run typecheck --prefix .claude
-      - run: npm test
 
       # Trusted publishing: the npm CLI detects the OIDC environment and authenticates itself.
       # Provenance is generated automatically for a public package from a public repository.
-      # `prepublishOnly` runs the suite a second time – a red suite cannot be published.
+      # `prepublishOnly` (package.json) runs the suite first – a red suite cannot be published. No step of its own for it:
+      # that would run the 13 minutes twice.
       - run: npm publish
 
       # The GitHub release mirrors the npm version: same tag, notes from the CHANGELOG section extracted above.
