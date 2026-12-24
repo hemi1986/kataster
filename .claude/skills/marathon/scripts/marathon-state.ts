@@ -4,10 +4,11 @@
  * state file is an error and is never overwritten.
  *
  *   start-run [--base <branch>] [--max-stories 6] [--max-failures 3] [--no-gate-foundation]
- *             [--budget-tokens <n>] [--budget-usd <n>] [--max-batch 4]
+ *             [--budget-tokens <n>] [--budget-usd <n>] [--max-batch 4] [--stories ST-001,ST-002 | --feature <slug>]
  *       Starts a run: names it after the day, cuts the integration branch `marathon/<date>` from the base (the
  *       default branch) and writes the state. Refuses while an earlier run is not finished, and while an adopt
- *       marathon is running on this checkout.
+ *       marathon is running on this checkout. With a selection the run builds only those stories; it refuses when one
+ *       of them depends on an unfinished story the run would not build (lib/selection.ts).
  *   claim ST-NNN [--continue]
  *       Takes the planned story for a worker. `--continue` starts a further pass on a story that is claimed already.
  *       Exit 3 = the run has to stop (limit, budget, red verify, foundation gate, nothing planned).
@@ -73,6 +74,7 @@ import { ADOPT_STATE_FILE, emptyLease, leaseOf, readLease, readReport, reportFil
 import { describeLane, storyLane } from "../../../lib/lane.ts";
 import { countTagged, untaggedFindings } from "../../../lib/merge-blockers.ts";
 import { countFixNow, countStillOpen, notedMinors } from "../../../lib/review-findings.ts";
+import { limitWarning, parseStoryIds, type SelectionAsk } from "../../../lib/selection.ts";
 import { storyBranch, workerFacts } from "../../../lib/worker.ts";
 
 const SCRIPT = "node .claude/skills/marathon/scripts/marathon-state.ts";
@@ -91,7 +93,7 @@ function reviewFileMarks(id: string, agent: string): { tagged: number; possible:
   return { tagged: countTagged(text), possible: untaggedFindings(text), fixNow: countFixNow(text), noted: notedMinors(text), stillOpen: countStillOpen(text) };
 }
 const USAGE = `Usage:
-  ${SCRIPT} start-run [--base <branch>] [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>] [--max-batch <n>]
+  ${SCRIPT} start-run [--base <branch>] [--max-stories <n>] [--max-failures <n>] [--no-gate-foundation] [--budget-tokens <n>] [--budget-usd <n>] [--max-batch <n>] [--stories <ids> | --feature <slug>]
   ${SCRIPT} claim ST-NNN [--continue]
   ${SCRIPT} lane ST-NNN [--raise <reason>]
   ${SCRIPT} review ST-NNN <agent> --verdict <verdict> [--blocker <n>] [--major <n>] [--minor <n>] [--question <n>]
@@ -112,6 +114,8 @@ const USAGE = `Usage:
   --budget-usd <n>       cost the run's stories may reach, priced from metrics.prices
   --max-batch <n>        stories one worker builds as a batch – a chain of fast- and light-lane stories that depend
                          on each other (default ${m.DEFAULT_LIMITS.maxBatch}, at most ${e.MAX_BATCH}; 1 turns batches off)
+  --stories <ids>        build only these stories, e.g. ST-001,ST-002; \`resume\` keeps the selection
+  --feature <slug>       build only the stories of this feature that are \`ready\` when the run starts
   --verdict <verdict>    ${REVIEW_VERDICTS.join(" | ")}
   --details <file>       what the orchestrator adds – the worker's decisions and, for escalate and a failed pass,
                          its open questions are read from its kept report(s). JSON for the summary: { "openQuestions": [{ "question": "…", "kind": "domain|product" }],
@@ -143,7 +147,7 @@ const refuse = (message: string): never => {
 
 // Positional words (an outcome, a reviewer) are taken out before the strict parser sees the rest.
 const words: string[] = [];
-const VALUE_OPTIONS = ["--base", "--max-stories", "--max-failures", "--budget-tokens", "--budget-usd", "--verdict", "--blocker", "--major", "--minor", "--question", "--reason", "--details", "--running", "--pr", "--out", "--caller", "--raise", "--max-batch"];
+const VALUE_OPTIONS = ["--base", "--max-stories", "--max-failures", "--budget-tokens", "--budget-usd", "--verdict", "--blocker", "--major", "--minor", "--question", "--reason", "--details", "--running", "--pr", "--out", "--caller", "--raise", "--max-batch", "--stories", "--feature"];
 const argv: string[] = [];
 for (let i = 0; i < rest.length; i += 1) {
   const arg = rest[i];
@@ -297,6 +301,18 @@ const newlySuperseded = (before: Lease | null, after: Lease): Lease["superseded"
 
 const say = (label: string, text: string): void => console.log(`${label.padEnd(12)} ${text}`);
 
+/** `--stories` or `--feature`; null without either. */
+function selectionAsk(): SelectionAsk | null {
+  const raw = args.values.get("--stories");
+  const feature = args.values.get("--feature")?.trim();
+  if (raw === undefined && feature === undefined) return null;
+  if (raw !== undefined && feature !== undefined) usage("--stories and --feature do not go together.");
+  if (feature === "") usage("--feature needs the slug of a feature.");
+  const stories = raw === undefined ? null : parseStoryIds(raw);
+  if (raw !== undefined && !stories) usage("--stories takes story IDs like ST-001,ST-002.");
+  return { stories, feature: feature ?? null };
+}
+
 async function plan(state: e.MarathonState): Promise<{ plan: e.WavePlan; facts: m.StopFacts }> {
   const wave = e.planWave(e.storiesById(), state, 1);
   return { plan: wave, facts: await m.stopFacts(state, wave) };
@@ -316,6 +332,7 @@ try {
   if (command === "start-run") {
     noStory();
     noWords();
+    const ask = selectionAsk();
     const release = m.acquireLock(STATE);
     try {
       const existing = load();
@@ -335,7 +352,10 @@ try {
       const dirty = m.dirtyPaths();
       if (dirty.length) throw new m.MarathonError(`The working tree has uncommitted changes (${dirty.slice(0, 5).join(", ")}${dirty.length > 5 ? ", …" : ""}) – a run starts from a clean tree.`);
       const stories = e.storiesById();
-      const wave = e.planWave(stories, null, 1);
+      const selection = ask ? e.selectFromBacklog(stories, ask) : null;
+      if (selection?.errors.length) throw new m.MarathonError(`The selection cannot be built:\n  - ${selection.errors.join("\n  - ")}\nNo branch was created.`);
+      const only = selection?.ids ?? null;
+      const wave = e.planWave(stories, only ? m.newRun({ run: "-", branch: "-", base, now: iso(), only }) : null, 1);
       if (!wave.wave.length) throw new m.MarathonError(`Nothing to run: ${wave.reason}. No branch was created.`);
 
       const { run, branch } = m.runName(now(), (b) => m.branchExists(b) || b === existing?.integrationBranch || existsSync(m.archiveFile(b.replace(/^marathon\//, ""), STATE)));
@@ -344,6 +364,7 @@ try {
         branch,
         base,
         now: iso(),
+        only,
         limits: {
           maxStories: count("--max-stories", m.DEFAULT_LIMITS.maxStories, 1),
           maxFailures: count("--max-failures", m.DEFAULT_LIMITS.maxFailures, 1),
@@ -370,6 +391,9 @@ try {
         `${l.maxStories} stories, ${l.maxFailures} failures in a row, foundation gate ${l.gateFoundation ? "on" : "off"}, batches ${(l.maxBatch ?? 1) > 1 ? `of up to ${l.maxBatch}` : "off"}` +
           `${l.budgetTokens !== null ? `, ${l.budgetTokens} tokens` : ""}${l.budgetUsd !== null ? `, $${l.budgetUsd.toFixed(2)}` : ""}`,
       );
+      if (state.only) say("STORIES", `only ${state.only.join(", ")}`);
+      const limited = selection ? limitWarning(selection.ready, l.maxStories) : null;
+      for (const warning of [...(selection?.warnings ?? []), ...(limited ? [limited] : [])]) say("WARN", warning);
       say("NEXT", `${d.storyId(wave.wave[0].story)} – ${wave.wave[0].story.meta.title}`);
     } finally {
       release();
@@ -700,6 +724,7 @@ try {
             base: state.base,
             startedAt: state.startedAt,
             limits: state.limits,
+            only: state.only ?? null,
             counts,
             consecutiveFailures: state.consecutiveFailures,
             usage: used ? { tokens: used.tokens, costUsd: used.costUsd, unpriced: used.unpriced } : null,

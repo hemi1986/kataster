@@ -71,7 +71,11 @@ export function rehearsal(): RehearsalProbe {
     hotspots[entry.id] = found && all.length ? hotspotsOf(readFileSync(found.path, "utf8"), all) : [];
     if (found) details[entry.id] = { file: d.rel(found.path), criteria: [...e.scenarioTitles(found), ...e.checklist(found).map((c) => c.text)] };
   }
-  return { entries, status: Object.fromEntries([...stories].map(([id, s]) => [id, String(s.meta.status)])), hotspots, details };
+  const features: RehearsalProbe["features"] = Object.fromEntries([...stories].flatMap(([id, s]) => {
+    const feature = d.featureOf(s.meta);
+    return feature === null ? [] : [[id, feature]];
+  }));
+  return { entries, status: Object.fromEntries([...stories].map(([id, s]) => [id, String(s.meta.status)])), features, hotspots, details };
 }
 
 export function story(id: string): StoryProbe {

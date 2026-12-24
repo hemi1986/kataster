@@ -10,7 +10,7 @@
  * start it and parse its JSON.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { runName } from "../lib/marathon.ts";
 import type { OrchestratorConfig } from "./config.ts";
@@ -139,6 +139,23 @@ export function createIntegration(opts: IntegrationOptions): Outcome<Integration
   const added = git(root, ["worktree", "add", "--no-track", "-b", branch, worktree, base]);
   if (!added.ok) return fail(`git worktree add ${worktree}: ${why(added)}`);
   return { ok: true, run, branch, worktree, base, baseBranch: main, baseCommit: baseCommit.stdout.trim(), warnings };
+}
+
+/**
+ * Takes back what `createIntegration` just made, for a run that does not start: the worktree, its branch and the run's
+ * directory. The branch goes only while it still stands on the base commit, so no commit can be lost.
+ */
+export function dropIntegration(root: string, made: Pick<Integration, "worktree" | "branch" | "baseCommit">): Outcome {
+  const removed = removeWorktree(root, made.worktree);
+  if (!removed.ok) return fail(`the worktree ${made.worktree} is left: ${removed.detail}`);
+  const branch = git(root, ["update-ref", "-d", `refs/heads/${made.branch}`, made.baseCommit]);
+  if (!branch.ok) return fail(`the branch ${made.branch} is left: ${why(branch)}`);
+  try {
+    rmdirSync(dirname(made.worktree));
+  } catch {
+    // Not empty: something else lies there, and it stays.
+  }
+  return { ok: true };
 }
 
 // --------------------------------------------------------------------------

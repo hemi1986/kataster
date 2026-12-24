@@ -49,7 +49,7 @@ test("--stories: only the named stories are played, and a dependency outside the
   const p = probe([entry("ST-001"), entry("ST-002", { openDeps: ["ST-001"] }), entry("ST-003")]);
   const r = play(p, { only: ["ST-002", "ST-003"] });
   assert.deepEqual(ids(r), ["ST-003"]);
-  assert.deepEqual(r.left, [{ id: "ST-002", why: "waits for ST-001 (not in --stories)" }]);
+  assert.deepEqual(r.left, [{ id: "ST-002", why: "waits for ST-001 (not selected)" }]);
 });
 
 test("no ready story: nothing-left with an empty order", () => {
@@ -131,7 +131,7 @@ test("left: a ready story waits for a dependency that is not ready, does not exi
     { id: "ST-002", why: "waits for ST-098 (does not exist)" },
   ]);
   const named = play(p, { only: ["ST-003"] });
-  assert.deepEqual(named.left, [{ id: "ST-003", why: "waits for ST-005 (not in --stories)" }]);
+  assert.deepEqual(named.left, [{ id: "ST-003", why: "waits for ST-005 (not selected)" }]);
 });
 
 test("left: several open dependencies are joined with a comma, in the order the story names them", () => {
@@ -215,7 +215,7 @@ test("the text: the three optional sections appear with their entries and not ot
     "The run would end there: max-stories – the run has started 1 story (limit 1)",
     "Not built by this run:",
     "  ST-002  after the stop",
-    "  ST-007  waits for ST-005 (not in --stories)",
+    "  ST-007  waits for ST-005 (not selected)",
     "Open questions in the model – a builder may not decide them and could stop there:",
     "  ST-001  HS-12: Who may cancel a paid order?",
   ]);

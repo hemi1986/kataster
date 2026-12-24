@@ -139,7 +139,7 @@ Existing `CONTEXT.md` and `docs/` are never touched.
 | `/groom-backlog [scope]` | Periodic challenge: is this backlog still worth building? |
 | `/implement [ST-NNN]` | One story on its branch: domain = test-first, `chore`/`task` = checklist without Gherkin matching; reviewed in the lane its `type` and `risk` give it (fast, light, full); `--prototype` settles an open UI question first; `--worker ST-NNN --base <branch>` is the worker mode an orchestrator starts |
 | `kataster staffellauf` (a terminal command, not a slash command) | **The recommended unattended run.** A program, not a model session, builds the ready stories one after the other or side by side, each in a worktree, runs the gates and the reviews, merges into `staffellauf/<date>` and ends with one pull request; `--check`, `--dry-run`, `status`, `answers`, `resume`, `retry`, `export` – see *Unattended runs* |
-| `/marathon [resume]` | **Experimental.** Unattended run: the main session orchestrates story after story – claim, `story-worker`, reviews, merge into `marathon/<date>`, verify – and ends with one pull request; `--max-stories`, `--max-failures`, `--no-gate-foundation`, `--budget-tokens`, `--budget-usd`, `--max-batch` |
+| `/marathon [resume]` | **Experimental.** Unattended run: the main session orchestrates story after story – claim, `story-worker`, reviews, merge into `marathon/<date>`, verify – and ends with one pull request; `--stories`, `--feature`, `--max-stories`, `--max-failures`, `--no-gate-foundation`, `--budget-tokens`, `--budget-usd`, `--max-batch` |
 | `/improve-codebase-architecture` | Scan for deepening opportunities, present them, grill one |
 | `/retro` | Retrospective on a session, proposing rule changes |
 
@@ -182,6 +182,7 @@ spelled the same in both languages (`--json`, `--repo`, …) are not listed, and
 | `--jira-project` | `--jira-projekt` |
 | `--local-reviews` | `--lokale-reviews` |
 | `--local-metrics` | `--lokale-metriken` |
+| `--feature` | `--merkmal` |
 | `--max-stories` | `--hoechstens` |
 | `--parallel` | `--gleichzeitig` |
 | `--harness` | `--geschirr` |
@@ -676,13 +677,16 @@ story keeps its worktree and branch for you to look at.
    agents, the configuration, permissions, the commands the verify gate needs. An `error` stops the run, a `warning` is worth reading.
 3. **Rehearse.** `kataster staffellauf --dry-run` plays the run with its own decisions: the order the stories would be built in *if each of
    them ends done* (a chain A → B → C is whole, a closing `feature-check` story stands last), where the run would end
-   (`max-stories`, `foundation-gate`, `nothing-left`), which stories it leaves with the reason (`waits for ST-005 (not in --stories)`,
+   (`max-stories`, `foundation-gate`, `nothing-left`), which stories it leaves with the reason (`waits for ST-005 (not selected)`,
    `is draft, not ready`, …) and the open hotspots of the model that the stories on the way name – a builder may not decide those and
    could stop there. It calls no model, creates no branch or worktree and changes no file; exit 0 whatever it shows – a hint, not a gate.
    `--dry-run --markdown > plan.md` prints the same as a document with the file, type, dependencies, `touches`, open questions and
-   criteria of every story and four questions to check by reading; `--markdown` alone is wrong use (exit 2). `--stories`,
+   criteria of every story and four questions to check by reading; `--markdown` alone is wrong use (exit 2). `--stories`, `--feature`,
    `--max-stories` and `--budget-usd` count as in a run (a budget cannot be predicted, so a line says so).
 4. **Start small.** `kataster staffellauf --stories ST-001 --no-push` builds one story and keeps the run local.
+   `--feature <slug>` builds the stories of one feature that are `ready` when the run starts. With either option the run refuses to
+   start, and names the dependency, when a selected story waits for an unfinished one it would not build – judged on the base of the
+   run, not on your checkout (`--check` and `--dry-run` read the checkout and warn). `maxStories` still counts.
    `--dry-run` names the base branch the run would be cut from (*A feature in several runs*).
 5. **Start.** `kataster staffellauf` builds up to `maxStories` (6) stories. Before the first one the integration worktree is set up
    like a story's and `verify.ts` runs there: a red base (or a failing install) ends the run at once – no story, no model call,
@@ -701,8 +705,9 @@ kataster staffellauf --check                # the checks before a run, no model 
 kataster staffellauf --dry-run              # … then the rehearsal
 kataster staffellauf --dry-run --markdown > plan.md
 kataster staffellauf --stories ST-001 --no-push
-kataster staffellauf                        # a run: --stories, --max-stories, --parallel, --harness, --budget-usd, --base, --no-push
+kataster staffellauf                        # a run: --stories, --feature, --max-stories, --parallel, --harness, --budget-usd, --base, --no-push
 kataster staffellauf --base feature/search  # a run cut from feature/search, its pull request goes to feature/search
+kataster staffellauf --base feature/search --feature search   # … and only the stories of the feature `search`
 kataster staffellauf status [--json]
 kataster staffellauf answers [<run>]        # apply your answers and go on (--budget-usd <n>, --max-stories <n>)
 kataster staffellauf resume [<run>]         # go on with a run that was cut off or has stopped (--budget-usd <n>, --max-stories <n>)
@@ -1012,6 +1017,8 @@ the end – and you merge.
 ```
 /marathon                                   # 6 stories, 3 failures in a row, foundation gate on
 /marathon --max-stories 10 --budget-usd 40  # more stories, with a cost budget from the story metrics
+/marathon --stories ST-036,ST-037           # only these stories
+/marathon --feature order-photos            # only the stories of this feature that are ready now
 /marathon resume                            # go on with a run that was cut off – also from the other harness
 ```
 
@@ -1027,6 +1034,9 @@ choice stays with the session you start. `CLAUDE_CODE_EFFORT_LEVEL`, if set, ove
 - **Serial.** One claim, one worker at a time; `marathon-plan.ts` still refuses `--n` > 1 until conflict keys exist.
 - **Setup.** `marathon-state.ts start-run` cuts `marathon/<date>` from the default branch and writes the run's state:
   the limits (stories per run, failures in a row), the foundation gate and an optional token or cost budget.
+- **Selection.** With `--stories` or `--feature` the run builds only those stories, in the usual order, and `resume` keeps the
+  list – also when a story gets stuck. It refuses to start when a selected story depends on an unfinished one it would not build,
+  and names it. The limit of 6 stories still counts: a larger feature needs `--max-stories`.
 - **Per story.** Plan and claim → `story-worker` with `/implement --worker ST-NNN --base marathon/<date>` → the
   report decides: `blocked` and `returned-to-review` are escalated with their reason and the run goes on;
   `ready-for-review` starts the reviewers of the story's lane (`marathon-state.ts lane` names them; none in the
