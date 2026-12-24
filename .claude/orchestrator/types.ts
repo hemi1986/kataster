@@ -204,6 +204,8 @@ export interface RehearsalProbe {
   entries: BacklogEntry[];
   /** Every story ID of the checkout → its status. */
   status: Record<string, string>;
+  /** Every story ID with a feature → its slug, whatever its status (`--feature`). Missing in a checkout from before it. */
+  features?: Record<string, string>;
   /** Per `ready` story the open hotspots that name it, or one of the rules it names (`hotspotsOf`). */
   hotspots: Record<string, { id: string; question: string }[]>;
   /** Per `ready` story: its file (repo-relative) and what it promises – the scenario titles, then the text of every item of the checklist as written (ticked or not, a `(human)` marker stays). */

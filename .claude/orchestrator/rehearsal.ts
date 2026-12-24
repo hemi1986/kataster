@@ -7,6 +7,7 @@
  * `stopReason` says whether it may start – and lets each story end `done`; no limit is rebuilt here. A story that ends
  * otherwise changes what follows, so the order holds only "if each of them ends done". It is a hint, never a gate.
  */
+import { type Selection, type SelectionAsk, selectStories } from "../lib/selection.ts";
 import { stopReason } from "./decide.ts";
 import { newStory } from "./machine.ts";
 import { pickNext } from "./scheduler.ts";
@@ -30,6 +31,18 @@ export interface RehearsalOptions {
   limits: Limits;
   /** The branch the run would be cut from and open its pull request against; the plan names it when given. */
   base?: string;
+}
+
+/** What `--stories` or `--feature` selects in the checkout the probe describes, and whether a run may start with it. */
+export function selectFrom(probe: Pick<RehearsalProbe, "entries" | "status" | "features">, ask: SelectionAsk): Selection {
+  const ready = new Set(probe.entries.map((e) => e.id));
+  return selectStories(
+    [
+      ...probe.entries.map((e) => ({ id: e.id, status: e.status, feature: e.feature, openDeps: e.openDeps })),
+      ...Object.entries(probe.status).filter(([id]) => !ready.has(id)).map(([id, status]) => ({ id, status, feature: probe.features?.[id] ?? null, openDeps: [] })),
+    ],
+    ask,
+  );
 }
 
 /** The ready stories the run may take: all, or those `--stories` names. */
@@ -73,7 +86,7 @@ function leftOver(probe: RehearsalProbe, only: string[] | null, order: BacklogEn
     if (status === undefined) return `${dep} (does not exist)`;
     if (status !== "ready") return `${dep} (${status})`;
     if (probe.entries.find((e) => e.id === dep)?.human.length) return `${dep} (needs a person)`;
-    return only && !only.includes(dep) ? `${dep} (not in --stories)` : dep;
+    return only && !only.includes(dep) ? `${dep} (not selected)` : dep;
   };
   const why = (id: string): string => {
     const status = probe.status[id];

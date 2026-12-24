@@ -212,6 +212,12 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   for the gates (`gates.exclusive`), always in that order, re-reading story, halt and abort after the wait. A usage limit is
   one `UsageGate` for all steps. The story setup is `prepareWorktreeAsync`; the blocking `prepareWorktree` stays for the
   integration worktree, `resume` and `answers`. A halt ends the others' steps, never their calls. Plan: `docs/plans/deterministic-orchestrator.md`, T16.
+- **Selection:** `selectStories` (`lib/selection.ts`, pure) is the one place that turns `--stories` / `--feature` into story IDs and
+  refuses a start: a ready story of the selection with an open dependency that is outside it or not `ready`. A feature becomes a
+  fixed list of its `ready` stories, kept as `only` in `marathon.json` and `run.json`; `planWave` and `planBatch` both read it.
+  `kataster staffellauf` judges it in the integration worktree (`startRun`, `select`), since the checkout can be on another state than
+  the base, and takes the worktree and the branch back (`dropIntegration`); `--check` and `--dry-run` read the checkout and only
+  warn. `answers` passes `only` and is not judged: its stories were started already.
 - **Proposals:** what a builder of `kataster staffellauf` changes that is not its to change – `isProtected` paths and the story files
   of other stories (`isProposed`, `orchestrator/proposals.ts`) – is taken off the branch before the gates: `setAside` runs in
   `verifying` before `runGates`, unless a merge stands open. The order survives a crash – patch (`<run>/proposals/st-nnn-<n>.patch`),

@@ -67,9 +67,9 @@ test("--stories: a named story with the marker is not built; a dependency with i
   assert.deepEqual(named.order.map((e) => e.id), ["ST-006"]);
   assert.equal(why(named, "ST-001"), "needs a person: Check");
   const outside = play(p, { only: ["ST-002", "ST-006"] });
-  assert.equal(why(outside, "ST-002"), "waits for ST-001 (needs a person), ST-005 (needs a person)", "not `(not in --stories)`");
+  assert.equal(why(outside, "ST-002"), "waits for ST-001 (needs a person), ST-005 (needs a person)", "not `(not selected)`");
   const plain = play(probe([entry("ST-001"), entry("ST-002", { openDeps: ["ST-001"] })]), { only: ["ST-002"] });
-  assert.equal(why(plain, "ST-002"), "waits for ST-001 (not in --stories)", "unchanged without the marker");
+  assert.equal(why(plain, "ST-002"), "waits for ST-001 (not selected)", "unchanged without the marker");
 });
 
 test("the text of --dry-run lists the story as not built", () => {

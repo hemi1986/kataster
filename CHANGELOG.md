@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **A run of selected stories or one feature.** `/marathon --stories ST-036,ST-037` and `/marathon --feature <slug>` build only those
+  stories, in the usual order; `resume` keeps the selection, and a stuck story never lets another one in. `kataster staffellauf`
+  has `--feature` too (German `--merkmal`), also with `--base`. A feature stands for its stories that are `ready` when the run
+  starts (#131).
+- **A selection that cannot be built does not start.** When a selected story depends on an unfinished story the run would not build,
+  the run refuses and names it. For `kataster staffellauf --stories` this is new: before, the story waited until the run ended.
+  `--check` and `--dry-run` warn, and the rehearsal says `(not selected)` instead of `(not in --stories)`.
+
 ## 0.20.0 – 2026-12-20
 
 A minor release: `kataster staffellauf` can run on a feature branch, and what a field report of unattended runs found is fixed.

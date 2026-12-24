@@ -113,7 +113,7 @@ export function runName(now: Date, taken: (branch: string) => boolean, prefix = 
   }
 }
 
-export function newRun(opts: { run: string; branch: string; base: string; now: string; limits?: Partial<e.MarathonLimits> }): e.MarathonState {
+export function newRun(opts: { run: string; branch: string; base: string; now: string; limits?: Partial<e.MarathonLimits>; only?: string[] | null }): e.MarathonState {
   return {
     version: 1,
     run: opts.run,
@@ -122,6 +122,7 @@ export function newRun(opts: { run: string; branch: string; base: string; now: s
     status: "running",
     startedAt: opts.now,
     limits: { ...DEFAULT_LIMITS, ...opts.limits },
+    ...(opts.only ? { only: opts.only } : {}),
     consecutiveFailures: 0,
     claims: {},
     results: {},
@@ -914,6 +915,7 @@ export function renderSummary(state: e.MarathonState, titles: Map<string, string
     "",
     `**Why the run ended:** ${state.stop?.reason ?? "it is still running"}`,
     "",
+    ...(state.only ? [`**Selected stories:** ${state.only.join(", ")}`, ""] : []),
   );
 
   const merged = Object.entries(state.results).filter(([, r]) => r.outcome === "merged");

@@ -1,7 +1,7 @@
 /**
  * `kataster staffellauf` (plan 5.10, T08): the command line of the orchestrator.
  *
- *   kataster staffellauf [--stories ST-001,ST-002] [--max-stories n] [--parallel n] [--harness opencode|claude]
+ *   kataster staffellauf [--stories ST-001,ST-002 | --feature <slug>] [--max-stories n] [--parallel n] [--harness opencode|claude]
  *                [--budget-usd n] [--base <branch>] [--no-push]        a new run
  *   kataster staffellauf --check [--base <branch>]            the checks before a run, no model call
  *   kataster staffellauf --dry-run [--stories …] [--max-stories n] [--budget-usd n] [--base <branch>] [--markdown]
@@ -43,6 +43,7 @@ import { dirname, join, resolve } from "node:path";
 import { exportRunSessions, scriptExporter } from "./export.ts";
 import { parseArgs } from "../lib/args.ts";
 import { loadPrices, type PriceTable } from "../lib/metrics.ts";
+import { parseStoryIds, type Selection, type SelectionAsk } from "../lib/selection.ts";
 import { ADOPT_STATE_FILE, runningRun, STATE_FILE } from "../lib/lease.ts";
 import { applyAnswers, runWithOpenQuestions } from "./answers.ts";
 import { loadOrchestratorConfig, type OrchestratorConfig } from "./config.ts";
@@ -54,21 +55,21 @@ import { createOpenCodeAdapter } from "./harness/opencode.ts";
 import type { HarnessAdapter, PreflightIssue, PreflightStory } from "./harness/types.ts";
 import { driverAlive, driverAtWork, endChildren, listRuns, openStore, readDriver, takeDriver, type Store, type TakenDriver } from "./store.ts";
 import { questionsDocPath } from "./questions.ts";
-import { rehearse, renderPlan, renderRehearsal } from "./rehearsal.ts";
+import { rehearse, renderPlan, renderRehearsal, selectFrom } from "./rehearsal.ts";
 import { resumeRun, retryStory, type ResumeOptions, type Resumed } from "./resume.ts";
 import { localTime, priceOfChoice } from "./step.ts";
 import { classifyNote } from "./summary.ts";
-import type { HarnessName, RunState } from "./types.ts";
+import type { HarnessName, RehearsalProbe, RunState } from "./types.ts";
 import { checkedOut, defaultBranch, probeBacklog, probeRehearsal } from "./worktree.ts";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 const MIN_NODE = [22, 18] as const;
 
 const USAGE = `Usage:
-  kataster staffellauf [--stories ST-001,ST-002] [--max-stories <n>] [--parallel <n>] [--harness opencode|claude]
+  kataster staffellauf [--stories ST-001,ST-002 | --feature <slug>] [--max-stories <n>] [--parallel <n>] [--harness opencode|claude]
                [--budget-usd <n>] [--base <branch>] [--no-push]
   kataster staffellauf --check [--base <branch>]
-  kataster staffellauf --dry-run [--stories ST-001,ST-002] [--max-stories <n>] [--budget-usd <n>] [--base <branch>]
+  kataster staffellauf --dry-run [--stories ST-001,ST-002 | --feature <slug>] [--max-stories <n>] [--budget-usd <n>] [--base <branch>]
                [--markdown]
   kataster staffellauf status [--json]
   kataster staffellauf answers [<run>] [--budget-usd <n>] [--max-stories <n>]
@@ -85,7 +86,9 @@ const USAGE = `Usage:
                        that is not found is a warning and has no file. Redaction and checks are those of \`kataster export-run\`
   answers [<run>]      apply what you typed into .kataster/questions-<run>.md (the latest run with open questions
                        without <run>) and go on: a story continues when every question that blocks it is answered
-  --stories <ids>      build only these stories (comma separated)
+  --stories <ids>      build only these stories (comma separated). The run refuses to start when one of them depends on
+                       an unfinished story it would not build; answers, resume and retry keep the selection
+  --feature <slug>     build only the stories of this feature that are \`ready\` when the run starts, with the same check
   --max-stories <n>    stories the run may start (default: orchestrator.limits.maxStories). With answers, resume and
                        retry: the new limit for the whole run that goes on
   --parallel <n>       stories at the same time, 1 to 4 (default: orchestrator.maxParallel, 1)
@@ -469,11 +472,11 @@ const adapterFor = (harness: HarnessName, config: OrchestratorConfig): HarnessAd
 /** The stories of a run that are still to be built. */
 const unfinished = (run: RunState): PreflightStory[] => Object.values(run.stories).filter((s) => s.phase !== "done");
 
-/** The `ready` stories a new run may build, `only` those of `--stories`; none when the backlog cannot be read. */
-function backlogStories(only: string[] | null): PreflightStory[] {
+/** The `ready` stories a new run may build, only those `--stories` or `--feature` selects; none when the backlog cannot be read. */
+function backlogStories(ask: SelectionAsk | null): PreflightStory[] {
   const probed = probeBacklog(ROOT);
   if (!probed.ok) return [];
-  return only ? probed.entries.filter((e) => only.includes(e.id)) : probed.entries;
+  return ask ? probed.entries.filter((e) => (ask.feature !== null ? e.feature === ask.feature : ask.stories?.includes(e.id))) : probed.entries;
 }
 
 // --------------------------------------------------------------------------
@@ -648,7 +651,7 @@ export async function main(argv: string[]): Promise<number> {
   if (word === "export") return exportCommand(rest);
   if (word && word !== "status") usage(`Unknown command: ${word}`);
   const args = parseArgs(
-    { usage: USAGE, flags: ["--check", "--dry-run", "--markdown", "--no-push", "--json"], values: ["--stories", "--max-stories", "--parallel", "--harness", "--budget-usd", "--base"] },
+    { usage: USAGE, flags: ["--check", "--dry-run", "--markdown", "--no-push", "--json"], values: ["--stories", "--feature", "--max-stories", "--parallel", "--harness", "--budget-usd", "--base"] },
     word ? rest : argv,
   );
 
@@ -669,10 +672,12 @@ export async function main(argv: string[]): Promise<number> {
   const budgetUsd = budgetOf(args.values.get("--budget-usd"));
   const harness = args.values.get("--harness");
   if (harness !== undefined && harness !== "opencode" && harness !== "claude") usage(`--harness must be opencode or claude, is '${harness}'.`);
-  const only = args.values.has("--stories")
-    ? (args.values.get("--stories") ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)
-    : null;
-  if (only && (!only.length || only.some((s) => !/^ST-\d+$/.test(s)))) usage("--stories takes story IDs like ST-001,ST-002.");
+  const ids = args.values.has("--stories") ? parseStoryIds(args.values.get("--stories") ?? "") : null;
+  if (args.values.has("--stories") && !ids) usage("--stories takes story IDs like ST-001,ST-002.");
+  const feature = args.values.has("--feature") ? (args.values.get("--feature") ?? "").trim() : null;
+  if (feature === "") usage("--feature needs the slug of a feature.");
+  if (ids && feature !== null) usage("--stories and --feature do not go together.");
+  const ask: SelectionAsk | null = ids || feature !== null ? { stories: ids, feature } : null;
   const baseBranch = baseOf(args.values.get("--base"));
 
   const profile = readProfile(ROOT);
@@ -682,12 +687,22 @@ export async function main(argv: string[]): Promise<number> {
   if (args.flags.has("--no-push")) config.finish.push = false;
   const adapter = adapterFor(config.harness, config);
 
-  const selected = backlogStories(only);
+  const selected = backlogStories(ask);
   const issues = await preflight(ROOT, profile, adapter, loaded.errors, { config, usd: budgetUsd ?? config.limits.budgetUsd }, selected, baseBranch);
   issues.push(...leftoverWorktrees(ROOT, selected));
   const failed = report(issues);
   if (failed) return 1;
+  // A run judges the selection on its base (`startRun`). Here only this checkout can be read, so it is a warning.
+  const judged = (probe: RehearsalProbe): Selection | null => {
+    const selection = ask ? selectFrom(probe, ask) : null;
+    for (const e of selection?.errors ?? []) warn(`warning: a run would refuse to start, judged from this checkout: ${e}`);
+    for (const w of selection?.warnings ?? []) warn(`warning: ${w}`);
+    return selection;
+  };
   if (args.flags.has("--check")) {
+    const probed = ask ? probeRehearsal(ROOT) : null;
+    if (probed?.ok) judged(probed.probe);
+    else if (probed) warn(`warning: the selection was not checked: ${probed.detail}`);
     say("Checks passed – nothing was started. (The base is not verified here: that needs the integration worktree and a verify run; `kataster staffellauf` does it before the first story.)");
     return 0;
   }
@@ -698,6 +713,7 @@ export async function main(argv: string[]): Promise<number> {
       return 1;
     }
     const limits = runLimits(config.limits, { maxStories, budgetUsd });
+    const only = judged(probed.probe)?.ids ?? null;
     const rehearsal = rehearse({ probe: probed.probe, only, limits });
     const base = baseBranch ?? defaultBranch(profile);
     if (args.flags.has("--markdown")) {
@@ -713,7 +729,7 @@ export async function main(argv: string[]): Promise<number> {
 
   // ---- the run ----------------------------------------------------------------
   return asDriver(adapter, async () => {
-    const started = startRun({ root: ROOT, config, profile, now: new Date(), only, ...(baseBranch === undefined ? {} : { baseBranch }), overrides: { maxStories, budgetUsd, parallel } });
+    const started = startRun({ root: ROOT, config, profile, now: new Date(), only: null, select: ask, ...(baseBranch === undefined ? {} : { baseBranch }), overrides: { maxStories, budgetUsd, parallel } });
     if (!started.ok) {
       warn(`error: ${started.detail}`);
       return 1;

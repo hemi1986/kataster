@@ -16,6 +16,7 @@ import { glossaryPaths } from "./config.ts";
 import * as d from "./discovery.ts";
 import { isLane, type Lane, LANES, storyLane } from "./lane.ts";
 import * as research from "./research.ts";
+import { type Selection, type SelectionAsk, selectStories } from "./selection.ts";
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : []);
 
@@ -426,6 +427,8 @@ export interface MarathonState {
   status: "running" | "finished";
   startedAt: string;
   limits: MarathonLimits;
+  /** The stories the run may build (`--stories`, `--feature`; `lib/selection.ts`). Missing: the whole backlog. */
+  only?: string[];
   /** Stories in a row that ended without a merge; a merge resets it. */
   consecutiveFailures: number;
   /** Story ID → open claim. A story leaves `claims` when it is merged, failed, escalated or released. */
@@ -459,6 +462,7 @@ export function marathonStateErrors(raw: unknown): string[] {
   if (!obj(l) || !count(l.maxStories) || !count(l.maxFailures) || typeof l.gateFoundation !== "boolean" || !amount(l.budgetTokens) || !amount(l.budgetUsd)) {
     errs.push("limits needs maxStories, maxFailures, gateFoundation, budgetTokens and budgetUsd (a number > 0 or null)");
   } else if (l.maxBatch !== undefined && (!count(l.maxBatch) || (l.maxBatch as number) < 1)) errs.push("limits.maxBatch must be a whole number ≥ 1");
+  if (raw.only !== undefined && !(Array.isArray(raw.only) && raw.only.length && raw.only.every(str))) errs.push("only must be a list of story IDs");
   if (!obj(raw.claims)) errs.push("claims must be an object (story ID → claim)");
   else {
     for (const [id, c] of Object.entries(raw.claims)) {
@@ -508,6 +512,20 @@ export function readMarathonState(path = MARATHON_STATE_FILE): MarathonState | n
   return raw as MarathonState;
 }
 
+/** The `ready` stories the run may build, in backlog order: all, or those of its selection. */
+const selectedReady = (stories: Map<string, d.Story>, state: MarathonState | null): d.Story[] =>
+  readyInOrder(stories).filter((s) => !state?.only || state.only.includes(d.storyId(s)));
+
+/** `lib/selection.ts` on the story files. */
+export function selectFromBacklog(stories: Map<string, d.Story>, ask: SelectionAsk): Selection {
+  const ready = readyInOrder(stories);
+  const rest = [...stories.values()].filter((s) => s.meta.status !== "ready");
+  return selectStories(
+    [...ready, ...rest].map((s) => ({ id: d.storyId(s), status: String(s.meta.status), feature: d.featureOf(s.meta), openDeps: openDeps(s, stories) })),
+    ask,
+  );
+}
+
 export interface WavePlan {
   /** Up to `slots` stories to start now, in backlog order. */
   wave: { story: d.Story; attempts: number }[];
@@ -528,7 +546,7 @@ export interface WavePlan {
  * The next wave of a marathon run: `ready` stories in backlog order whose `depends_on` are all `done`, that no
  * worker holds, that the run did not escalate and that it has not merged already. A `failed` story may run again;
  * its earlier attempts are carried over. `n` is the number of workers – the wave fills the slots that open claims
- * leave free.
+ * leave free. A run with a selection (`state.only`) plans nothing outside it.
  *
  * Pure: the stories and the state are passed in, nothing is read or written.
  */
@@ -540,7 +558,7 @@ export function planWave(stories: Map<string, d.Story>, state: MarathonState | n
   const escalated = new Set((state?.escalations ?? []).map((e) => e.story));
   const merged = new Set(Object.entries(results).filter(([, r]) => r.outcome === "merged").map(([id]) => id));
 
-  const ready = readyInOrder(stories);
+  const ready = selectedReady(stories, state);
   const blocked: WavePlan["blocked"] = [];
   const candidates: d.Story[] = [];
   for (const s of ready) {
@@ -564,9 +582,9 @@ export function planWave(stories: Map<string, d.Story>, state: MarathonState | n
   if (!wave.length) {
     if (!stories.size) reason = "the backlog is empty";
     else if (!slots && candidates.length) reason = `no free worker – ${claimed.size} open claim(s) for N = ${n}`;
-    else if (!ready.length) reason = "no story is ready";
+    else if (!ready.length) reason = state?.only ? "no selected story is ready any more" : "no story is ready";
     else if (blocked.length) reason = "every startable story waits for dependencies that are not done";
-    else reason = "every ready story is claimed, merged or escalated";
+    else reason = `every ${state?.only ? "selected" : "ready"} story is claimed, merged or escalated`;
   }
   return {
     wave,
@@ -587,7 +605,7 @@ export const MAX_BATCH = 4;
  * The batch a lead story starts: the lead and the `ready` stories that form a chain behind it – every dependency
  * that is not `done` is in the batch already – as long as each of them, the lead included, is in the fast or the
  * light lane. One worker builds them on one branch, in this order. A story in the full lane is never batched, and
- * a batch never takes a story the run holds, merged or escalated. `max` counts the lead.
+ * a batch never takes a story the run holds, merged or escalated, or one outside its selection. `max` counts the lead.
  *
  * Pure: `laneOf` is passed in by tests; the default reads the lane from the story (`lib/lane.ts`).
  */
@@ -606,7 +624,7 @@ export function planBatch(
     ...(state?.escalations ?? []).map((x) => x.story),
     ...Object.entries(state?.results ?? {}).filter(([, r]) => r.outcome === "merged").map(([id]) => id),
   ]);
-  const ready = readyInOrder(stories);
+  const ready = selectedReady(stories, state);
   for (let grown = true; grown && batch.length < max; ) {
     grown = false;
     for (const s of ready) {

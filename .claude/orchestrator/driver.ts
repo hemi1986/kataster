@@ -46,11 +46,13 @@ import type { FlakyEntry } from "../lib/flaky.ts";
 import { loadPrices } from "../lib/metrics.ts";
 import type { HarnessAdapter } from "./harness/types.ts";
 import { defaultSleep, runStep, settle, type StepDone, type UsageGate } from "./step.ts";
+import { limitWarning, type SelectionAsk } from "../lib/selection.ts";
+import { selectFrom } from "./rehearsal.ts";
 import { heldStories, pickNext, pickResumed, touchDeviations } from "./scheduler.ts";
 import type { Store } from "./store.ts";
 import { OUTSIDE_TOUCHES } from "./summary.ts";
 import type { BacklogEntry, CriterionEvidence, GateReport, ImplementOutput, RunState, StepRecord, StopReason, StoryRun } from "./types.ts";
-import { createIntegration, createStoryWorktree, markStarted, type Outcome, prepareWorktree, prepareWorktreeAsync, probeBacklog, removeWorktree } from "./worktree.ts";
+import { createIntegration, createStoryWorktree, dropIntegration, markStarted, type Outcome, prepareWorktree, prepareWorktreeAsync, probeBacklog, probeRehearsal, removeWorktree } from "./worktree.ts";
 import { git, lines } from "./git.ts";
 
 export interface DriverDeps {
@@ -105,6 +107,11 @@ export interface StartOptions {
   profile: Obj;
   now: Date;
   only: string[] | null;
+  /**
+   * `--stories` or `--feature` of a new run, instead of `only`: resolved in the integration worktree, since the user's
+   * checkout can be on another state than the base. A selection that cannot be built starts no run and leaves nothing behind.
+   */
+  select?: SelectionAsk | null;
   /** `--base`: the branch to cut the run from and to open its pull request against; the default branch when not given. */
   baseBranch?: string;
   /** Flags of the command line, over the configuration. */
@@ -125,6 +132,20 @@ export function startRun(opts: StartOptions): Started {
   const prepared = prepareWorktree({ root, worktree: made.worktree, config: { ...config, worktree: { ...config.worktree, setup: [], copy: [] } }, profile });
   if (!prepared.ok) return { ok: false, detail: `integration worktree: ${prepared.detail}` };
   const limits = runLimits(config.limits, opts.overrides);
+  const warnings = [...made.warnings];
+  let only = opts.only;
+  if (opts.select) {
+    const probed = probeRehearsal(made.worktree);
+    const selection = probed.ok ? selectFrom(probed.probe, opts.select) : null;
+    if (!selection || selection.errors.length) {
+      const detail = probed.ok ? `the selection cannot be built from ${made.base}:\n  - ${selection!.errors.join("\n  - ")}` : probed.detail;
+      const dropped = dropIntegration(root, made);
+      return { ok: false, detail: dropped.ok ? detail : `${detail}\n(${dropped.detail})` };
+    }
+    only = selection.ids;
+    const limited = limitWarning(selection.ready, limits.maxStories);
+    warnings.push(...selection.warnings, ...(limited ? [limited] : []));
+  }
   const state: RunState = {
     version: 1,
     run: made.run,
@@ -140,7 +161,7 @@ export function startRun(opts: StartOptions): Started {
     limits,
     status: "running",
     startedAt: opts.now.toISOString(),
-    only: opts.only,
+    only,
     stories: {},
     consecutiveBlocked: 0,
     stop: null,
@@ -148,7 +169,7 @@ export function startRun(opts: StartOptions): Started {
     // Fixed now (configuration and `--no-push`): a `resume` later must not push when the start said not to.
     finish: { push: config.finish.push, pullRequest: config.finish.pullRequest },
   };
-  return { ok: true, state, warnings: made.warnings };
+  return { ok: true, state, warnings };
 }
 
 // --------------------------------------------------------------------------

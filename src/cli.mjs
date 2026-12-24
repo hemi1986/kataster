@@ -27,7 +27,7 @@ Usage:
   kataster export-run --session <id|file> --out <file>
                            Write one agent session (Claude Code or OpenCode) as a redacted JSON file;
                            \`kataster export-run --help\` lists its options
-  kataster staffellauf [--stories ST-001,…] [--base <branch>] [--no-push]
+  kataster staffellauf [--stories ST-001,… | --feature <slug>] [--base <branch>] [--no-push]
                            Build the ready stories without an agent steering: a program starts a headless
                            session per step, checks its JSON, runs the gates and merges (OpenCode or Claude Code);
                            \`kataster staffellauf --check|--dry-run|status\`, \`kataster staffellauf --help\`;

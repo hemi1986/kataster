@@ -40,6 +40,7 @@ export const OPTIONS = {
   "--jira-projekt": "--jira-project",
   "--lokale-reviews": "--local-reviews",
   "--lokale-metriken": "--local-metrics",
+  "--merkmal": "--feature",
   "--hoechstens": "--max-stories",
   "--gleichzeitig": "--parallel",
   "--geschirr": "--harness",
