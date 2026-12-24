@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.21.0 – 2026-12-24
+
+A minor release: an unattended run can be held to selected stories or to one feature.
 
 - **A run of selected stories or one feature.** `/marathon --stories ST-036,ST-037` and `/marathon --feature <slug>` build only those
   stories, in the usual order; `resume` keeps the selection, and a stuck story never lets another one in. `kataster staffellauf`
@@ -9,6 +11,10 @@
 - **A selection that cannot be built does not start.** When a selected story depends on an unfinished story the run would not build,
   the run refuses and names it. For `kataster staffellauf --stories` this is new: before, the story waited until the run ended.
   `--check` and `--dry-run` warn, and the rehearsal says `(not selected)` instead of `(not in --stories)`.
+
+**Upgrade.** Without `--stories` or `--feature` a run is planned as before, and a run started before the upgrade goes on unchanged.
+A script that calls `kataster staffellauf --stories` with a story whose dependency is unfinished and not selected now gets exit 1
+instead of a run that leaves the story: select the dependency too, or leave the story out.
 
 ## 0.20.0 – 2026-12-20
 
