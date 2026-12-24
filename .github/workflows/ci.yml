@@ -12,10 +12,23 @@ jobs:
       # One red part must not hide what the others would have said.
       fail-fast: false
       matrix:
-        node: [22, 24]
         # The suite is processes and CPU time, and Node 22 has no compile cache for TypeScript (test/setup.mjs), so it is
-        # twice as slow there. Three runners each take every third test file.
-        shard: [1, 2, 3]
+        # twice as slow there and gets more runners. Runner `shard` of `of` takes every `of`-th test file. Measured with
+        # three runners each: 12 minutes on Node 22, 5 on Node 24.
+        include:
+          - { node: 22, shard: 1, of: 9 }
+          - { node: 22, shard: 2, of: 9 }
+          - { node: 22, shard: 3, of: 9 }
+          - { node: 22, shard: 4, of: 9 }
+          - { node: 22, shard: 5, of: 9 }
+          - { node: 22, shard: 6, of: 9 }
+          - { node: 22, shard: 7, of: 9 }
+          - { node: 22, shard: 8, of: 9 }
+          - { node: 22, shard: 9, of: 9 }
+          - { node: 24, shard: 1, of: 4 }
+          - { node: 24, shard: 2, of: 4 }
+          - { node: 24, shard: 3, of: 4 }
+          - { node: 24, shard: 4, of: 4 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -25,7 +38,7 @@ jobs:
       - run: npm install --prefix .claude --no-audit --no-fund
       - run: npm run typecheck --prefix .claude
         if: matrix.shard == 1
-      - run: node --import ./test/setup.mjs --test --test-shard=${{ matrix.shard }}/3 test/*.test.mjs
+      - run: node --import ./test/setup.mjs --test --test-shard=${{ matrix.shard }}/${{ matrix.of }} test/*.test.mjs
       - run: npm pack --dry-run
         if: matrix.shard == 1
 
