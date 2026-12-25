@@ -38,12 +38,12 @@ const LOGGED = `${ADR}
 `;
 
 /** Runs the hook for an Edit (or a Write when `content` is given) against `current`. */
-function hook(current, change) {
-  mkdirSync(dirname(adrPath), { recursive: true });
-  writeFileSync(adrPath, current, "utf8");
+function hook(current, change, path = adrPath) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, current, "utf8");
   const input = change.content !== undefined
-    ? { tool_name: "Write", tool_input: { file_path: adrPath, content: change.content } }
-    : { tool_name: "Edit", tool_input: { file_path: adrPath, old_string: change.old, new_string: change.new } };
+    ? { tool_name: "Write", tool_input: { file_path: path, content: change.content } }
+    : { tool_name: "Edit", tool_input: { file_path: path, old_string: change.old, new_string: change.new } };
   const r = spawnSync(process.execPath, [join(dir, ".claude", "hooks", "protect-files.ts")], {
     input: JSON.stringify({ ...input, cwd: dir }),
     encoding: "utf8",
@@ -58,6 +58,13 @@ test("an accepted ADR blocks an unlogged edit and explains both ways", () => {
   assert.equal(r.code, 2);
   assert.match(r.err, /## Editorial changes/);
   assert.match(r.err, /superseded by ADR-NNNN/);
+});
+
+test("the folder of superseded ADRs is no way around the guard", () => {
+  const moved = join(dir, "docs", "adr", "superseded", "0002-use-a-queue.md");
+  const change = { old: "`src/orders/`", new: "`apps/orders/`" };
+  assert.equal(hook(ADR, change, moved).code, 2);
+  assert.equal(hook(ADR.replace("status: accepted", "status: superseded by ADR-0001"), change, moved).code, 0);
 });
 
 test("an editorial edit with a new log entry is allowed", () => {

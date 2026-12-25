@@ -51,6 +51,9 @@ const EVENT_STORMING_MD = join(ROOT, "docs", "domain", "event-storming.md");
 export const STORIES_DIR = join(ROOT, "docs", "stories");
 const STORY_SCHEMA = join(SKILLS, "user-stories", "schema", "story.schema.json");
 export const FEATURES_DIR = join(ROOT, "docs", "features");
+export const ADR_DIR = "docs/adr";
+/** Optional: a project may keep its superseded ADRs here, out of the way of those that bind. */
+export const SUPERSEDED_ADR_DIR = `${ADR_DIR}/superseded`;
 const BACKLOG_MD = join(STORIES_DIR, "BACKLOG.md");
 const DONE_MD = join(STORIES_DIR, "DONE.md");
 const NON_STORY_FILES = new Set(["OPEN_QUESTIONS.md", "README.md", "BACKLOG.md", "DONE.md"]);
@@ -511,6 +514,22 @@ export function storyFiles(): string[] {
     .filter((n) => n.endsWith(".md") && !NON_STORY_FILES.has(n) && !n.startsWith("_"))
     .sort()
     .map((n) => join(STORIES_DIR, n));
+}
+
+const ADR_FILE = /^docs\/adr\/(?:superseded\/)?\d{4}-[^/]*\.md$/;
+
+/** The ADRs among these repository paths, the superseded folder included, in the order of their numbers. */
+export function adrPathsIn(paths: string[]): string[] {
+  const name = (path: string) => basename(path);
+  return paths.filter((path) => ADR_FILE.test(path)).sort((a, b) => (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0));
+}
+
+/** The repository paths of all ADRs of the checkout. */
+export function adrPaths(): string[] {
+  return adrPathsIn(
+    [ADR_DIR, SUPERSEDED_ADR_DIR].flatMap((dir) =>
+      existsSync(join(ROOT, dir)) ? readdirSync(join(ROOT, dir)).map((name) => `${dir}/${name}`) : []),
+  );
 }
 
 /** Parses all story files; files with broken frontmatter end up in `failures`. */

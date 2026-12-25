@@ -13,6 +13,7 @@ holds today. Do it when the user asks for it – never as a side effect of anoth
 | Undecided | `proposed` ADRs, oldest first | Ask the user per ADR: accept, reject or still open. Only the user sets the status. |
 | Changed in place | an accepted ADR with a dated section – the decision moved after it was accepted | Propose one new ADR that states the decision as it holds today (step 3). |
 | Broken replacements | `superseded by` names an ADR that is missing, `proposed` or `rejected` | Show it to the user: the replacement gets decided, or the old ADR binds again. Both are the user's. |
+| Misplaced | an ADR in `docs/adr/superseded/` that is not superseded | Move it back to `docs/adr/`; it may still bind. |
 | Same topic | binding ADRs where one names another often, or whose titles overlap | Candidates, not findings. Read each (`q adr NNNN --full`) and sort the group (step 2). |
 
 ## 2. Sort each group
@@ -41,13 +42,21 @@ replaces; if it is not, leave the ADRs as they are.
 ## 4. After the user accepts
 
 Only then, in each replaced ADR, change `status: accepted` to `status: superseded by ADR-NNNN` – that line and
-nothing else; the `protect-files` hook allows exactly this edit. The old files stay where they are: they are the
-history, and a story that names a superseded ADR still gets its text in the context pack. Citations in stories,
+nothing else; the `protect-files` hook allows exactly this edit. The old files stay: they are the history, and a story that names a superseded ADR still gets its text in the context pack. Citations in stories,
 feature specs and conventions stay as they are.
+
+## 5. Move the superseded ones aside (optional)
+
+When superseded ADRs crowd out those that bind, the user may want them in `docs/adr/superseded/`. The scripts read
+both folders, so `q adr NNNN`, this list and the context pack find a moved ADR as before. Only when the user asks:
+
+- `git mv` each ADR whose status is `superseded by ADR-NNNN`, file name unchanged. No other status moves.
+- Adjust the relative links to and in the moved files. In an accepted ADR that is an editorial fix with its dated line.
+- Commit the move on its own, and run `q adr hygiene` before and after: apart from *Misplaced* it lists the same.
 
 ## Never
 
 - edit the text of an accepted ADR, beyond the status line and an editorial fix
-- delete, move or renumber an ADR
+- delete or renumber an ADR, or move one that is not superseded
 - set `accepted` or `rejected`
 - merge ADRs only because the script grouped them

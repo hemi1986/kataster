@@ -388,6 +388,30 @@ test("q adr hygiene: undecided, changed in place, broken replacements, same topi
   ]);
 });
 
+test("q adr reads superseded ADRs in a folder of their own like the others", () => {
+  const project = repo();
+  const run = (...args) => {
+    const r = q(["adr", ...args], project);
+    assert.equal(r.status, 0, `${r.out}${r.err}`);
+    return r.out;
+  };
+  const adr = (path, title, status) => write(project, `docs/adr/${path}`, `---\nstatus: ${status}\ndate: 2026-01-01\n---\n\n# ${title}\n\n## Decision\n${title}.\n`);
+  adr("0002-log.md", "Use a log", "accepted");
+  adr("superseded/0001-queue.md", "Use a queue", "superseded by ADR-0002");
+  adr("superseded/0003-mail.md", "Send mail", "superseded by ADR-0099");
+
+  assert.match(run("0001"), /Status: superseded by ADR-0002 · `docs\/adr\/superseded\/0001-queue\.md`/);
+  assert.match(run("0002"), /`docs\/adr\/0002-log\.md`/);
+  assert.match(run("list"), /Not listed: 2 superseded/);
+  assert.match(run("list", "--all"), /- 0001 .*\n- 0002 .*\n- 0003 /, "by number, whatever the folder");
+  assert.match(run("hygiene"), /^# ADR hygiene\n\n3 ADRs, 1 bind /);
+  assert.match(run("hygiene"), /## Broken replacements \(1\)\n\n- 0003 Send mail – ADR-0099 does not exist\n/);
+  assert.doesNotMatch(run("hygiene"), /Misplaced/);
+
+  adr("superseded/0004-cache.md", "Use a cache", "accepted");
+  assert.match(run("hygiene"), /## Misplaced \(1\)\n\n.*\n\n- 0004 Use a cache – accepted\n/);
+});
+
 test("q gaps: the generated rows of the context's aggregates, manual rows marked as matched by text", () => {
   const billing = ok(["gaps", "BC-Billing"]);
   assert.match(billing, /\| GAP-AGG-Invoice \|/);
