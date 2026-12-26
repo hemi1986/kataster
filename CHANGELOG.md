@@ -20,6 +20,8 @@
   branch and names those that are over a limit and new, crossed it or grew. It needs a tool that prints the CSV of lizard in
   `commands.functions`; limits in `health`. A hint, not a gate: the code reviewer runs it as evidence for its code smells, and a number
   alone never starts a fix pass.
+- **Files that change together.** `.claude/skills/adopt/scripts/change-pairs.ts` names pairs of source files that git shows changing together,
+  pairs across packages first. The `repo-analyst` of `/adopt` and `/improve-codebase-architecture` use it as a lead to hidden dependencies.
 
 **Upgrade.** `adr.editorialHeading` in `.claude/project.json` has no effect any more and can be deleted, and `doctor` no longer
 checks it. Existing ADRs and comments stay as they are; `q adr hygiene` shows what to tidy.

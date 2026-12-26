@@ -35,6 +35,11 @@ and may give you `docs/architecture/repo-map.md`. Use the map for package bounda
 instead of re-scanning every manifest. If something outside the slice matters, put it under "Out of scope, but
 noticed".
 
+**With the history in your lens**, run `node .claude/skills/adopt/scripts/change-pairs.ts --paths "<directories or globs of
+the slice>"`: source files that git shows changing together. A pair says that two files depend on each other, not why – open
+both before you report it. A pair that crosses a package or leaves the slice hints at a boundary in the wrong place: a file outside the
+slice goes under "Out of scope, but noticed". No pair is no evidence of independence.
+
 ## Rules
 
 1. **Evidence, not opinion.** Every statement carries a path and line (`src/orders/place-order.ts:42`), a test
