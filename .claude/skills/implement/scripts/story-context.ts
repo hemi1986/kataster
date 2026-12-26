@@ -17,8 +17,8 @@
  *
  * Usage: node story-context.ts ST-010 [> file]
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
 import { parseFeature } from "../../../lib/feature-spec.ts";
@@ -203,17 +203,15 @@ const dataModelHits = pack.dataModelBlocks(read(join(d.ROOT, "docs", "architectu
 if (dataModelHits.length) out.push("## Data model (`docs/architecture/data-model.md`)", "", ...dataModelHits.flatMap((block) => [block, ""]));
 
 // ADRs: one line each for those that still bind; the ones the story names in full. Retired ones are not listed.
-const adrDir = join(d.ROOT, "docs", "adr");
-if (existsSync(adrDir)) {
-  const files = readdirSync(adrDir).filter((f) => /^\d{4}-.*\.md$/.test(f)).sort();
+if (existsSync(join(d.ROOT, d.ADR_DIR))) {
+  const adrs = d.adrPaths().map((path) => pack.parseAdr(basename(path), read(join(d.ROOT, path))));
   const mentioned = new Set(
-    files.filter((f) => storyText.includes(f) || new RegExp(`\\bADR[ -]?${pack.adrNumber(f)}\\b`).test(storyText)),
+    adrs
+      .map((a) => a.file)
+      .filter((f) => storyText.includes(f) || new RegExp(`\\bADR[ -]?${pack.adrNumber(f)}\\b`).test(storyText)),
   );
-  const info = (f: string): pack.AdrInfo => pack.parseAdr(f, read(join(adrDir, f)));
-  out.push("## ADRs (`docs/adr/`)", "", ...pack.adrListLines(files.map(info), mentioned), "");
-  for (const f of files.filter((x) => mentioned.has(x))) {
-    out.push(`### ${f}`, "", pack.parseAdr(f, read(join(adrDir, f))).body, "");
-  }
+  out.push("## ADRs (`docs/adr/`)", "", ...pack.adrListLines(adrs, mentioned), "");
+  for (const a of adrs.filter((x) => mentioned.has(x.file))) out.push(`### ${a.file}`, "", a.body, "");
 }
 
 // Open questions

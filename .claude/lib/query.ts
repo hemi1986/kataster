@@ -39,6 +39,8 @@ export interface StoryRow {
 }
 
 export interface AdrDoc extends pack.AdrInfo {
+  /** Repository path: `docs/adr/…`, or `docs/adr/superseded/…`. */
+  path: string;
   /** The `date:` of the frontmatter; empty when there is none. */
   date: string;
   /** The text without the frontmatter and the `# Title` line. */
@@ -356,7 +358,7 @@ export function adr(data: QueryData, number: string, full: boolean): Answer {
   const padded = number.replace(/^ADR[ -]?/i, "").padStart(4, "0");
   const doc = data.adrs.find((a) => pack.adrNumber(a.file) === padded);
   if (!doc) return unknown("ADR", number, data.adrs.map((a) => pack.adrNumber(a.file)), (k) => pack.adrLine(data.adrs.find((a) => pack.adrNumber(a.file) === k) as AdrDoc, false).slice(2));
-  const head = [`# ${pack.adrNumber(doc.file)} ${doc.title}`, "", `Status: ${doc.status || "no status"} · \`docs/adr/${doc.file}\``, ""];
+  const head = [`# ${pack.adrNumber(doc.file)} ${doc.title}`, "", `Status: ${doc.status || "no status"} · \`${doc.path}\``, ""];
   if (full) return { text: [...head, doc.body.trim()].join("\n"), data: doc };
   const decision = pack.headingBlocks(doc.body, (title) => /^decision\b/i.test(title))[0]?.text.split("\n").slice(1).join("\n") ?? "";
   const first = pack.firstSentence(decision, 300);
@@ -474,8 +476,11 @@ export function adrHygiene(data: QueryData): Answer {
       const reason = brokenReason(a, byNumber);
       return reason ? [{ ...adrRef(a), status: a.status, reason }] : [];
     });
+  const misplaced = adrs
+    .filter((a) => a.path.startsWith("docs/adr/superseded/") && !hasStatus(a, "superseded"))
+    .map((a) => ({ ...adrRef(a), status: a.status }));
   const topics = topicGroups(binding);
-  const out = { adrs: adrs.length, binding: binding.length, words, longest, undecided, changed, broken, topics };
+  const out = { adrs: adrs.length, binding: binding.length, words, longest, undecided, changed, broken, misplaced, topics };
   if (!adrs.length) return { text: "# ADR hygiene\n\nNo ADR.", data: out };
 
   const named = longest.map((a) => `${adrName(a)} (${count(a.words)} words)`).join(", ");
@@ -499,11 +504,16 @@ export function adrHygiene(data: QueryData): Answer {
   );
   section(`Broken replacements (${count(broken.length)})`, null, broken.map((a) => `- ${adrName(a)} – ${a.reason}`));
   section(
+    `Misplaced (${count(misplaced.length)})`,
+    "In `docs/adr/superseded/`, but not superseded.",
+    misplaced.map((a) => `- ${adrName(a)} – ${a.status || "no status"}`),
+  );
+  section(
     `Same topic (${count(topics.length)} groups)`,
     "Candidates, not findings – read them before proposing anything.",
     topics.flatMap((t) => [`- ${t.members.map(adrName).join(" · ")}`, ...t.pairs.flatMap(pairLines)]),
   );
-  if (!(undecided.length || changed.length || broken.length || topics.length)) text.push("", "Nothing to tidy.");
+  if (!(undecided.length || changed.length || broken.length || misplaced.length || topics.length)) text.push("", "Nothing to tidy.");
   return { text: text.join("\n"), data: out };
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -310,6 +310,14 @@ test("story-context: the ADR list drops retired ADRs unless the story names them
   const full = out.slice(out.indexOf("## ADRs")); // the ADR text has `## Decision` headings of its own
   assert.match(full, /### 0002-old-queue\.md[\s\S]*We decided 0002\./);
   assert.doesNotMatch(full, /We decided 0001/);
+});
+
+test("story-context: a superseded ADR in its own folder reads like before the move", () => {
+  const dir = fixture();
+  const before = pack(dir);
+  mkdirSync(join(dir, "docs/adr/superseded"));
+  renameSync(join(dir, "docs/adr/0002-old-queue.md"), join(dir, "docs/adr/superseded/0002-old-queue.md"));
+  assert.equal(pack(dir), before);
 });
 
 test("story-context: the data model block of the story's aggregate, in the layout of the template", () => {

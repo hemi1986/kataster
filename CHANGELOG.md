@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Superseded ADRs in a folder of their own.** A project may move its superseded ADRs to `docs/adr/superseded/`. `kataster q adr`,
+  the context pack and the adopt marathon read both folders, and the guard for accepted ADRs covers both. `kataster q adr hygiene`
+  lists an ADR in the folder that is not superseded, and `HYGIENE.md` in the `architect` skill says how to move them (#135). Nothing
+  changes for a project without the folder.
+
 ## 0.21.0 – 2026-12-24
 
 A minor release: an unattended run can be held to selected stories or to one feature.

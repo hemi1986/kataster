@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { basename, dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import {
@@ -1677,17 +1677,12 @@ export function modelAt(revision: string): Obj | null {
   }
 }
 
-const ADR_DIR = "docs/adr/";
-
 /** The ADRs of the checkout, or as committed at `revision`. */
 export function adrsOf(revision?: string): AdrInfo[] {
-  let files: string[];
-  if (revision) files = (gitRaw(d.ROOT, ["ls-tree", "-z", "--name-only", revision, "--", ADR_DIR]) ?? "").split("\0").map((path) => path.slice(ADR_DIR.length));
-  else files = existsSync(join(d.ROOT, ADR_DIR)) ? readdirSync(join(d.ROOT, ADR_DIR)) : [];
-  return files
-    .filter((file) => /^\d{4}-.*\.md$/.test(file))
-    .sort(compare)
-    .map((file) => parseAdr(file, (revision ? fileAt(revision, `${ADR_DIR}${file}`) : fileNow(`${ADR_DIR}${file}`)) ?? ""));
+  const paths = revision
+    ? d.adrPathsIn((gitRaw(d.ROOT, ["ls-tree", "-r", "-z", "--name-only", revision, "--", `${d.ADR_DIR}/`]) ?? "").split("\0"))
+    : d.adrPaths();
+  return paths.map((path) => parseAdr(basename(path), (revision ? fileAt(revision, path) : fileNow(path)) ?? ""));
 }
 
 /**

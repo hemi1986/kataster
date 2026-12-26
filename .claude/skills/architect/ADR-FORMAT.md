@@ -93,7 +93,7 @@ date: YYYY-MM-DD
 
 ## Numbering
 
-Scan `docs/adr/` for the highest existing number and increment by one.
+Scan `docs/adr/`, with `docs/adr/superseded/` when it exists, for the highest existing number and increment by one.
 
 ## When to offer an ADR
 

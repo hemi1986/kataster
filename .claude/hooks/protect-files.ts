@@ -95,7 +95,7 @@ if (/^docs\/domain\/adoption\/questions-[^/]+\.json$/.test(r)) {
 }
 
 // OpenCode's `patch` gives the path only: what it does to an ADR cannot be judged here.
-if (data.tool_name !== "Patch" && /^docs\/adr\/\d{4}-.*\.md$/.test(r) && existsSync(path)) {
+if (data.tool_name !== "Patch" && /^docs\/adr\/(?:superseded\/)?\d{4}-.*\.md$/.test(r) && existsSync(path)) {
   const old = readFileSync(path, "utf8");
   if (!/^status:\s*accepted\s*$/m.test(old)) process.exit(0);
 
