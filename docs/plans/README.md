@@ -4,7 +4,7 @@ The one list across all plans: the open tasks in the order they are built. What 
 nowhere else. The pull request of a task ticks its line here; a new idea becomes a task in a plan first, then a line here.
 
 Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](feature-spec.md) (`F…`) ·
-[feedback from issues](issue-feedback.md) (`I…`, `D…`)
+[feedback from issues](issue-feedback.md) (`I…`, `D…`) · [code health](code-health.md) (`H…`)
 
 - [x] **T09** – reviews as JSON
 - [x] **I1** – the heading of the ADR log in the artifact language (#76). Before F1, because there is no release between F1 and F4
@@ -35,6 +35,12 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **T20** – doctor checks the CI gate; switch and docs for flaky tests
 - [x] **T21** – the metrics report: trend, and the cost on another model (idea 5)
 - [x] **T22** – ADR hygiene: `q adr hygiene` and how to merge or supersede (idea 11)
+- [x] **H1** – does a ranking of files predict fixes? Hardly: no hotspot ranking
+- [x] **H4** – code health of a change: `code-health.ts`
+- [ ] **H5** – the delta in `verify.ts`, the code review and the metrics
+- [ ] **H2** – pairs of files that change together, with what is left of H3
+- [ ] **H0** – propose a complexity rule for the linter when a stack is chosen
+- [ ] **H6** – look again after 10 stories with H5
 
 Done before this list: T01 to T08b.
 
