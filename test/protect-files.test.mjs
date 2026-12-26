@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -146,4 +146,24 @@ test("the OpenCode plugin runs the same hook – also for every file of a `patch
   // An accepted ADR cannot be judged without the old and new text: a patch of one passes, as before.
   writeFileSync(adrPath, ADR, "utf8");
   await before("patch", patch(adrPath));
+});
+
+test("a project opened through a symlink is guarded for files that do not exist yet", () => {
+  const link = join(mkdtempSync(join(tmpdir(), "kataster-link-")), "project");
+  symlinkSync(dir, link, "dir");
+  const run = (name, file_path, ...args) => spawnSync(process.execPath, [join(link, ".claude", "hooks", name), ...args], {
+    input: JSON.stringify({ tool_name: "Write", tool_input: { file_path, content: "{}" }, cwd: link }),
+    encoding: "utf8",
+  }).status;
+
+  for (const path of [".claude/state/marathon-reports/st-900.json", "docs/stories/metrics/ST-900.json"]) {
+    assert.equal(run("protect-files.ts", join(link, path)), 2, path);
+    assert.equal(run("protect-files.ts", path), 2, `${path}, relative`);
+  }
+  assert.equal(run("protect-files.ts", join(link, "src/new/deep/file.ts")), 0);
+
+  assert.equal(run("path-guard.ts", join(link, "docs/reviews/new/ST-900.md"), "docs/reviews/"), 0);
+  assert.equal(run("path-guard.ts", join(link, "src/new/file.ts"), "docs/reviews/"), 2);
+  assert.equal(run("path-guard.ts", join(link, "docs/adr/0900-new.md"), "--deny", "docs/adr/"), 2);
+  assert.equal(run("path-guard.ts", join(dirname(link), "outside.md"), "--deny", "docs/adr/"), 2);
 });
