@@ -22,6 +22,8 @@
   alone never starts a fix pass.
 - **Files that change together.** `.claude/skills/adopt/scripts/change-pairs.ts` names pairs of source files that git shows changing together,
   pairs across packages first. The `repo-analyst` of `/adopt` and `/improve-codebase-architecture` use it as a lead to hidden dependencies.
+- **A complexity limit for new projects.** Once the stack is chosen, `/bootstrap` asks whether the linter should refuse functions above a
+  limit (recommended: 15). The user decides, the foundation story that sets up `lint` carries the number. Existing code gets no such proposal.
 
 **Upgrade.** `adr.editorialHeading` in `.claude/project.json` has no effect any more and can be deleted, and `doctor` no longer
 checks it. Existing ADRs and comments stay as they are; `q adr hygiene` shows what to tidy.

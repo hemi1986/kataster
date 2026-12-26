@@ -62,7 +62,8 @@ Then the architecture, in this order:
    `docs/engineering/conventions.md`.
 2. **Tech stack** – only now, following `.claude/skills/architect/TECH-STACK.md`. One ADR
    (`docs/adr/0001-tech-stack.md`, `status: proposed`), with the driving requirements cited from
-   `docs/product/vision.md` and `docs/domain/events.yaml`. **Only the user sets `accepted`.**
+   `docs/product/vision.md` and `docs/domain/events.yaml`. **Only the user sets `accepted`.** Then ask its question
+   about a complexity limit for the linter.
 3. **Other decisions** – only the ones that pass the architect skill's three criteria. Not every library.
 
 ## Phase 4 – UX yardstick
@@ -82,7 +83,8 @@ and reason. Do not let it become a mood board.
 Write the stories yourself as the spec engineer (the `user-stories` skill is the method), in two parts:
 
 1. **Foundation tech tasks** – what every later story relies on: repository skeleton, the single quality command
-   (`verify`), CI, the test harness and test data approach, auth/roles if the vision needs them, deployment.
+   (`verify`), CI, the linter with the complexity limit if the user chose one, the test harness and test data approach,
+   auth/roles if the vision needs them, deployment.
    Each is a tech task with a checklist and `depends_on`, not a domain story. Keep them minimal: foundation just
    in time, not a platform project.
 2. **The first vertical slice** – the smallest set of stories that delivers one real end-to-end path from the

@@ -177,6 +177,13 @@ test("the copies the tool reads are removed again", () => {
   rmSync(temp, { recursive: true });
 });
 
+test("the complexity limit of a new project goes from the stack decision to the foundation story", () => {
+  const read = (path) => readFileSync(join(root, ".claude/skills", path), "utf8");
+  assert.match(read("architect/TECH-STACK.md"), /## A complexity limit for the linter[\s\S]*The user decides the number[\s\S]*Existing code[\s\S]*Propose none/);
+  assert.equal(read("bootstrap/SKILL.md").match(/complexity limit/g)?.length, 2);
+  assert.match(read("implement/FOUNDATION.md"), /complexity limit goes into the linter only when the story names one/);
+});
+
 test("doctor names a limit that is not valid", () => {
   const dir = mkdtempSync(join(tmpdir(), "kataster-health-doctor-"));
   const cli = (...args) => spawnSync(process.execPath, [join(root, "bin", "kataster.mjs"), ...args], { cwd: dir, encoding: "utf8" });
