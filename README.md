@@ -628,7 +628,9 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
   sees what `verify.ts` itself ran: a test that is flaky only in CI is in the CI log, not in `flaky.jsonl`.
 - **Code health** – `node .claude/skills/implement/scripts/code-health.ts [--base <ref>] [--json]` says what a branch does to the
   functions it touches: which are over a limit now and are new, were not over it before, or grew. Old code that nobody touched
-  is never listed. It is a hint, not a gate, and nothing calls it yet. Kataster has no parser of its own: set `commands.functions`
+  is never listed. It is a hint, not a gate: the `code-reviewer` runs it and judges what
+  it names, and a number alone never starts a fix pass. The builder is not shown it, so nobody splits a function to please a
+  counter. Kataster has no parser of its own: set `commands.functions`
   to a tool that prints the CSV of [lizard](https://github.com/terryyin/lizard) (`"lizard --csv {files}"`, over 30 languages, needs
   Python; install it yourself). It gets copies of the changed files before and after, so it must only read. Limits per function:
   `"health": { "complexity": 15, "lines": 80 }` in `.claude/project.json`. Without the command the script names the files that grew.

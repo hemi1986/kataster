@@ -18,7 +18,8 @@
   `protect-files` let it through, and an agent with a limited write scope could not create a file it is allowed to write.
 - **Code health of a change.** `.claude/skills/implement/scripts/code-health.ts` compares the functions of the changed files with the base
   branch and names those that are over a limit and new, crossed it or grew. It needs a tool that prints the CSV of lizard in
-  `commands.functions`; limits in `health`. A hint, not a gate, and nothing calls it on its own yet.
+  `commands.functions`; limits in `health`. A hint, not a gate: the code reviewer runs it as evidence for its code smells, and a number
+  alone never starts a fix pass.
 
 **Upgrade.** `adr.editorialHeading` in `.claude/project.json` has no effect any more and can be deleted, and `doctor` no longer
 checks it. Existing ADRs and comments stay as they are; `q adr hygiene` shows what to tidy.

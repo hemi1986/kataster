@@ -193,3 +193,12 @@ test("doctor names a limit that is not valid", () => {
   assert.match(doctor({ complexity: "10" }), /health\.complexity "10" is not a whole number/);
   assert.match(doctor([]), /health in \.claude\/project\.json is not an object/);
 });
+
+test("the code reviewer of both harnesses runs it as a hint, and the gate a builder runs does not", () => {
+  const read = (path) => readFileSync(join(root, path), "utf8");
+  const rule = (path) => read(path).split("\n").find((line) => line.includes("code-health.ts"));
+  assert.match(rule(".claude/agents/code-reviewer.md"), /code-health\.ts --base <base>`.*never a finding by itself/);
+  assert.equal(rule(".opencode/agents/code-reviewer.md"), rule(".claude/agents/code-reviewer.md"));
+  for (const path of [".claude/skills/implement/scripts/verify.ts", ".claude/skills/implement/SKILL.md", ".claude/skills/implement/WORKER.md", ".claude/orchestrator/prompts/build.md"])
+    assert.doesNotMatch(read(path), /code-health/, path);
+});
