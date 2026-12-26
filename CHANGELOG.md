@@ -14,6 +14,8 @@
 - **Only what the code does not show is written down.** Docs hold reasons, decisions, domain rules and outside constraints. New and
   changed code has no comments, only links to docs (`// ADR-0007`), domain IDs and what a tool reads. The code reviewer checks it
   (`minor · fix now`); `docs/engineering/conventions.md` can set another rule.
+- **Fix: the hooks guard a project that is opened through a symlink.** A file that did not exist yet counted as outside the project:
+  `protect-files` let it through, and an agent with a limited write scope could not create a file it is allowed to write.
 
 **Upgrade.** `adr.editorialHeading` in `.claude/project.json` has no effect any more and can be deleted, and `doctor` no longer
 checks it. Existing ADRs and comments stay as they are; `q adr hygiene` shows what to tidy.

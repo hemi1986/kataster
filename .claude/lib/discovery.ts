@@ -191,12 +191,13 @@ export function dependenciesOf(story: Story, stories: Map<string, Story>): strin
   return [...new Set([...written, ...derived])].filter((id) => id !== self).sort();
 }
 
-/** Resolves symlinks where possible so paths from hooks and from ROOT compare equal. */
 export function realPath(p: string): string {
+  const path = resolve(p);
   try {
-    return realpathSync(p);
+    return realpathSync(path);
   } catch {
-    return resolve(p);
+    const parent = dirname(path);
+    return parent === path ? path : join(realPath(parent), basename(path));
   }
 }
 
