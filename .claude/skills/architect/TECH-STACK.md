@@ -19,3 +19,19 @@ Decide only once the event storming and a rough domain model exist. Before that,
 - **C – Hybrid**: monolith with a clearly separated domain/API layer now; extract an API or build a native app only when there is concrete need.
 
 Evaluation as a table (criterion × option, with reasoning). The recommendation must follow from the table. Name effort differences explicitly. Uncertainties → propose a spike story.
+
+## A complexity limit for the linter
+
+For a new code base, ask the user this once the stack is chosen: should the linter refuse a function above a complexity limit?
+
+- Look up in the documentation of the chosen linter whether it has such a rule and what it counts. No rule → say so and leave it; no extra tool
+  for this.
+- Recommend yes, with a limit of 15 per function unless the tool's documentation gives a reason for another. It is meant to stop the outliers. A tight
+  limit makes people split functions to please the counter, and the pieces are shallow.
+- Name the price: it is a hard gate, every story is held to it. An exception is a suppression in the code that links to its reason.
+- "No" is a valid answer. The user decides the number.
+
+The answer is no ADR. It becomes a line in the checklist of the foundation story that sets up `lint`; from then on the linter's configuration is
+the one place that holds it.
+
+Existing code is another case: an absolute limit would start with all its old violations. Propose none there.

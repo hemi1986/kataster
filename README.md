@@ -634,6 +634,8 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
   to a tool that prints the CSV of [lizard](https://github.com/terryyin/lizard) (`"lizard --csv {files}"`, over 30 languages, needs
   Python; install it yourself). It gets copies of the changed files before and after, so it must only read. Limits per function:
   `"health": { "complexity": 15, "lines": 80 }` in `.claude/project.json`. Without the command the script names the files that grew.
+  A new project needs less: `/bootstrap` asks once the stack is chosen whether the linter should refuse functions above a complexity limit, and
+  the foundation story sets it up. That one is a hard gate, because `commands.lint` is.
 - **Files that change together** – `node .claude/skills/adopt/scripts/change-pairs.ts [--paths <directories or globs>] [--json]` reads the
   last 365 days of the git history before `HEAD` and names pairs of source files that changed together in at least 5 commits and
   in half of the changes of the rarer file. That shows dependencies no import shows, such as twins in two packages; pairs across the

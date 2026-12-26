@@ -4,6 +4,7 @@ The first stories build what all others rely on, so they also set up the workflo
   `node .claude/skills/implement/scripts/verify.ts`. CI runs the same command.
 - Scripts for `lint` (including module-boundary rules), `typecheck`, `test` and, when there are browser tests,
   `test:e2e`. Record them under `commands` in `.claude/project.json` – verify and the hooks read them there.
+  A complexity limit goes into the linter only when the story names one, with that number.
 - The application's lint and type-check configs exclude `.claude/` and `docs/`; the tooling has its own tsconfig.
 - The hooks use Prettier, ESLint, `tsc` and Vitest when they are installed in the app's `node_modules`. With a
   different toolchain, adapt `.claude/hooks/stop-gate.ts` and `code-check.ts` – they are plain Node.
