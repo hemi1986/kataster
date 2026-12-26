@@ -457,6 +457,7 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
     "expiryMonths": 12,
     "gate": { "risk": ["high"], "labels": ["security", "auth", "payment", "privacy"] }
   },
+  "health": { "complexity": 15, "lines": 80 }, // optional, these are the defaults
   "stories": { "sentencePattern": "\\bEn tant que\\b.+?\\bje veux\\b.+?\\bafin de\\b" }, // optional
   "orchestrator": { "harness": "opencode", "maxParallel": 1 } // optional, names only what differs from the defaults
 }
@@ -625,6 +626,12 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
   and pull request of a run. `"verify": { "retryFlaky": false }` in `.claude/project.json` turns the retry off: the
   step stays red. In `kataster staffellauf` a flaky test then costs a fix round and can block a story. Kataster only
   sees what `verify.ts` itself ran: a test that is flaky only in CI is in the CI log, not in `flaky.jsonl`.
+- **Code health** – `node .claude/skills/implement/scripts/code-health.ts [--base <ref>] [--json]` says what a branch does to the
+  functions it touches: which are over a limit now and are new, were not over it before, or grew. Old code that nobody touched
+  is never listed. It is a hint, not a gate, and nothing calls it yet. Kataster has no parser of its own: set `commands.functions`
+  to a tool that prints the CSV of [lizard](https://github.com/terryyin/lizard) (`"lizard --csv {files}"`, over 30 languages, needs
+  Python; install it yourself). It gets copies of the changed files before and after, so it must only read. Limits per function:
+  `"health": { "complexity": 15, "lines": 80 }` in `.claude/project.json`. Without the command the script names the files that grew.
 - **Review agents** never write code or stories: `code-reviewer` and `acceptance-tester` report findings, the
   acceptance verdict decides whether a full-lane story is `done`. **Triage:** a fix pass is for blockers, majors,
   tagged merge blockers and the minors a reviewer marks `fix now`; every other minor is noted for you and the code

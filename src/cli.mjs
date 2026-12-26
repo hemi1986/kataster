@@ -623,6 +623,21 @@ function doctor(options) {
       : `repo.storyBranch ${JSON.stringify(storyBranch)} is not valid, '{story}' applies – {story} once, otherwise letters, digits and . _ / - (no '..' or '//', no leading '/' or '-', no trailing '/' or '.', no part that starts with '.' or ends with '.lock')`,
   );
 
+  const health = profile?.health;
+  if (health !== undefined) {
+    const isBlock = health !== null && typeof health === "object" && !Array.isArray(health);
+    const bad = isBlock ? ["complexity", "lines"].filter((key) => health[key] !== undefined && !(Number.isInteger(health[key]) && health[key] > 0)) : [];
+    add(
+      "Code health limits",
+      isBlock && !bad.length,
+      !isBlock
+        ? "health in .claude/project.json is not an object – the defaults apply"
+        : bad.length
+          ? `${bad.map((key) => `health.${key} ${JSON.stringify(health[key])}`).join(", ")} is not a whole number above 0 – the default applies`
+          : "valid",
+    );
+  }
+
   const glossary = glossaryFindings(root, profile);
   add(
     "Glossary files",
