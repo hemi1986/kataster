@@ -244,7 +244,8 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   score – why is in `docs/analysis/code-health.md`. The payload has no parser: `commands.functions` prints lizard's CSV, whose exit code
   says nothing (it is not 0 when a function is over lizard's own limits). The tool gets copies with neutral names, so no path of a
   project reaches a shell. `pairFunctions` pairs by name and content, never by line: lizard names no class for TypeScript and
-  Python. `doctor` has a copy of the limit rule in `src/cli.mjs` – change both. Plan: `docs/plans/code-health.md`.
+  Python. `doctor` has a copy of the limit rule in `src/cli.mjs` – change both. Only the code reviewer runs it (both agent files); it is
+  no step of `verify.ts`, because the builder runs that and would split functions to please the counter. Plan: `docs/plans/code-health.md`.
 - **Flaky tests:** `verify.ts` never runs the suite twice. A red test step is retried per failed test file, once,
   each on its own (`lib/flaky.ts`): all green → the step is green, `flaky` in `last-verify.json`, a line per file in
   `docs/stories/metrics/flaky.jsonl` (a metrics path – it never makes a tree dirty) and a section in the metrics

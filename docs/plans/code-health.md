@@ -1,6 +1,6 @@
 # Plan: code health, measured without a model
 
-Status: **accepted by the user on 2026-12-26 with the recommendations of section 8**; H1 and H4 are done, see section 9 · base `main` @ `d6258cf` (after 0.21.0)
+Status: **accepted by the user on 2026-12-26 with the recommendations of section 8**; H1, H4 and H5 are done, see section 9 · base `main` @ `d6258cf` (after 0.21.0)
 
 The question: how can the health of the code in a repository be measured deterministically, and what does Kataster gain from it?
 
@@ -182,7 +182,12 @@ user decides the limit. H4 is for grown repositories, where an absolute limit wo
   the limit before; a function that moved to another changed file is not new; the limits are `health` in `project.json`.
   Tried with lizard 1.26.2 on `saleor`, `nest` and `rubocop`: 5, 2 and 1 findings over 60 commits, and a finding in 1 of 25 single
   commits of `saleor`.
-- **Next:** H5, then H2. H0 is open.
+- **H5 built for the reviewer only.** The code reviewer runs `code-health.ts` as evidence for criterion 7. Two parts of H5 are left out:
+  - *The step in `verify.ts`* contradicts H5 itself: the builder runs `verify.ts` and would see the numbers.
+  - *The record in the story metrics* is not needed for H6: the delta is deterministic, so H6 can compute it later from the merge commits
+    (check one out, `--base HEAD^1`). A record would have to be written in three places (manual, `/marathon`, `kataster staffellauf`).
+    The user confirmed both on 2026-12-26.
+- **Next:** H2, then H0. H6 after 10 stories.
 
 ## Sources
 
