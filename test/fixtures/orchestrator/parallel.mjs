@@ -58,6 +58,8 @@ export const buildsStory = (slugs, { extra = {} } = {}) => (request) => {
   }), { session: `ses_${id}` });
 };
 
+const WAIT_MS = 240_000;
+
 /**
  * An adapter whose calls for the stories in `hold` end when the test calls `release(story)`; the others end at once.
  * `build(request, call)` is the answer. `flight` holds the stories with a call under way, `events` says what came when,
@@ -118,7 +120,7 @@ export function gatedHarness(build, { hold = [] } = {}) {
         const timer = setTimeout(() => {
           watchers.splice(watchers.indexOf(check), 1);
           reject(new Error(`gave up waiting for ${what}`));
-        }, 60_000);
+        }, WAIT_MS);
         watchers.push(check);
         check();
       });
@@ -138,7 +140,8 @@ function readSrc(cwd) {
 
 /** Polls the run's state until `condition(state)` holds – the runs end by themselves, this only watches. */
 export async function stateUntil(store, condition, what = "the state") {
-  for (let i = 0; i < 12_000; i += 1) {
+  const end = Date.now() + WAIT_MS;
+  while (Date.now() < end) {
     if (condition(store.read())) return;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }

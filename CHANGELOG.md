@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.22.0 – 2026-12-26
+
+A minor release: ADRs are living documents, only what the code does not show is written down, and the code reviewer sees what a story does
+to the functions it touches.
 
 - **Superseded ADRs in a folder of their own.** A project may move its superseded ADRs to `docs/adr/superseded/`. `kataster q adr`,
   the context pack and the adopt marathon read both folders. `kataster q adr hygiene`
@@ -27,6 +30,7 @@
 
 **Upgrade.** `adr.editorialHeading` in `.claude/project.json` has no effect any more and can be deleted, and `doctor` no longer
 checks it. Existing ADRs and comments stay as they are; `q adr hygiene` shows what to tidy.
+Code health needs no setup: without `commands.functions` the reviewer only sees which files grew.
 
 ## 0.21.0 – 2026-12-24
 
