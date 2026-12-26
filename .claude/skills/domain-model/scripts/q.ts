@@ -37,7 +37,7 @@ const USAGE = `Usage: node .claude/skills/domain-model/scripts/q.ts <command> [-
   term <word>                           glossary entries whose term contains the word
   adr list [--all]                      one line per ADR; --all includes superseded ones
   adr <NNNN> [--full]                   title, status, first sentence of the decision; --full the whole text
-  adr hygiene                           what to tidy in docs/adr: undecided, changed in place, broken replacements, misplaced, same topic
+  adr hygiene                           what to tidy in docs/adr: undecided, history in the text, broken replacements, replaced, misplaced, same topic
   gaps [BC-x]                           gap register rows of a context
   stories [--status s]... [--feature f] [--context BC-x] [--type t]
                                         one line per story; without a status filter all but done/superseded

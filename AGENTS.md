@@ -33,6 +33,9 @@ Rules:
   hash of the `AGENTS.md` block as last written (`blocks`): an edited block is a conflict, and one without a hash is
   saved to `.kataster/backup/` before it is replaced. `offered` holds the shipped hash a conflict was reported for, so
   the next upgrade says whether the template changed.
+- **Write down only what the code does not show.** New and changed code gets no comments, except a link to the doc that
+  holds the reason and what a tool reads; a script's header may keep its usage. Existing comments go when their code changes,
+  and a reason worth keeping moves into this file or a plan first.
 - Run `npm test` and `npm run typecheck --prefix .claude` before committing.
 
 - **German names:** every command, subcommand and option of the `kataster` CLI has a German name next to its English
@@ -297,6 +300,12 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   no shell for it. `ALLOW` carries `domain-model/scripts/*`; the script must stay read-only (`query.test.mjs`).
   `q adr hygiene` (`adrHygiene`) proposes candidates for tidying the decision log and is never a gate; the thresholds are
   `ADR_TOPIC_MENTIONS` and `ADR_TOPIC_WORDS`, and what becomes of them is in `architect/HYGIENE.md`.
+- **ADRs are living documents:** one decision, one file, edited in place once the user has decided the change; git is the
+  history. No hook guards an accepted ADR. Who works without the user still never changes one: `story-worker` (`path-guard`),
+  the builder (`isProtected`, set aside as a proposal) and the slice drafter (`adrErrors`). The rule is in `architect/ADR-FORMAT.md`.
+- **What is written down:** the rule for target projects – only what the code does not show, no comments in code but links to
+  docs – is in the `engineering-conventions` skill; `build.md`, the code reviewer, the `AGENTS.md` block and
+  `docs/workflow.md` carry its short form. Change them together.
 - **Skill size:** `implement`, `marathon` and `adopt` keep the normal path in `SKILL.md` and a case that not every
   session meets in its own file, named in `SKILL.md` where the case starts (`WORKER.md`, `BATCH.md`, `REVIEW.md`, `FINISH.md`,
   `PROTOTYPE.md`, `SPIKE.md`, `FOUNDATION.md`; `RESUME.md`, `HARNESS.md`, `END.md`, `BATCH.md`; `MARATHON.md`, `RESUME.md`,

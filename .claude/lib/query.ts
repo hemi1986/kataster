@@ -391,10 +391,11 @@ const adrRef = (a: AdrDoc) => ({ number: pack.adrNumber(a.file), title: a.title 
 const adrName = (a: { number: string; title: string }): string => `${a.number} ${a.title}`;
 const count = (n: number): string => n.toLocaleString("en-US");
 
-/** The headings of level 2 to 4 that carry a date: a section added after the decision was made. */
-const datedHeadings = (body: string): string[] =>
+const inSupersededFolder = (a: AdrDoc): boolean => a.path.startsWith("docs/adr/superseded/");
+
+const historyHeadings = (body: string): string[] =>
   pack
-    .headingBlocks(body, (title) => /\d{4}-\d{2}-\d{2}/.test(title))
+    .headingBlocks(body, (title) => /\d{4}-\d{2}-\d{2}|^editorial changes$/i.test(title.trim()))
     .map((b) => b.text.split("\n")[0].replace(/^#+\s+/, "").trim());
 
 /** Why the replacement a `superseded` ADR names does not hold, or null. A superseded target is a chain and fine. */
@@ -469,18 +470,21 @@ export function adrHygiene(data: QueryData): Answer {
     .filter((a) => hasStatus(a, "proposed"))
     .sort((a, b) => ((a.date || "~") < (b.date || "~") ? -1 : (a.date || "~") > (b.date || "~") ? 1 : 0))
     .map((a) => ({ ...adrRef(a), date: a.date }));
-  const changed = binding.map((a) => ({ ...adrRef(a), headings: datedHeadings(a.body) })).filter((a) => a.headings.length);
+  const changed = binding.map((a) => ({ ...adrRef(a), headings: historyHeadings(a.body) })).filter((a) => a.headings.length);
   const broken = adrs
     .filter((a) => hasStatus(a, "superseded"))
     .flatMap((a) => {
       const reason = brokenReason(a, byNumber);
       return reason ? [{ ...adrRef(a), status: a.status, reason }] : [];
     });
+  const replaced = adrs
+    .filter((a) => !inSupersededFolder(a) && ((hasStatus(a, "superseded") && !brokenReason(a, byNumber)) || hasStatus(a, "deprecated")))
+    .map((a) => ({ ...adrRef(a), status: a.status }));
   const misplaced = adrs
-    .filter((a) => a.path.startsWith("docs/adr/superseded/") && !hasStatus(a, "superseded"))
+    .filter((a) => inSupersededFolder(a) && !hasStatus(a, "superseded"))
     .map((a) => ({ ...adrRef(a), status: a.status }));
   const topics = topicGroups(binding);
-  const out = { adrs: adrs.length, binding: binding.length, words, longest, undecided, changed, broken, misplaced, topics };
+  const out = { adrs: adrs.length, binding: binding.length, words, longest, undecided, changed, broken, replaced, misplaced, topics };
   if (!adrs.length) return { text: "# ADR hygiene\n\nNo ADR.", data: out };
 
   const named = longest.map((a) => `${adrName(a)} (${count(a.words)} words)`).join(", ");
@@ -498,11 +502,16 @@ export function adrHygiene(data: QueryData): Answer {
     undecided.map((a) => `- ${adrName(a)} – ${a.date ? `since ${a.date}` : "no date"}`),
   );
   section(
-    `Changed in place (${count(changed.length)})`,
-    "An accepted ADR with a dated section. A changed decision is a new ADR.",
+    `History in the text (${count(changed.length)})`,
+    "An ADR says what holds today. Fold the note into the text – git keeps the history.",
     changed.map((a) => `- ${adrName(a)} – ${a.headings.map((h) => `"${h}"`).join(", ")}`),
   );
   section(`Broken replacements (${count(broken.length)})`, null, broken.map((a) => `- ${adrName(a)} – ${a.reason}`));
+  section(
+    `Replaced (${count(replaced.length)})`,
+    "These bind nobody. Point the links at the ADR that holds, then delete the file.",
+    replaced.map((a) => `- ${adrName(a)} – ${a.status}`),
+  );
   section(
     `Misplaced (${count(misplaced.length)})`,
     "In `docs/adr/superseded/`, but not superseded.",
@@ -513,7 +522,7 @@ export function adrHygiene(data: QueryData): Answer {
     "Candidates, not findings – read them before proposing anything.",
     topics.flatMap((t) => [`- ${t.members.map(adrName).join(" · ")}`, ...t.pairs.flatMap(pairLines)]),
   );
-  if (!(undecided.length || changed.length || broken.length || misplaced.length || topics.length)) text.push("", "Nothing to tidy.");
+  if (!(undecided.length || changed.length || broken.length || replaced.length || misplaced.length || topics.length)) text.push("", "Nothing to tidy.");
   return { text: text.join("\n"), data: out };
 }
 

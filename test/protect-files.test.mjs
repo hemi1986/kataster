@@ -32,18 +32,13 @@ date: 2026-11-01
 
 Orders are stored as events in \`src/orders/\`, because the audit needs the history.
 `;
-const LOGGED = `${ADR}
-## Editorial changes
-- 2026-11-10: fixed a typo
-`;
-
 /** Runs the hook for an Edit (or a Write when `content` is given) against `current`. */
-function hook(current, change, path = adrPath) {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, current, "utf8");
+function hook(current, change) {
+  mkdirSync(dirname(adrPath), { recursive: true });
+  writeFileSync(adrPath, current, "utf8");
   const input = change.content !== undefined
-    ? { tool_name: "Write", tool_input: { file_path: path, content: change.content } }
-    : { tool_name: "Edit", tool_input: { file_path: path, old_string: change.old, new_string: change.new } };
+    ? { tool_name: "Write", tool_input: { file_path: adrPath, content: change.content } }
+    : { tool_name: "Edit", tool_input: { file_path: adrPath, old_string: change.old, new_string: change.new } };
   const r = spawnSync(process.execPath, [join(dir, ".claude", "hooks", "protect-files.ts")], {
     input: JSON.stringify({ ...input, cwd: dir }),
     encoding: "utf8",
@@ -51,108 +46,12 @@ function hook(current, change, path = adrPath) {
   return { code: r.status, err: r.stderr };
 }
 
-const fixPath = (text) => text.replace("`src/orders/`", "`apps/orders/`");
-
-test("an accepted ADR blocks an unlogged edit and explains both ways", () => {
-  const r = hook(ADR, { old: "`src/orders/`", new: "`apps/orders/`" });
-  assert.equal(r.code, 2);
-  assert.match(r.err, /## Editorial changes/);
-  assert.match(r.err, /superseded by ADR-NNNN/);
-});
-
-test("the folder of superseded ADRs is no way around the guard", () => {
-  const moved = join(dir, "docs", "adr", "superseded", "0002-use-a-queue.md");
-  const change = { old: "`src/orders/`", new: "`apps/orders/`" };
-  assert.equal(hook(ADR, change, moved).code, 2);
-  assert.equal(hook(ADR.replace("status: accepted", "status: superseded by ADR-0001"), change, moved).code, 0);
-});
-
-test("an editorial edit with a new log entry is allowed", () => {
-  const next = `${fixPath(ADR)}\n## Editorial changes\n- 2026-11-22: path after the move\n`;
-  assert.equal(hook(ADR, { content: next }).code, 0);
-  const appended = `${fixPath(LOGGED)}- 2026-11-22: path after the move\n`;
-  assert.equal(hook(LOGGED, { content: appended }).code, 0);
-});
-
-test("the log cannot be rewritten and the ADR must stay accepted", () => {
-  // An old entry is replaced instead of a new one added.
-  assert.equal(hook(LOGGED, { old: "- 2026-11-10: fixed a typo", new: "- 2026-11-22: changed the decision" }).code, 2);
-  // A logged edit that also changes the status.
-  const reopened = `${fixPath(LOGGED).replace("status: accepted", "status: proposed")}- 2026-11-22: reopened\n`;
-  assert.equal(hook(LOGGED, { content: reopened }).code, 2);
-  // An entry without a date does not count.
-  assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## Editorial changes\n- path after the move\n` }).code, 2);
-});
-
-/** Runs `body` with `adr.editorialHeading` set to `value` (any JSON value) in the profile, then restores the profile. */
-function withHeading(value, body) {
-  const file = join(dir, ".claude", "project.json");
-  const before = readFileSync(file, "utf8");
-  const profile = JSON.parse(before);
-  profile.adr = { editorialHeading: value };
-  writeFileSync(file, JSON.stringify(profile), "utf8");
-  try {
-    body();
-  } finally {
-    writeFileSync(file, before, "utf8");
+test("an ADR can be edited in place, whatever its status", () => {
+  for (const status of ["accepted", "proposed", "superseded by ADR-0002"]) {
+    const current = ADR.replace("status: accepted", `status: ${status}`);
+    assert.equal(hook(current, { old: "because the audit needs the history", new: "because support replays them" }).code, 0, status);
+    assert.equal(hook(current, { content: ADR.replace("Use events", "Use a table") }).code, 0, status);
   }
-}
-
-const GERMAN = "Redaktionelle Änderungen";
-const LOGGED_DE = `${ADR}\n## ${GERMAN}\n- 2026-11-10: Tippfehler korrigiert\n`;
-
-test("a configured heading holds the log; the English one stays valid", () => {
-  withHeading(GERMAN, () => {
-    // A new entry under the configured heading, and under the English one.
-    assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## ${GERMAN}\n- 2026-11-22: Pfad nach dem Umzug\n` }).code, 0);
-    assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## Editorial changes\n- 2026-11-22: path after the move\n` }).code, 0);
-    assert.equal(hook(LOGGED_DE, { content: `${fixPath(LOGGED_DE)}- 2026-11-22: Pfad nach dem Umzug\n` }).code, 0);
-    // Case and spaces around the heading do not matter.
-    assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n##   ${GERMAN.toUpperCase()}  \n- 2026-11-22: Pfad\n` }).code, 0);
-    // An unlogged edit is blocked and the message names the configured heading only.
-    const r = hook(ADR, { old: "`src/orders/`", new: "`apps/orders/`" });
-    assert.equal(r.code, 2);
-    assert.match(r.err, new RegExp(`## ${GERMAN}`));
-    assert.doesNotMatch(r.err, /Editorial changes/);
-  });
-});
-
-test("an English log keeps its entries when the heading is set later", () => {
-  withHeading(GERMAN, () => {
-    // A second section with the configured heading and a new entry.
-    const second = `${fixPath(LOGGED)}\n## ${GERMAN}\n- 2026-11-22: Pfad nach dem Umzug\n`;
-    assert.equal(hook(LOGGED, { content: second }).code, 0);
-    // The same edit without the old entry is blocked.
-    const dropped = `${fixPath(ADR)}\n## ${GERMAN}\n- 2026-11-22: Pfad nach dem Umzug\n`;
-    assert.equal(hook(LOGGED, { content: dropped }).code, 2);
-    // Renaming the heading of the log: with a new entry it is allowed, without one it is blocked.
-    const renamed = LOGGED.replace("## Editorial changes", `## ${GERMAN}`);
-    assert.equal(hook(LOGGED, { content: `${renamed}- 2026-11-22: umbenannt\n` }).code, 0);
-    assert.equal(hook(LOGGED, { content: renamed }).code, 2);
-  });
-});
-
-test("a heading with pattern characters works, an invalid one counts as not set", () => {
-  withHeading("Änderungen (redaktionell)", () => {
-    assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## Änderungen (redaktionell)\n- 2026-11-22: Pfad\n` }).code, 0);
-  });
-  for (const invalid of ["", "   ", "## X", "a\nb", 3, null, ["x"]]) {
-    withHeading(invalid, () => {
-      assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## Editorial changes\n- 2026-11-22: path\n` }).code, 0, JSON.stringify(invalid));
-      assert.equal(hook(ADR, { content: `${fixPath(ADR)}\n## X\n- 2026-11-22: path\n` }).code, 2, JSON.stringify(invalid));
-      assert.match(hook(ADR, { old: "`src/orders/`", new: "`apps/orders/`" }).err, /## Editorial changes/);
-    });
-  }
-});
-
-test("superseding stays allowed, but only as a pure status change", () => {
-  assert.equal(hook(ADR, { old: "status: accepted", new: "status: superseded by ADR-0002" }).code, 0);
-  assert.equal(hook(ADR, { content: fixPath(ADR).replace("status: accepted", "status: superseded by ADR-0002") }).code, 2);
-});
-
-test("a proposed ADR can be edited freely", () => {
-  const proposed = ADR.replace("status: accepted", "status: proposed");
-  assert.equal(hook(proposed, { old: "`src/orders/`", new: "`apps/orders/`" }).code, 0);
 });
 
 test("the files of an adopt marathon are written by its scripts, never by hand", () => {

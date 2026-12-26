@@ -36,7 +36,7 @@ Once code exists and contexts live in separate modules, context-specific decisio
 
 ### Challenge against existing decisions
 
-When a proposal conflicts with an accepted ADR, call it out immediately: "ADR 0002 says reports work offline, but this assumes a live connection. Do we supersede 0002?" An accepted decision is never changed in place; it is superseded by a new ADR. Only editorial fixes with an entry in the log of editorial changes are allowed (`ADR-FORMAT.md`).
+When a proposal conflicts with an accepted ADR, call it out immediately: "ADR 0002 says reports work offline, but this assumes a live connection. Do we change 0002?" Once the user has decided, edit that ADR in place – no second file, no change log (*Changing an ADR* in `ADR-FORMAT.md`). Without their decision an accepted ADR stays as it is.
 
 ### Trace every decision back to a requirement
 
@@ -70,7 +70,7 @@ Only offer to create an ADR when all three are true:
 2. **Surprising without context**: a future reader will wonder "why did they do it this way?"
 3. **The result of a real trade-off**: there were genuine alternatives and you picked one for specific reasons
 
-If any of the three is missing, skip the ADR. Use the format in [ADR-FORMAT.md](./ADR-FORMAT.md). New ADRs always start as `proposed`; **only the user sets `accepted`**.
+If any of the three is missing, skip the ADR. A new answer to a question an ADR already covers changes that ADR. Use the format in [ADR-FORMAT.md](./ADR-FORMAT.md). New ADRs always start as `proposed`; **only the user sets `accepted`**.
 
 ### Keep the decision log readable
 

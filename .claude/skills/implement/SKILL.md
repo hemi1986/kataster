@@ -201,6 +201,5 @@ assumes:
    discovery in the main session: revise the story, run the spec linter, and let the user approve it again
    (`/review-stories`). Work already done on the branch stays.
 3. New domain term → `CONTEXT.md` (domain-model skill). Architecture deviation → a `proposed` ADR (architect skill).
-   An accepted ADR's decision is never changed in place; the hooks block it (editorial fixes need an
-   `## Editorial changes` entry).
+   A decision an accepted ADR holds changes in that ADR, once the user has decided it.
 4. A `done` story is never reopened – a change to finished behaviour is a new story.

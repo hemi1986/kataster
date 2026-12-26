@@ -35,7 +35,7 @@ judgement comes next. List the stories with `node .claude/skills/domain-model/sc
 ## 2. What changed since the backlog was written
 
 Before asking anyone else: build the list of changes the backlog may not have caught up with. `git log --oneline`
-since the last grooming review in `docs/reviews/`, the stories that went `done`, new and superseded ADRs, answered
+since the last grooming review in `docs/reviews/`, the stories that went `done`, new and changed ADRs, answered
 rows in `OPEN_QUESTIONS.md`, and the "revisit when …" lines parked in `docs/reviews/ST-NNN-code-review.md`. Hand
 this list to the subagents – they cannot see it, and without it they re-read the same stories that were already
 reviewed once.

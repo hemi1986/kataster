@@ -48,7 +48,8 @@ You have NO context from the main conversation – the task gives you the story 
 5. **Test quality** (tdd skill) – tests sit at the agreed seams and go through public interfaces; flag implementation-coupled tests (mocked internal collaborators, database queried to verify a command), tautological assertions (expected value computed like the code does), and scenarios whose test does not actually check the scenario's "Then".
 6. **Design** (codebase-design skill) – shallow modules, pass-throughs, seams with one adapter, leaking modules. Name the deepening; don't design it.
 7. **Code smells** – judgement calls, a documented convention always wins: Mysterious Name, Duplicated Code, Feature Envy, Data Clumps, Primitive Obsession (e.g. a domain identifier as a bare string), Repeated Switches, Shotgun Surgery, Divergent Change, Speculative Generality (anything the story doesn't ask for), Message Chains, Middle Man, Refused Bequest.
-8. **Scope** – behaviour the story doesn't ask for, or listed under "Out of Scope".
+8. **Comments** – new or changed code carries no comment except a link to a doc, a domain ID or what a tool reads (a rule in the project's conventions wins). All of them together are one finding, `minor · fix now`; a link to an ADR or doc that does not exist belongs in it.
+9. **Scope** – behaviour the story doesn't ask for, or listed under "Out of Scope".
 
 Skip anything the linters and type checker already enforce.
 

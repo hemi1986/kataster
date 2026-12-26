@@ -88,8 +88,8 @@ is what to read when you are unsure where something belongs.
   headings as you fill them. Keep in English what scripts read:
   - frontmatter keys and values (`status: accepted`, `type: domain`, `priority: must`),
   - story headings `## Story`, `## Acceptance Criteria`, `## Task`, `## Question`; research headings `## Question`,
-    `## Findings`, `## Conflicts, caveats and gaps`, `## Open questions for the grilling`; the ADR heading
-    `## Editorial changes`; the feature spec headings `## Goal`, `## Out of scope`, `## Interactions`,
+    `## Findings`, `## Conflicts, caveats and gaps`, `## Open questions for the grilling`; the feature spec headings
+    `## Goal`, `## Out of scope`, `## Interactions`,
   - the `CONTEXT.md` markers `**Term**:`, `_Avoid_:`, `_UI (<lang>)_`, and `[OPEN]`,
   - Gherkin keywords (`Scenario`, `Given`, `When`, `Then`) and IDs.
   The story sentence follows the artifact language (`Als <Rolle> möchte ich …` for `de`).
@@ -100,8 +100,10 @@ is what to read when you are unsure where something belongs.
 - **`events.yaml` and stories are validated by a hook after every write**, including status changes. Fix errors
   immediately; never work around them.
 - **Tech stack only after event storming and domain model**, via ADR. New ADRs are `proposed`; only the user sets
-  `accepted`. An accepted decision is only superseded, never changed in place; editorial fixes are logged under
-  `## Editorial changes` (a hook enforces both).
+  `accepted`. An ADR says what holds today: once the user has decided a change, it is edited in place – no second file, no
+  change log.
+- **Only what the code does not show is written down.** Docs hold reasons, decisions, domain rules and outside constraints.
+  Code has no comments, only links to the doc that holds the reason (`// ADR-0007`), domain IDs and what a tool reads.
 - **The backlog is local by default.** `docs/stories/` is the backlog and no issue tracker is required. With
   `backlog.provider` = `jira` or `github` in `.claude/project.json`, the tracker is the source of truth and
   `docs/stories/` is its local mirror; sync through `/backlog` and never edit `BACKLOG.md` or `DONE.md` by hand. Reviews and
