@@ -16,6 +16,9 @@
   (`minor · fix now`); `docs/engineering/conventions.md` can set another rule.
 - **Fix: the hooks guard a project that is opened through a symlink.** A file that did not exist yet counted as outside the project:
   `protect-files` let it through, and an agent with a limited write scope could not create a file it is allowed to write.
+- **Code health of a change.** `.claude/skills/implement/scripts/code-health.ts` compares the functions of the changed files with the base
+  branch and names those that are over a limit and new, crossed it or grew. It needs a tool that prints the CSV of lizard in
+  `commands.functions`; limits in `health`. A hint, not a gate, and nothing calls it on its own yet.
 
 **Upgrade.** `adr.editorialHeading` in `.claude/project.json` has no effect any more and can be deleted, and `doctor` no longer
 checks it. Existing ADRs and comments stay as they are; `q adr hygiene` shows what to tidy.
