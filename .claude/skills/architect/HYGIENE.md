@@ -12,7 +12,8 @@ few ADRs, each saying what holds today. Do it when the user asks for it – neve
 | Undecided | `proposed` ADRs, oldest first | Ask the user per ADR: accept, reject or still open. Only the user sets the status. |
 | History in the text | an accepted ADR with a dated section or a change log | Rewrite it so that it states the decision as it holds today, and drop the section. |
 | Broken replacements | `superseded by` names an ADR that is missing, `proposed` or `rejected` | Show it to the user: the replacement gets decided, or the old ADR binds again. Both are the user's. |
-| Replaced | `superseded` or `deprecated` ADRs | Move the links, delete the file (step 4). |
+| Replaced | `superseded` or `deprecated` ADRs still in `docs/adr/` | Move the links, delete the file (step 4); a project that keeps them moves them aside (step 5). |
+| Misplaced | an ADR in `docs/adr/superseded/` that is not superseded | Move it back to `docs/adr/`; it may still bind. |
 | Same topic | binding ADRs where one names another often, or whose titles overlap | Candidates, not findings. Read each (`q adr NNNN --full`) and sort the group (step 2). |
 
 ## 2. Sort each group
@@ -43,10 +44,21 @@ For each ADR that goes: `git grep -nE "ADR[- ]?NNNN|docs/adr/NNNN"`, point every
 the ADR that holds, then delete the file. `done` stories stay as they are; git has the deleted text. Put it all in one
 commit that names the numbers.
 
+## 5. Or keep them aside (optional)
+
+A user who wants to keep the superseded ADRs readable next to the others has them in `docs/adr/superseded/`. The scripts read
+both folders, so `q adr NNNN`, this list and the context pack find a moved ADR as before. Only when the user asks:
+
+- `git mv` each ADR whose status is `superseded by ADR-NNNN`, file name unchanged. No other status moves.
+- Adjust the relative links to and in the moved files.
+- Commit the move on its own, and run `q adr hygiene` before and after: apart from *Replaced* and *Misplaced* it lists
+  the same.
+
 ## Never
 
 - change or delete an ADR the user has not decided on
 - delete an ADR that something other than a `done` story still links to
 - renumber an ADR or use a deleted number again
+- move an ADR aside that is not superseded
 - set `accepted` or `rejected`
 - merge ADRs only because the script grouped them

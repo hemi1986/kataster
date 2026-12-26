@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Superseded ADRs in a folder of their own.** A project may move its superseded ADRs to `docs/adr/superseded/`. `kataster q adr`,
+  the context pack and the adopt marathon read both folders. `kataster q adr hygiene`
+  lists an ADR in the folder that is not superseded, and `HYGIENE.md` in the `architect` skill says how to move them (#135). Nothing
+  changes for a project without the folder.
 - **ADRs can be changed.** One decision has one file, and it says what holds today: once the user has decided a change, the ADR is
   edited in place. No hook blocks an accepted ADR any more, and there is no second file and no `## Editorial changes` log; git keeps
   the history. The marathon worker, the builder of `kataster staffellauf` and the slice drafter still change no ADR on their own.

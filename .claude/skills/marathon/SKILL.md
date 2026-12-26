@@ -193,7 +193,7 @@ Every sub-step is safe to repeat; after a resume skip what is already done.
    printed.
 4. What the worker proposed, in any pass – `merge-check` listed it: every `NEW-TERM` into `CONTEXT.md` (the format
    of the `domain-model` skill), every `ADR` line as a `proposed` ADR (the format of the `architect` skill). You alone give out ADR
-   numbers: the highest number in `docs/adr/` plus one, one after the other.
+   numbers: the highest number in `docs/adr/` (`docs/adr/superseded/` included) plus one, one after the other.
 5. `node .claude/skills/user-stories/scripts/render-backlog.ts`, `node .claude/skills/adopt/scripts/repo-map.ts`
    (the merge may have added files or packages; it rewrites `docs/architecture/repo-map.*` and the generated block
    in `AGENTS.md` – bookkeeping, like the backlog), `mark ST-NNN integration end`,

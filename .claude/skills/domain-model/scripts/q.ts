@@ -19,7 +19,7 @@
  * `--json` prints the data instead of Markdown. Exit 2: unknown ID or section (the three nearest are named), or bad usage.
  * The files stay the only source – every call parses them again (about 0.1 s), so there is no index to go stale.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
@@ -37,7 +37,7 @@ const USAGE = `Usage: node .claude/skills/domain-model/scripts/q.ts <command> [-
   term <word>                           glossary entries whose term contains the word
   adr list [--all]                      one line per ADR; --all includes superseded ones
   adr <NNNN> [--full]                   title, status, first sentence of the decision; --full the whole text
-  adr hygiene                           what to tidy in docs/adr: undecided, history in the text, broken replacements, replaced, same topic
+  adr hygiene                           what to tidy in docs/adr: undecided, history in the text, broken replacements, replaced, misplaced, same topic
   gaps [BC-x]                           gap register rows of a context
   stories [--status s]... [--feature f] [--context BC-x] [--type t]
                                         one line per story; without a status filter all but done/superseded
@@ -69,13 +69,7 @@ function load(): q.QueryData {
       deps: d.dependenciesOf(s, byId),
       file: d.rel(s.path),
     }));
-  const adrDir = join(d.ROOT, "docs", "adr");
-  const adrs: q.AdrDoc[] = existsSync(adrDir)
-    ? readdirSync(adrDir)
-        .filter((f) => /^\d{4}-.*\.md$/.test(f))
-        .sort()
-        .map((f) => pack.parseAdr(f, read(join(adrDir, f))))
-    : [];
+  const adrs: q.AdrDoc[] = d.adrPaths().map((path) => ({ ...pack.parseAdr(basename(path), read(join(d.ROOT, path))), path }));
   const glossary = e.glossaryFiles().flatMap((file) => pack.glossaryEntries(read(file)));
   const researchRows: q.ResearchRow[] = research.researchFiles().map((file) => {
     const state = research.researchStatus(file);

@@ -89,7 +89,8 @@ date: YYYY-MM-DD
 
 ## Numbering
 
-Scan `docs/adr/` for the highest existing number and increment by one. A number is never used twice: when ADRs were deleted, take the highest from
+Scan `docs/adr/`, with `docs/adr/superseded/` when it exists, for the highest existing number and increment by one. A
+number is never used twice: when ADRs were deleted, take the highest from
 `git log --format= --name-only --diff-filter=A -- docs/adr`.
 
 ## When to offer an ADR
