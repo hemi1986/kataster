@@ -634,6 +634,12 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
   to a tool that prints the CSV of [lizard](https://github.com/terryyin/lizard) (`"lizard --csv {files}"`, over 30 languages, needs
   Python; install it yourself). It gets copies of the changed files before and after, so it must only read. Limits per function:
   `"health": { "complexity": 15, "lines": 80 }` in `.claude/project.json`. Without the command the script names the files that grew.
+- **Files that change together** – `node .claude/skills/adopt/scripts/change-pairs.ts [--paths <directories or globs>] [--json]` reads the
+  last 365 days of the git history before `HEAD` and names pairs of source files that changed together in at least 5 commits and
+  in half of the changes of the rarer file. That shows dependencies no import shows, such as twins in two packages; pairs across the
+  packages of the repository map come first. `/adopt` and `/improve-codebase-architecture` use it as a lead. Commits with more than
+  30 source files do not count, a renamed file starts anew, and a quiet repository has no pairs. There is no ranking of "bad" files: measured
+  in eight repositories, it hardly predicted where the next fixes were needed.
 - **Review agents** never write code or stories: `code-reviewer` and `acceptance-tester` report findings, the
   acceptance verdict decides whether a full-lane story is `done`. **Triage:** a fix pass is for blockers, majors,
   tagged merge blockers and the minors a reviewer marks `fix now`; every other minor is noted for you and the code

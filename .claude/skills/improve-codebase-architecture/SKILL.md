@@ -22,6 +22,10 @@ This command is _informed_ by the project's domain model and built on a shared d
 - If the user named a direction (a module, a subsystem, a pain point), take it, and skip the inference below.
 - Otherwise, walk back a good stretch of the commit history (`git log --oneline`) to find the codebase's hot spots, the files and areas that keep coming up, and let those paths pull your attention first. If the changes are scattered with no clear hot spot, widen the net.
 
+Then run `node .claude/skills/adopt/scripts/change-pairs.ts` (`--paths <directories or globs>` for the direction the user named): files that
+git shows changing together. A pair is a lead, not a candidate. Open both files: one decision that lives in two places has no **locality**, while a
+rule and its registry are fine. No pair says nothing.
+
 Read the project's domain glossary (`CONTEXT.md`), the target context map (`docs/domain/context-map.md`), the
 as-is map (`docs/domain/context-map.as-is.md`) and any ADRs in the area you're touching first. The as-is map is
 evidence of the current boundaries; the target map is what the architecture is moving towards.

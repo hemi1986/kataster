@@ -1,6 +1,6 @@
 # Plan: code health, measured without a model
 
-Status: **accepted by the user on 2026-12-26 with the recommendations of section 8**; H1, H4 and H5 are done, see section 9 · base `main` @ `d6258cf` (after 0.21.0)
+Status: **accepted by the user on 2026-12-26 with the recommendations of section 8**; H1, H2, H4 and H5 are done, see section 9 · base `main` @ `d6258cf` (after 0.21.0)
 
 The question: how can the health of the code in a repository be measured deterministically, and what does Kataster gain from it?
 
@@ -187,7 +187,10 @@ user decides the limit. H4 is for grown repositories, where an absolute limit wo
   - *The record in the story metrics* is not needed for H6: the delta is deterministic, so H6 can compute it later from the merge commits
     (check one out, `--base HEAD^1`). A record would have to be written in three places (manual, `/marathon`, `kataster staffellauf`).
     The user confirmed both on 2026-12-26.
-- **Next:** H2, then H0. H6 after 10 stories.
+- **H2 built** with the rest of H3: `adopt/scripts/change-pairs.ts`, a script of its own because it answers another question than
+  `code-health.ts`. Used by the `repo-analyst` (history lens) and `/improve-codebase-architecture`. Left out: a `kataster health` command – the two
+  skills call the script. Tried on `saleor`, `nest` and `medusa`: 23, 28 and 64 pairs, about a second each.
+- **Next:** H0. H6 after 10 stories.
 
 ## Sources
 

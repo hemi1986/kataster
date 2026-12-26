@@ -38,7 +38,7 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **H1** – does a ranking of files predict fixes? Hardly: no hotspot ranking
 - [x] **H4** – code health of a change: `code-health.ts`
 - [x] **H5** – the delta as evidence for the code reviewer
-- [ ] **H2** – pairs of files that change together, with what is left of H3
+- [x] **H2** – pairs of files that change together: `change-pairs.ts`, with what is left of H3
 - [ ] **H0** – propose a complexity rule for the linter when a stack is chosen
 - [ ] **H6** – look again after 10 stories with H5
 

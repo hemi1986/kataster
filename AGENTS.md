@@ -246,6 +246,9 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   project reaches a shell. `pairFunctions` pairs by name and content, never by line: lizard names no class for TypeScript and
   Python. `doctor` has a copy of the limit rule in `src/cli.mjs` – change both. Only the code reviewer runs it (both agent files); it is
   no step of `verify.ts`, because the builder runs that and would split functions to please the counter. Plan: `docs/plans/code-health.md`.
+- **Files that change together:** `change-pairs.ts` (rules in `lib/change-pairs.ts`) is read-only and in a pre-approved directory. The window ends
+  at the date of `HEAD`, never today, so one commit gives one answer. The thresholds and why there is no hotspot ranking are in
+  `docs/analysis/code-health.md`. How a pair is read is in both `repo-analyst` files (alike) and in `improve-codebase-architecture`.
 - **Flaky tests:** `verify.ts` never runs the suite twice. A red test step is retried per failed test file, once,
   each on its own (`lib/flaky.ts`): all green → the step is green, `flaky` in `last-verify.json`, a line per file in
   `docs/stories/metrics/flaky.jsonl` (a metrics path – it never makes a tree dirty) and a section in the metrics
