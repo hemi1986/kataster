@@ -43,7 +43,7 @@ Options:
   --greenfield          New project: start with /bootstrap
   --name <name>         Project name (default: directory name)
   --ui-language <lang>  Language of the user interface (default: en)
-  --artifacts <lang>    Language of docs, stories and code comments (default: en)
+  --artifacts <lang>    Language of docs, stories and code (default: en)
   --backlog <provider>  Where stories live: local (default), github, jira
   --jira-project <key>  Jira project key (with --backlog jira)
   --github-repo <repo>  GitHub repository owner/name (with --backlog github; default: this repo)
@@ -470,7 +470,7 @@ function localArtifactFindings(root, profile) {
   return out;
 }
 
-/** ADRs in docs/adr/ without a `status:` key in their YAML frontmatter – the accepted-ADR guard cannot see them. */
+/** ADRs in docs/adr/ without a `status:` key in their YAML frontmatter – `q adr` and the context pack cannot tell whether they bind. */
 function adrsWithoutStatus(root) {
   const dir = join(root, "docs", "adr");
   if (!existsSync(dir)) return [];
@@ -514,11 +514,6 @@ function validStoryBranch(raw) {
   if (typeof raw !== "string") return false;
   const parts = raw.split("{story}");
   return parts.length === 2 && parts.every((p) => /^[A-Za-z0-9._/-]*$/.test(p)) && !/\.\.|\/\/|^[/.-]|\/\.|\.lock(\/|$)|[/.]$/.test(raw);
-}
-
-/** The rule of `adr.editorialHeading` – keep it in step with `validEditorialHeading` in `.claude/lib/config.ts`. */
-function validEditorialHeading(raw) {
-  return typeof raw === "string" && raw.trim() !== "" && !/[\r\n]/.test(raw) && !raw.trim().startsWith("#");
 }
 
 /**
@@ -628,16 +623,6 @@ function doctor(options) {
       : `repo.storyBranch ${JSON.stringify(storyBranch)} is not valid, '{story}' applies – {story} once, otherwise letters, digits and . _ / - (no '..' or '//', no leading '/' or '-', no trailing '/' or '.', no part that starts with '.' or ends with '.lock')`,
   );
 
-  const editorialHeading = profile?.adr?.editorialHeading;
-  const headingOk = editorialHeading === undefined || editorialHeading === null || validEditorialHeading(editorialHeading);
-  add(
-    "ADR log heading",
-    headingOk,
-    headingOk
-      ? editorialHeading == null ? "Editorial changes" : `${editorialHeading.trim()} (and Editorial changes)`
-      : `adr.editorialHeading ${JSON.stringify(editorialHeading)} is not valid, '## Editorial changes' applies – a text that is not empty, has no line break and does not start with '#'`,
-  );
-
   const glossary = glossaryFindings(root, profile);
   add(
     "Glossary files",
@@ -723,12 +708,12 @@ function doctor(options) {
   for (const file of ["CONTEXT.md", "docs/domain/events.yaml", "docs/product/vision.md", "docs/stories"]) {
     add(file, existsSync(join(root, file)), "");
   }
-  const unprotected = adrsWithoutStatus(root);
+  const noStatus = adrsWithoutStatus(root);
   add(
     "ADR status in frontmatter",
-    unprotected.length === 0,
-    unprotected.length
-      ? `${unprotected.join(", ")} – protect-files only recognises 'status: accepted' in the frontmatter; move the status there (see ADR-FORMAT.md)`
+    noStatus.length === 0,
+    noStatus.length
+      ? `${noStatus.join(", ")} – the context pack and 'q adr' read 'status:' in the frontmatter only; move the status there (see ADR-FORMAT.md)`
       : "",
   );
   // Advisory: a project may lint Kataster's files on purpose, so a gap is a warning, not a failed check.

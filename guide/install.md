@@ -11,7 +11,7 @@ npx kataster init [dir]
 | `--brownfield` / `--greenfield` | Sets the starting path (default: detected from the code) |
 | `--name <name>` | Project name (default: `package.json` name, else directory name) |
 | `--ui-language <lang>` | Language of the user interface (default `en`) |
-| `--artifacts <lang>` | Language of docs, stories, code comments (default `en`) |
+| `--artifacts <lang>` | Language of docs, stories, code (default `en`) |
 | `--backlog <provider>` | Where stories live: `local` (default), `github`, `jira` |
 | `--jira-project <key>` | Jira project key (with `--backlog jira`) |
 | `--github-repo <repo>` | `owner/name` for a GitHub backlog (default: the current repository) |
@@ -164,13 +164,8 @@ detection.
 `mcp-atlassian` server must be configured in the harness and `backlog.jira.project` must be set.
 `node .claude/skills/backlog/scripts/backlog-status.ts` shows what is linked and what drifted.
 
-**An accepted ADR can't be edited** – by design. A changed decision is a new ADR; set the old one's status to
-`superseded by ADR-NNNN`. An editorial fix (typo, outdated path, formatting) is allowed when the same edit adds a line
-`- YYYY-MM-DD: <what changed>` under `## Editorial changes` (or the heading `adr.editorialHeading` sets in
-`.claude/project.json`) and keeps `status: accepted`.
-
-**An accepted ADR can be edited after all** – the hook only sees `status: accepted` in the YAML frontmatter. A status
-written as a bullet (`- **Status:** Accepted`) leaves the ADR unprotected; `doctor` lists those files.
+**A decision changed** – edit its ADR; no hook blocks it and no second ADR is needed. The history is in git. `doctor` lists
+ADRs without `status:` in the YAML frontmatter: the context pack cannot tell whether they bind.
 
 **Upgrade reports conflicts** – those are files you changed. Review the diff, then either keep your version or run
 `upgrade --force` (a backup is written to `.kataster/backup/`).

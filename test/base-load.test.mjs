@@ -13,7 +13,7 @@ const words = (text) => text.split(/\s+/).filter(Boolean).length;
 // trigger word is a defect: the table below names what has to stay.
 const SKILL_LIMIT = 160;
 const AGENT_LIMIT = 200;
-const BLOCK_LIMIT = 350;
+const BLOCK_LIMIT = 380;
 
 function frontmatter(path) {
   const text = readFileSync(path, "utf8").replaceAll("\r\n", "\n");

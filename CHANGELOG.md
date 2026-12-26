@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **ADRs can be changed.** One decision has one file, and it says what holds today: once the user has decided a change, the ADR is
+  edited in place. No hook blocks an accepted ADR any more, and there is no second file and no `## Editorial changes` log; git keeps
+  the history. The marathon worker, the builder of `kataster staffellauf` and the slice drafter still change no ADR on their own.
+- **Fewer ADRs.** The tidy-up merges ADRs into one of them and deletes the rest once the links are moved. `q adr hygiene` lists
+  replaced ADRs that can go, and `History in the text` (was *Changed in place*) also finds the old change logs.
+- **Only what the code does not show is written down.** Docs hold reasons, decisions, domain rules and outside constraints. New and
+  changed code has no comments, only links to docs (`// ADR-0007`), domain IDs and what a tool reads. The code reviewer checks it
+  (`minor · fix now`); `docs/engineering/conventions.md` can set another rule.
+
+**Upgrade.** `adr.editorialHeading` in `.claude/project.json` has no effect any more and can be deleted, and `doctor` no longer
+checks it. Existing ADRs and comments stay as they are; `q adr hygiene` shows what to tidy.
+
 ## 0.21.0 – 2026-12-24
 
 A minor release: an unattended run can be held to selected stories or to one feature.

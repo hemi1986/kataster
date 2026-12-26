@@ -11,6 +11,9 @@ and the context. These rules hold for every pass.
   to scenarios, and a title that matches none turns the gate red.
 - Code you are about to change that has no test yet gets a characterization test first, committed on its own before
   the story tests. When it contradicts the story, stop that part and return `spec-wrong`.
+- No comments in code: a name, a type or a test says it. Allowed are a link to the doc that holds the reason
+  (`// ADR-0007`), domain IDs and what a tool reads; the project's conventions win. A reason no doc holds goes into
+  `decisions`.
 - One commit per scenario (or per checklist item), message starting with `ST-NNN: `. Stage files by name – never
   `git add -A` or `git add .`.
 - Run only the tests you are working on (red → green) and the type check. Do not run `verify.ts`, the whole test

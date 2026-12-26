@@ -822,7 +822,8 @@ Skills live in \`.claude/skills/\`, the OpenCode wiring in \`.opencode/\`.
   \`ready-for-human-review\`, and only the user approves \`ready\`.
 - **Traceability:** every domain scenario has a test titled \`ST-NNN: <scenario title>\`; domain IDs come from
   \`docs/domain/events.yaml\`.
-- **ADRs:** new ones are \`proposed\`; only the user sets \`accepted\`. A \`done\` story is never reopened.
+- **ADRs:** new ones are \`proposed\`; only the user sets \`accepted\`. A changed decision is edited in its ADR. A \`done\` story is never reopened.
+- **Docs:** only what the code does not show. No code comments but links (\`ADR-0007\`) – skill \`engineering-conventions\`.
 - **Reviews:** \`code-reviewer\` and \`acceptance-tester\` report findings and never create stories.
   ${reviews}
 - **Workflows:** \`/implement\` (\`--worker\`: \`story-worker\`), \`/marathon\`, \`/research\`, \`/feature\` – the skill of that

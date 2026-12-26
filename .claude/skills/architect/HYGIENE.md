@@ -1,8 +1,7 @@
 # Keeping the decision log readable
 
-A decision log grows by one file per decision and never shrinks. Past a few dozen ADRs nobody reads it whole, and
-every ADR that binds is a line in every context pack. This is the tidy-up: fewer ADRs that bind, each saying what
-holds today. Do it when the user asks for it – never as a side effect of another task.
+Every ADR that binds is a line in every context pack, and past a few dozen nobody reads them all. This is the tidy-up:
+few ADRs, each saying what holds today. Do it when the user asks for it – never as a side effect of another task.
 
 ## 1. Ask what there is to tidy
 
@@ -11,43 +10,43 @@ holds today. Do it when the user asks for it – never as a side effect of anoth
 | Section | What it is | What to do |
 |---|---|---|
 | Undecided | `proposed` ADRs, oldest first | Ask the user per ADR: accept, reject or still open. Only the user sets the status. |
-| Changed in place | an accepted ADR with a dated section – the decision moved after it was accepted | Propose one new ADR that states the decision as it holds today (step 3). |
+| History in the text | an accepted ADR with a dated section or a change log | Rewrite it so that it states the decision as it holds today, and drop the section. |
 | Broken replacements | `superseded by` names an ADR that is missing, `proposed` or `rejected` | Show it to the user: the replacement gets decided, or the old ADR binds again. Both are the user's. |
+| Replaced | `superseded` or `deprecated` ADRs | Move the links, delete the file (step 4). |
 | Same topic | binding ADRs where one names another often, or whose titles overlap | Candidates, not findings. Read each (`q adr NNNN --full`) and sort the group (step 2). |
 
 ## 2. Sort each group
 
 - **They decide different things.** Leave them and say so in one line. Nothing is written.
 - **One has overtaken the other.** The later ADR already states everything that still holds of the earlier one:
-  propose to supersede the earlier one by the later (step 4). No new ADR.
+  propose to delete the earlier one (step 4).
 - **Together they are one decision.** A reader needs all of them to know what holds: propose a merge (step 3).
 
 Go through the groups with the user one at a time, with your recommendation and one sentence of reason. Ten
 proposals in one question get ten unread answers.
 
-## 3. Write the merged ADR
+## 3. Merge into one of them
 
-A new ADR in the normal format (`ADR-FORMAT.md`), `status: proposed`:
+Once the user agrees, rewrite the ADR that most links point to and take the others in:
 
 - the decision as it holds today, in the present tense – not the story of how it got there;
 - the reasons that still carry it; a reason that no longer applies is left out;
-- every driving requirement the old ADRs cite that still applies, with its path;
-- one line that names what it replaces: `Replaces ADR-0012 and ADR-0031.`
+- every driving requirement that still applies, with its path.
 
-A merge decides nothing new. A contradiction between the old ADRs, or a question none of them answers, is a
-question for the user or a hotspot – the merge does not settle it. And it must be clearly shorter than what it
-replaces; if it is not, leave the ADRs as they are.
+A merge decides nothing new. A contradiction between the ADRs, or a question none of them answers, is a question for
+the user or a hotspot – the merge does not settle it. And the result must be clearly shorter than what it replaces; if
+it is not, leave the ADRs as they are.
 
-## 4. After the user accepts
+## 4. Move the links, then delete
 
-Only then, in each replaced ADR, change `status: accepted` to `status: superseded by ADR-NNNN` – that line and
-nothing else; the `protect-files` hook allows exactly this edit. The old files stay where they are: they are the
-history, and a story that names a superseded ADR still gets its text in the context pack. Citations in stories,
-feature specs and conventions stay as they are.
+For each ADR that goes: `git grep -nE "ADR[- ]?NNNN|docs/adr/NNNN"`, point every hit in code, docs and open stories at
+the ADR that holds, then delete the file. `done` stories stay as they are; git has the deleted text. Put it all in one
+commit that names the numbers.
 
 ## Never
 
-- edit the text of an accepted ADR, beyond the status line and an editorial fix
-- delete, move or renumber an ADR
+- change or delete an ADR the user has not decided on
+- delete an ADR that something other than a `done` story still links to
+- renumber an ADR or use a deleted number again
 - set `accepted` or `rejected`
 - merge ADRs only because the script grouped them

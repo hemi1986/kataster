@@ -30,3 +30,20 @@ The document must answer, at minimum:
 
 `templates/conventions.md` in the Kataster package is the starting point the installer copies to
 `docs/engineering/conventions.md`.
+
+## What is written down
+
+**Only what the code does not show.** A doc holds a reason, a decision, a domain rule or a constraint from outside. What
+a reader gets from code, types, tests or configuration is not described again. A fact has one place; everything else
+links to it.
+
+**No comments in code.** Say it with a name, a type or a test. A reason goes into the doc that owns it – an ADR,
+`docs/domain/events.yaml`, `docs/engineering/conventions.md` – and the code links there: `// ADR-0007`,
+`// docs/engineering/conventions.md#time-based-rules`. What stays allowed:
+
+- such a link, alone on its line, where a reader would otherwise "fix" something deliberate;
+- domain IDs (`CMD-…`, `EVT-…`);
+- what a tool reads: directives, licence headers, markers of generated code.
+
+Code you change loses its old comments; a reason worth keeping moves into its doc first. Files the story does not touch
+stay as they are. `docs/engineering/conventions.md` can set another rule, for example doc comments on a published API.

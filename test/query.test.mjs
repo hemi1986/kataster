@@ -319,7 +319,7 @@ test("q adr: the list without retired ADRs, --all with them, one ADR short or in
   assert.doesNotMatch(full, /^status:/m, "the frontmatter is cut off");
 });
 
-test("q adr hygiene: undecided, changed in place, broken replacements, same topic", () => {
+test("q adr hygiene: undecided, history in the text, broken replacements, replaced, same topic", () => {
   const project = repo();
   const hygiene = (...args) => {
     const r = q(["adr", "hygiene", ...args], project);
@@ -338,7 +338,7 @@ test("q adr hygiene: undecided, changed in place, broken replacements, same topi
   adr("0002", "Pick a host", "proposed", "Why.", "");
   adr("0003", "Pick a broker", "proposed", "Why.", "2026-12-01");
   adr("0004", "Pick a mailer", "Proposed", "Why.", '"2026-11-28"');
-  // Changed in place: a dated heading, not one inside a code fence and not on a proposed ADR.
+  // History in the text: a dated heading or a change log, not one inside a code fence and not on a proposed ADR.
   adr("0010", "Keep sessions", "accepted", "Why.\n\n## Note — 2026-11-22\nMoved.\n\n### Again 2026-11-30\nMoved.");
   adr("0011", "Show an example", "accepted", "```md\n## Note — 2026-11-22\n```\n\n## Editorial changes\n- 2026-11-22: typo");
   // Broken replacements; 0012 → 0013 → 0001 is a chain and fine.
@@ -359,8 +359,9 @@ test("q adr hygiene: undecided, changed in place, broken replacements, same topi
   assert.match(out, /^# ADR hygiene\n\n17 ADRs, 9 bind \(1,\d{3} words\)\. Longest: 0030 Long story \(1,411 words\), /);
   assert.equal(out.match(/Longest: .*/)[0].split(" words), ").length, 5, "the five longest");
   assert.match(out, /## Undecided \(3\)\n\n`proposed` – only the user accepts or rejects\.\n\n- 0004 Pick a mailer – since 2026-11-28\n- 0003 Pick a broker – since 2026-12-01\n- 0002 Pick a host – no date\n/);
-  assert.match(out, /## Changed in place \(1\)\n\n.*\n\n- 0010 Keep sessions – "Note — 2026-11-22", "Again 2026-11-30"\n\n## Broken/);
+  assert.match(out, /## History in the text \(2\)\n\n.*\n\n- 0010 Keep sessions – "Note — 2026-11-22", "Again 2026-11-30"\n- 0011 Show an example – "Editorial changes"\n\n## Broken/);
   assert.match(out, /## Broken replacements \(3\)\n\n- 0015 No target – no replacement named\n- 0016 Missing target – ADR-0099 does not exist\n- 0017 Undecided target – ADR-0003 is proposed\n/);
+  assert.match(out, /## Replaced \(2\)\n\n.*\n\n- 0012 Old one – superseded by ADR-0013\n- 0013 Newer one – superseded by ADR-0001\n/);
   assert.equal(
     out.slice(out.indexOf("## Same topic")),
     [
@@ -379,7 +380,8 @@ test("q adr hygiene: undecided, changed in place, broken replacements, same topi
   assert.deepEqual([data.adrs, data.binding], [17, 9]);
   assert.deepEqual(data.longest[0], { number: "0030", title: "Long story", words: 1411 });
   assert.deepEqual(data.undecided[0], { number: "0004", title: "Pick a mailer", date: "2026-11-28" });
-  assert.deepEqual(data.changed, [{ number: "0010", title: "Keep sessions", headings: ["Note — 2026-11-22", "Again 2026-11-30"] }]);
+  assert.deepEqual(data.changed, [{ number: "0010", title: "Keep sessions", headings: ["Note — 2026-11-22", "Again 2026-11-30"] }, { number: "0011", title: "Show an example", headings: ["Editorial changes"] }]);
+  assert.deepEqual(data.replaced.map((a) => a.number), ["0012", "0013"]);
   assert.deepEqual(data.broken[0], { number: "0015", title: "No target", status: "superseded", reason: "no replacement named" });
   assert.deepEqual(data.topics[0].members.map((m) => m.number), ["0020", "0021", "0022"]);
   assert.deepEqual(data.topics[0].pairs, [

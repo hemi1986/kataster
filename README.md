@@ -234,7 +234,7 @@ kataster q context BC-Order                    # aggregates, commands, events, o
 kataster q hotspots [BC-x] [--all]             # open ones; --all adds the decided ones as one line
 kataster q term invoice                        # glossary entries whose term contains the word
 kataster q adr list [--all] | adr 0007 [--full]
-kataster q adr hygiene                         # what to tidy: undecided, changed in place, broken replacements, same topic
+kataster q adr hygiene                         # what to tidy: undecided, history in the text, broken replacements, replaced, same topic
 kataster q gaps BC-Order                       # gap register rows of the context (manual rows marked "matched by text")
 kataster q stories --status ready --context BC-Order
 kataster q conventions ["Module layout"]       # the headings, or one section
@@ -442,7 +442,6 @@ node .claude/skills/implement/scripts/affected.ts --base origin/main
   "artifacts": { "commitReviews": true, "commitMetrics": true },
   "glossary": ["CONTEXT.md", "docs/glossary.md"], // optional, default ["CONTEXT.md"]
   "adopt": { "skip": ["libs/logging", "libs/nest-*"] }, // optional: what an adopt marathon leaves out
-  "adr": { "editorialHeading": "Redaktionelle Änderungen" }, // optional, default "Editorial changes"
   "backlog": {
     "provider": "local",
     "github": { "repo": "", "labelPrefix": "kataster" },
@@ -474,10 +473,6 @@ story's file name without `.md`, in lower case: the default `"{story}"` gives `s
 letters, digits and `. _ / -`, without `..` or `//`, a leading `/` or `-`, a trailing `/` or `.`, or a part between
 slashes that starts with `.` or ends with `.lock`; anything else counts as not set, and `doctor` fails on it. Change it between stories: a story already in progress is looked
 for under the new name, and its branch is not found.
-
-`adr.editorialHeading` is the heading of the log of editorial changes in an accepted ADR, for a project whose ADRs are not in
-English. `## Editorial changes` stays valid next to it, so older ADRs keep their log; `init` and `upgrade` never write the key,
-and `doctor` names a value that is not a single line of text without a leading `#`.
 
 `orchestrator` configures `kataster staffellauf` (*Unattended runs* below lists every key with its default). The block names only
 what differs from the defaults in `.claude/orchestrator/config.ts`; `init` writes `harness` and `maxParallel`, and a project without the
@@ -602,7 +597,7 @@ For Jira, `jira-plan.ts` prints the exact MCP calls, `jira-record.ts` writes the
 ## Quality gates
 
 - **Hooks** validate `docs/domain/events.yaml` and stories after every write, format and lint changed code, block
-  edits to generated files and accepted ADRs, and stop force pushes, production deploys and destructive database
+  edits to generated files, and stop force pushes, production deploys and destructive database
   commands.
 - **Path-scoped rules** live in `.claude/rules/*.md` with `paths:` frontmatter – for patterns a directory cannot
   express. Claude Code loads them natively; in OpenCode the plugin attaches the matching rule to the session as
