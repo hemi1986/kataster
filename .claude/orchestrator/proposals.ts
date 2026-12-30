@@ -14,7 +14,8 @@
  */
 import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { escapeRegExp, glossaryAtBase, isProtected, STORY_FILE } from "./gates.ts";
+import { isStoryPath, isStoryPathOf } from "../lib/story-path.ts";
+import { glossaryAtBase, isProtected } from "./gates.ts";
 import { git, why } from "./git.ts";
 import type { Proposal } from "./types.ts";
 
@@ -42,7 +43,7 @@ export type SetAside = { ok: true; proposal: Proposal | null } | { ok: false; de
 /** True for a path that is not the builder's to change: `isProtected`, or the story file of another story. */
 export function isProposed(path: string, id: string, glossary: readonly string[]): boolean {
   if (isProtected(path, glossary)) return true;
-  return STORY_FILE.test(path) && !new RegExp(`^docs/stories/${escapeRegExp(id)}(-[^/]*)?\\.md$`, "i").test(path);
+  return isStoryPath(path) && !isStoryPathOf(path, id);
 }
 
 const parseZ = (out: string): string[] => out.split("\0").filter(Boolean);

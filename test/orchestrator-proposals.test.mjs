@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { proposalLines } from "../.claude/orchestrator/main.ts";
 import { commit, implemented, ok } from "./fixtures/orchestrator/fake-harness.mjs";
-import { BRANCH, builds, launch, project, sh, subjects } from "./fixtures/orchestrator/project.mjs";
+import { BRANCH, builds, launch, project, sh, storyFile, subjects } from "./fixtures/orchestrator/project.mjs";
 import { again as resumed } from "./fixtures/orchestrator/resume.mjs";
 
 const TERMS = "# Terms\n\n- Order: a request to buy\n";
@@ -135,4 +135,20 @@ test("a story file of another story is set aside, the story's own file is not", 
   assert.equal(story.phase, "done", story.blocked?.detail);
   assert.deepEqual(story.proposals[0].paths, ["docs/stories/ST-002-check-stock.md"]);
   assert.ok(!readFileSync(join(r.integration, "docs/stories/ST-002-check-stock.md"), "utf8").includes("An added line"));
+});
+
+test("a builder that changes an archived story: the change is set aside like that of any other story, the merge keeps the file as it was", async () => {
+  const archived = "docs/stories/done/ST-900-old-work.md";
+  const text = storyFile("ST-900", "old-work").replace("status: ready", "status: done").replaceAll("- [ ]", "- [x]");
+  const p = project({ files: { [archived]: text } });
+  const r = await launch(p, [(request) => {
+    commit(request.cwd, archived, `${text}\nRewritten.\n`, "ST-001: rewrite a finished story");
+    return builds()(request);
+  }]);
+  const story = r.state.stories["ST-001"];
+  assert.equal(story.phase, "done", story.blocked?.detail);
+  assert.equal(story.fixRounds, 0);
+  assert.deepEqual(story.proposals.map((x) => x.paths), [[archived]]);
+  assert.match(readFileSync(patchOf(r)[0], "utf8"), /^\+Rewritten\.$/m);
+  assert.equal(sh(p.dir, "show", `${BRANCH}:${archived}`), text.trim());
 });

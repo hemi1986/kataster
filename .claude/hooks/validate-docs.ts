@@ -2,7 +2,7 @@
  * PostToolUse hook: validates discovery artifacts right after every write.
  *
  * - docs/domain/events.yaml → schema + references; on success event-storming.md and BACKLOG.md are re-rendered
- * - docs/stories/*.md       → the same deterministic rules as `skills/user-stories/scripts/lint-story.ts`
+ * - docs/stories/{,done/}*.md → the same deterministic rules as `skills/user-stories/scripts/lint-story.ts`
  *                             (frontmatter, aggregate/command/events, Gherkin, scenario limit) and the status change
  *                             since the last commit (engineering workflow); on success BACKLOG.md is re-rendered
  * - docs/features/*.md      → the feature spec: grammar and rules against the stories and the model; a closed

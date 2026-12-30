@@ -105,12 +105,14 @@ write(dir, "CONTEXT.md", "# Terms\n");
 write(dir, "docs/terms.md", "# More terms\n");
 write(dir, "docs/stories/BACKLOG.md", "# Backlog\nbase\n");
 for (const [type, first] of Object.entries(BASES)) {
-  for (let i = 0; i < (type === "chore" ? 30 : 12); i += 1) {
+  for (let i = 0; i < (type === "chore" ? 40 : 12); i += 1) {
     const id = `ST-${first + i}`;
     write(dir, `docs/stories/${id}-${type}-${i}.md`, story(id, type));
     POOL[type].push(id);
   }
 }
+const ARCHIVED = "docs/stories/done/ST-900-old-work.md";
+write(dir, ARCHIVED, story("ST-900", "chore").replace("status: ready", "status: done").replaceAll("- [ ]", "- [x]"));
 const init = spawnSync(process.execPath, [cli, "init", dir, "--yes", "--no-install"], { cwd: dir, encoding: "utf8" });
 assert.equal(init.status, 0, `${init.stdout}${init.stderr}`);
 const profileFile = join(dir, ".claude", "project.json");
@@ -384,6 +386,43 @@ test("specText: only the boxes and the status line are left out", () => {
   assert.notEqual(specText(a), specText(b.replace("two", "three")));
   assert.notEqual(specText(a), specText(b.replace("id: ST-1", "id: ST-2")));
   assert.equal(specText("a\r\nb"), specText("a\nb"));
+});
+
+test("spec-unchanged: an archived story of docs/stories/done/ is another story – changed, deleted, moved or new, the gate is red", async () => {
+  const reds = {
+    "changed": (w) => write(w.worktree, ARCHIVED, `${readFileSync(join(w.worktree, ARCHIVED), "utf8")}\nOne more line.\n`),
+    "only a tick": (w) => write(w.worktree, ARCHIVED, readFileSync(join(w.worktree, ARCHIVED), "utf8").replace("- [x]", "- [ ]")),
+    "deleted": (w) => run(w.worktree, "rm", "-q", ARCHIVED),
+    "moved back": (w) => run(w.worktree, "mv", ARCHIVED, "docs/stories/ST-900-old-work.md"),
+    "new": (w) => write(w.worktree, "docs/stories/done/ST-901-new.md", story("ST-901", "chore")),
+  };
+  for (const [what, change] of Object.entries(reds)) {
+    const w = start("chore");
+    tickAll(w);
+    change(w);
+    commit(w, { "src/helper.ts": "export {};\n" });
+    const r = await gates(w, { criteria: evidence });
+    assert.deepEqual(names(r), ["protected-paths:ok", "committed:ok", "spec-unchanged:red"], what);
+    assert.match(r.results[2].summary, /another story file changed: docs\/stories\/(done\/)?ST-90[01]-/, what);
+  }
+});
+
+test("spec-unchanged: a builder cannot archive its own story, nor leave a copy of it in the folder", async () => {
+  const moved = start("chore");
+  tickAll(moved);
+  mkdirSync(join(moved.worktree, "docs/stories/done"), { recursive: true });
+  run(moved.worktree, "add", "-A");
+  run(moved.worktree, "mv", storyPath(moved), `docs/stories/done/${readdir(moved)}`);
+  commit(moved, { "src/helper.ts": "export {};\n" });
+  const r = await gates(moved, { criteria: evidence });
+  assert.deepEqual(names(r), ["protected-paths:ok", "committed:ok", "spec-unchanged:red"]);
+  assert.match(r.results[2].summary, /was deleted or renamed/);
+
+  const copied = start("chore");
+  tickAll(copied);
+  commit(copied, { [`docs/stories/done/${readdir(copied)}`]: "a copy\n", "src/helper.ts": "export {};\n" });
+  const r2 = await gates(copied, { criteria: evidence });
+  assert.match(r2.results[2].summary, /another story file changed: docs\/stories\/done\//);
 });
 
 // --------------------------------------------------------------------------

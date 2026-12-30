@@ -35,6 +35,7 @@ is what to read when you are unsure where something belongs.
 | Architecture decisions (ADRs) | `docs/adr/` | `architect` skill / `domain-architect` (user accepts) |
 | Feature specs | `docs/features/<slug>.md` | `/feature` for a feature of two or more stories; the user sees it with the stories; final when the closing story is `done` |
 | Stories | `docs/stories/ST-NNN-*.md` | main session as spec engineer; linter gate; status by `/implement`; with a tracker this is the mirror |
+| Finished stories (optional folder) | `docs/stories/done/` | `archive-stories.ts --write`, when the user wants it – never by hand |
 | Backlog backend | `.claude/project.json` → `backlog.provider` – `local`, `github` or `jira` | user |
 | Backlog mirror (with a tracker) | `docs/stories/` | `/backlog` |
 | Backlog (generated!) | `docs/stories/BACKLOG.md` (open), `DONE.md` (done, superseded) | hook – never edit manually |

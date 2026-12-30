@@ -306,7 +306,7 @@ const CONSEQUENCES = [
   [/skills\/implement\//, "/implement (context pack, story status, verify)"],
   [/skills\/marathon\//, "/marathon (plan and run state)"],
   [/skills\/metrics\//, "the story metrics markers"],
-  [/skills\/user-stories\//, "the story linter and the backlog rendering"],
+  [/skills\/user-stories\//, "the story linter, the backlog rendering and the story archive"],
   [/skills\/event-storming\//, "checking and rendering the event storming"],
   [/skills\/research\//, "/research"],
   [/skills\/adopt\//, "/adopt, the repository map and the boundary check"],

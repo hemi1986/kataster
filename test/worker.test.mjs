@@ -116,6 +116,20 @@ test("start: a first pass cuts the story branch from the given base and picks no
   assert.equal(git(dir, "rev-parse", "HEAD"), git(dir, "rev-parse", "marathon/run-1"), "no commit, no pull, no merge");
 });
 
+test("start: a story in docs/stories/done/ is found, in the checkout and on the base alone", () => {
+  const dir = repo("done");
+  mkdirSync(join(dir, "docs/stories/done"), { recursive: true });
+  git(dir, "mv", STORY, "docs/stories/done/ST-012-place-order.md");
+  git(dir, "commit", "-q", "-m", "archive");
+  const here = start(dir);
+  assert.match(here.out, /the story is 'done' on 'marathon\/run-1', not 'ready'/);
+  git(dir, "checkout", "-q", "-b", "elsewhere");
+  git(dir, "rm", "-q", "docs/stories/done/ST-012-place-order.md");
+  git(dir, "commit", "-q", "-m", "no story here");
+  const onBase = start(dir);
+  assert.match(onBase.out, /the story is 'done' on 'marathon\/run-1', not 'ready'/);
+});
+
 test("start: needs the story and the base – a worker assumes neither", () => {
   const dir = repo();
   assert.equal(worker(dir, ["start", "--base", "marathon/run-1"]).code, 2);

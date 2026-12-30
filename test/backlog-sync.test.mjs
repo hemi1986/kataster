@@ -415,3 +415,27 @@ test("importing the same Jira issues twice leaves the story files byte for byte"
   assert.doesNotMatch(second.out, /updated/);
   assert.equal(read(dir, STORY_FILE), formatted);
 });
+
+test("a story moved to docs/stories/done/ stays in sync; one whose link was rewritten is named for the push", () => {
+  const { dir, env } = githubRepo();
+  const second = story.replace("ST-001", "ST-002").replace("Place an order", "Cancel an order");
+  const write = (file, text) => writeFileSync(join(dir, file), text, "utf8");
+  write("docs/stories/ST-002-cancel-an-order.md", `${second}\n## Notes\n[terms](../../CONTEXT.md)\n`);
+  assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
+  for (const file of [STORY_FILE, "docs/stories/ST-002-cancel-an-order.md"]) write(file, read(dir, file).replace("status: draft", "status: superseded"));
+  assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
+  const before = read(dir, STORY_FILE);
+
+  const moved = run(process.execPath, [join(dir, ".claude/skills/user-stories/scripts/archive-stories.ts"), "--write"], dir, env);
+  assert.equal(moved.code, 0, moved.out);
+  assert.match(moved.out, /\/backlog push ST-002$/m);
+
+  const status = runNode(dir, "backlog-status.ts", env);
+  assert.match(status.out, /synced\s+ST-001 ↔ #1/);
+  assert.match(status.out, /local\s+ST-002: local changes are not pushed/);
+  assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
+  assert.match(runNode(dir, "backlog-status.ts", env).out, /synced\s+ST-002 ↔ #2/);
+  assert.equal(runNode(dir, "backlog-pull.ts", env).code, 0);
+  assert.equal(read(dir, "docs/stories/done/ST-001-place-an-order.md"), before);
+  assert.ok(!existsSync(join(dir, STORY_FILE)), "a pull does not bring the story back to the old folder");
+});

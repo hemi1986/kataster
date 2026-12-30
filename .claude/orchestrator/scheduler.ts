@@ -8,6 +8,7 @@
  * as before.
  */
 import { isTestPath, matchesAny } from "../lib/glob.ts";
+import { isStoryPathOf, storyIdOfPath } from "../lib/story-path.ts";
 import type { BacklogEntry } from "./types.ts";
 
 /** Every other story overlaps with it: it runs alone. */
@@ -160,8 +161,6 @@ export function pickNext(input: PickInput): Picked | null {
 // --------------------------------------------------------------------------
 // Held stories and the stories that wait
 // --------------------------------------------------------------------------
-const STORY_ID = /^docs\/stories\/([A-Za-z]+-\d+)(?:-[^/]*)?\.md$/;
-
 /**
  * The stories whose file another story of the run proposes to change (its `proposals`): a story that is rewritten by a patch
  * the user has not applied yet starts in no run – it would be built to a text that is about to change. The map says which
@@ -171,7 +170,7 @@ export function heldStories(stories: Readonly<Record<string, { id: string; propo
   const held = new Map<string, string>();
   for (const story of Object.values(stories)) {
     for (const path of (story.proposals ?? []).flatMap((p) => p.paths)) {
-      const id = STORY_ID.exec(path)?.[1].toUpperCase();
+      const id = storyIdOfPath(path);
       if (id && id !== story.id.toUpperCase() && !held.has(id)) held.set(id, story.id);
     }
   }
@@ -244,6 +243,5 @@ const GENERATED = [/^docs\/stories\/(BACKLOG|DONE)\.md$/, /^docs\/architecture\/
  */
 export function touchDeviations(changed: readonly string[], touches: readonly string[], id: string): string[] {
   if (!touches.length) return [];
-  const own = new RegExp(`^docs/stories/${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(-[^/]*)?\\.md$`, "i");
-  return changed.filter((file) => !isTestPath(file) && !GENERATED.some((g) => g.test(file)) && !own.test(file) && !matchesAny(file, [...touches]) && !touches.some((t) => file.startsWith(t.endsWith("/") ? t : `${t}/`)));
+  return changed.filter((file) => !isTestPath(file) && !GENERATED.some((g) => g.test(file)) && !isStoryPathOf(file, id) && !matchesAny(file, [...touches]) && !touches.some((t) => file.startsWith(t.endsWith("/") ? t : `${t}/`)));
 }

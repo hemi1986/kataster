@@ -4,7 +4,8 @@ The one list across all plans: the open tasks in the order they are built. What 
 nowhere else. The pull request of a task ticks its line here; a new idea becomes a task in a plan first, then a line here.
 
 Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](feature-spec.md) (`F…`) ·
-[feedback from issues](issue-feedback.md) (`I…`, `D…`) · [code health](code-health.md) (`H…`)
+[feedback from issues](issue-feedback.md) (`I…`, `D…`) · [code health](code-health.md) (`H…`) ·
+[story archive](story-archive.md) (`A…`)
 
 - [x] **T09** – reviews as JSON
 - [x] **I1** – the heading of the ADR log in the artifact language (#76). Before F1, because there is no release between F1 and F4
@@ -41,6 +42,9 @@ Plans: [orchestrator](deterministic-orchestrator.md) (`T…`) · [feature spec](
 - [x] **H2** – pairs of files that change together: `change-pairs.ts`, with what is left of H3
 - [x] **H0** – propose a complexity rule for the linter when a stack is chosen
 - [ ] **H6** – look again after 10 stories with H5
+- [x] **A1** – every reader knows `docs/stories/done/` (#145)
+- [x] **A2** – `archive-stories.ts` moves the finished stories; same release as A1
+- [x] **A3** – skills, templates and docs for the folder
 
 Done before this list: T01 to T08b.
 

@@ -39,6 +39,7 @@ import {
 } from "./feature-spec.ts";
 import { storyLane } from "./lane.ts";
 import * as research from "./research.ts";
+import { isArchivePath } from "./story-path.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Obj = Record<string, any>;
@@ -49,6 +50,8 @@ export const EVENTS_FILE = join(ROOT, "docs", "domain", "events.yaml");
 const EVENTS_SCHEMA = join(SKILLS, "event-storming", "schema", "events.schema.json");
 const EVENT_STORMING_MD = join(ROOT, "docs", "domain", "event-storming.md");
 export const STORIES_DIR = join(ROOT, "docs", "stories");
+/** Optional: finished stories may lie here, out of the way of the open ones (`archive-stories.ts`). */
+const ARCHIVE_DIR = join(STORIES_DIR, "done");
 const STORY_SCHEMA = join(SKILLS, "user-stories", "schema", "story.schema.json");
 export const FEATURES_DIR = join(ROOT, "docs", "features");
 export const ADR_DIR = "docs/adr";
@@ -510,11 +513,11 @@ export function parseFrontmatter(path: string): { meta: Obj; body: string } {
 }
 
 export function storyFiles(): string[] {
-  if (!existsSync(STORIES_DIR)) return [];
-  return readdirSync(STORIES_DIR)
-    .filter((n) => n.endsWith(".md") && !NON_STORY_FILES.has(n) && !n.startsWith("_"))
-    .sort()
-    .map((n) => join(STORIES_DIR, n));
+  return [STORIES_DIR, ARCHIVE_DIR]
+    .flatMap((dir) => (existsSync(dir) ? readdirSync(dir).map((name) => ({ dir, name })) : []))
+    .filter(({ name }) => name.endsWith(".md") && !NON_STORY_FILES.has(name) && !name.startsWith("_"))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .map(({ dir, name }) => join(dir, name));
 }
 
 const ADR_FILE = /^docs\/adr\/(?:superseded\/)?\d{4}-[^/]*\.md$/;
@@ -893,6 +896,9 @@ export function validateStories(report: Report, only: string | null = null, leni
       r.error(where, `file name must start with '${id}' (e.g. ${id}-short-title.md)`);
     }
     if ((counts.get(id) ?? 0) > 1) r.error(where, `ID '${id}' is used more than once`);
+    if (isArchivePath(where) && (STATUSES as readonly unknown[]).includes(m.status) && !FINISHED_STATUSES.has(m.status)) {
+      r.warn(where, `is '${m.status}' but lies in the folder for finished stories – \`node .claude/skills/user-stories/scripts/archive-stories.ts --write\` moves it back`);
+    }
     if (idx !== null) {
       const ctx = m.context;
       if (typeof ctx === "string" && ctx && (!idx.has(ctx) || prefix(ctx) !== "BC")) {
@@ -1239,7 +1245,7 @@ function renderTables(stories: Story[], model: Obj | null, finished: boolean): s
       ];
       const ctx = typeof m.context === "string" ? ctxNames.get(m.context) ?? m.context : m.context;
       out.push(
-        `| [${cell(storyId(s) || basename(s.path))}](${basename(s.path)}) | ${cell(m.title)} | ${cell(m.type)} | ${cell(ctx)} | ` +
+        `| [${cell(storyId(s) || basename(s.path))}](${relative(STORIES_DIR, s.path).split(sep).join("/")}) | ${cell(m.title)} | ${cell(m.type)} | ${cell(ctx)} | ` +
           `${cell(m.priority)} | ${cell(m.size)} | ${cell(m.risk)} | ${deps.join(", ") || "–"} |`,
       );
     }

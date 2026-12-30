@@ -17,6 +17,7 @@ import * as d from "./discovery.ts";
 import { isLane, type Lane, LANES, storyLane } from "./lane.ts";
 import * as research from "./research.ts";
 import { type Selection, type SelectionAsk, selectStories } from "./selection.ts";
+import { twinPath } from "./story-path.ts";
 
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : []);
 
@@ -203,9 +204,10 @@ export function buildErrors(story: d.Story): string[] {
   return errs;
 }
 
-/** Status of the story file at HEAD (null for a story that isn't committed yet). */
+/** Status of the story file at HEAD, in either folder (null for a story that isn't committed yet). */
 export function headStatus(story: d.Story): string | null {
-  const text = headContent(d.rel(story.path));
+  const path = d.rel(story.path);
+  const text = headContent(path) ?? headContent(twinPath(path));
   if (text === null) return null;
   const m = /^status:\s*(\S+)\s*$/m.exec(text.split("\n---")[0] ?? "");
   return m ? m[1] : null;
