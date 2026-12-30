@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Fix: the GitHub sync works with many stories.** `backlog-status.ts` and `backlog-pull.ts` stopped with `spawnSync gh ENOBUFS` once the
+  issue list was larger than 1 MB. They now read up to 10,000 issues (was 1,000), and a repository with more is an error instead of a
+  silently shortened list whose missing stories were reported as `orphan` (#145).
+
 ## 0.22.0 – 2026-12-26
 
 A minor release: ADRs are living documents, only what the code does not show is written down, and the code reviewer sees what a story does
