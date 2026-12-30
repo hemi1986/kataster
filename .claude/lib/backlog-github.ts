@@ -30,12 +30,16 @@ import {
 
 type Json = Record<string, unknown>;
 
+const MAX_ISSUES = 10_000;
+const MAX_OUTPUT = 256 * 1024 * 1024;
+
 function gh(args: string[], input?: string): string {
   const r = spawnSync("gh", args, {
     cwd: d.ROOT,
     encoding: "utf8",
     input,
     timeout: 120_000,
+    maxBuffer: MAX_OUTPUT,
   });
   if (r.error) throw new Error(`gh ${args[0]}: ${r.error.message}`);
   if (r.status !== 0) {
@@ -60,11 +64,14 @@ function remoteIssues(cfg: BacklogConfig): RemoteIssue[] {
   const raw = gh([
     "issue", "list",
     "--state", "all",
-    "--limit", "1000",
+    "--limit", String(MAX_ISSUES + 1),
     "--json", "number,title,body,state,labels,url",
     ...repoArgs(cfg),
   ]);
   const parsed = JSON.parse(raw || "[]") as Json[];
+  if (parsed.length > MAX_ISSUES) {
+    throw new Error(`GitHub: the repository has more than ${MAX_ISSUES} issues – the list would be incomplete, so nothing was compared or pulled.`);
+  }
   const prefix = labelPrefix(cfg);
   return parsed.map((issue) => ({
     key: String(issue.number),

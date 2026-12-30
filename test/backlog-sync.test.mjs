@@ -65,11 +65,11 @@ const args = process.argv.slice(2);
 const s = load();
 const take = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 const takes = (name) => { const out = []; args.forEach((a, i) => { if (a === name) out.push(args[i + 1]); }); return out; };
-const out = (v) => { process.stdout.write(JSON.stringify(v)); process.exit(0); };
+const out = (v) => { fs.writeFileSync(1, JSON.stringify(v)); process.exit(0); };
 const cmd = args[0] + " " + args[1];
 if (cmd === "label list") out(s.labels.map((name) => ({ name })));
 if (cmd === "label create") { const name = args[2]; if (!s.labels.includes(name)) s.labels.push(name); save(s); process.exit(0); }
-if (cmd === "issue list") out(s.issues);
+if (cmd === "issue list") out(s.issues.slice(0, Number(take("--limit") ?? 30)));
 if (cmd === "issue view") { const i = s.issues.find((x) => x.number === Number(args[2])); if (!i) process.exit(1); out(i); }
 if (cmd === "issue create") {
   const n = s.next++;
@@ -175,6 +175,43 @@ test("GitHub sync creates, updates and pulls a story", () => {
   const mirrored = read(dir, "docs/stories/ST-001-place-an-order.md");
   assert.match(mirrored, /title: Place an order \(remote\)/);
   assert.match(mirrored, /status: ready/);
+});
+
+/** Adds issues that belong to no story, as a repository with a long history has them. */
+function addIssues(dir, count, body) {
+  const stateFile = join(dir, "gh-state.json");
+  const state = JSON.parse(readFileSync(stateFile, "utf8"));
+  for (let i = 0; i < count; i++) {
+    const number = state.next++;
+    state.issues.unshift({ number, title: `Issue ${number}`, body, state: "CLOSED", labels: [], url: `https://github.com/acme/demo/issues/${number}` });
+  }
+  writeFileSync(stateFile, JSON.stringify(state));
+}
+
+test("status and pull read an issue list of more than 1 MB and more than 1000 issues", () => {
+  const { dir, env } = githubRepo();
+  assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
+  addIssues(dir, 1200, "x".repeat(2000));
+
+  const status = runNode(dir, "backlog-status.ts", env);
+  assert.equal(status.code, 0, status.out);
+  assert.match(status.out, /synced\s+ST-001 ↔ #1/);
+  const pull = runNode(dir, "backlog-pull.ts", env);
+  assert.equal(pull.code, 0, pull.out);
+  assert.doesNotMatch(pull.out, /orphan/);
+});
+
+test("an issue list that is cut off is an error, not a list of orphans", () => {
+  const { dir, env } = githubRepo();
+  assert.equal(runNode(dir, "backlog-push.ts", env).code, 0);
+  addIssues(dir, 10_000, "");
+
+  for (const script of ["backlog-status.ts", "backlog-pull.ts"]) {
+    const r = runNode(dir, script, env);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /more than 10000 issues/);
+    assert.doesNotMatch(r.out, /orphan/);
+  }
 });
 
 test("push removes a label that was removed locally", () => {
