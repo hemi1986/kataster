@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.23.0 – 2026-12-31
+
+A minor release: finished stories can lie in a folder of their own, and the GitHub sync works with many stories.
 
 - **A folder for finished stories.** `node .claude/skills/user-stories/scripts/archive-stories.ts` lists the `done` and `superseded` stories, and `--write`
   moves them to `docs/stories/done/`, rewrites the relative links in the Markdown files below `docs/` and prints the commands for a commit of its own. An
@@ -10,6 +12,9 @@
 - **Fix: the GitHub sync works with many stories.** `backlog-status.ts` and `backlog-pull.ts` stopped with `spawnSync gh ENOBUFS` once the
   issue list was larger than 1 MB. They now read up to 10,000 issues (was 1,000), and a repository with more is an error instead of a
   silently shortened list whose missing stories were reported as `orphan` (#145).
+
+**Upgrade.** No story moves until you run `archive-stories.ts --write`. With a backlog sync, a moved story whose links changed needs
+a push; the script names those stories.
 
 ## 0.22.0 – 2026-12-26
 
