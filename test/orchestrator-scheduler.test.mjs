@@ -274,3 +274,9 @@ test("tests are no conflict key: stories that share only tests run side by side,
 test("touchDeviations leaves test files out", () => {
   assert.deepEqual(touchDeviations(["tests/a.test.ts", "tests/helpers/fake.ts", "src/x.test.ts", "src/shared.ts", "src/orders/a.ts"], ["src/orders/**"], "ST-001"), ["src/shared.ts"]);
 });
+
+test("a story in docs/stories/done/ is matched like one in docs/stories/", () => {
+  const held = heldStories({ "ST-001": { id: "ST-001", proposals: [{ paths: ["docs/stories/done/ST-009-old.md", "docs/stories/ST-008-open.md", "docs/stories/metrics/ST-007.json"] }] } });
+  assert.deepEqual([...held], [["ST-009", "ST-001"], ["ST-008", "ST-001"]]);
+  assert.deepEqual(touchDeviations(["docs/stories/done/ST-001-a.md", "docs/stories/done/ST-002-b.md"], ["src/**"], "ST-001"), ["docs/stories/done/ST-002-b.md"]);
+});

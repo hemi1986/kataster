@@ -1,6 +1,7 @@
 # Stories
 
 One Markdown file per story: `ST-NNN-short-title.md`. `BACKLOG.md` (open stories) and `DONE.md` (done and superseded) are generated – never edit them by hand.
+`done/` is optional and holds finished stories: `node .claude/skills/user-stories/scripts/archive-stories.ts --write` moves them there. Never create or move a story by hand in it.
 Rules, format and splitting: `.claude/skills/user-stories/SKILL.md`.
 Template: `.claude/skills/user-stories/templates/story-template.md`.
 

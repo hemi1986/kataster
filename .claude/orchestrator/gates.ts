@@ -21,6 +21,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readF
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { glossaryPaths } from "../lib/config.ts";
+import { isStoryPath, isStoryPathOf, STORIES_PATH } from "../lib/story-path.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import { trackChild } from "./store.ts";
 import type { CriterionEvidence, GateName, GateReport, GateResult, StoryProbe, StoryRun } from "./types.ts";
@@ -62,10 +63,8 @@ export const FLAKY_LOG = "docs/stories/metrics/flaky.jsonl";
 const METRICS_DIR = "docs/stories/metrics/";
 /** Words of the commits the orchestrator makes on a story branch itself – they are no work of the builder. */
 const OWN_SUBJECT = (id: string): RegExp => new RegExp(`^${escapeRegExp(id)}: (start|restore the generated backlog|set aside proposed changes|review round \\d+)$`);
-/** The story files that are not this story's: `docs/stories/ST-NNN-….md`. */
-export const STORY_FILE = /^docs\/stories\/[A-Za-z]+-\d+(?:-[^/]*)?\.md$/;
 
-export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const fail = (name: GateName, summary: string, excerpt = ""): GateResult => ({ name, ok: false, summary, excerpt: clip(excerpt) });
 const pass = (name: GateName, summary: string): GateResult => ({ name, ok: true, summary, excerpt: "" });
 
@@ -398,10 +397,9 @@ function unfinishedMerge(ctx: GateContext, commit: string, at: string, started: 
 }
 
 function storyFileAt(worktree: string, mergeBase: string, id: string): string | null {
-  const listed = git(worktree, ["ls-tree", "-r", "--name-only", mergeBase, "--", "docs/stories"]);
+  const listed = git(worktree, ["ls-tree", "-r", "-z", "--name-only", mergeBase, "--", STORIES_PATH]);
   if (!listed.ok) return null;
-  const mine = new RegExp(`^docs/stories/${escapeRegExp(id)}(-[^/]*)?\\.md$`, "i");
-  return lines(listed.stdout).find((p) => mine.test(p)) ?? null;
+  return parseZ(listed.stdout).find((p) => isStoryPathOf(p, id)) ?? null;
 }
 
 function specUnchanged(env: Env): GateResult {
@@ -414,7 +412,7 @@ function specUnchanged(env: Env): GateResult {
   if (!before.ok) return fail("spec-unchanged", `cannot read ${path} at the base`, why(before));
   const file = join(ctx.worktree, path);
   if (!existsSync(file)) return fail("spec-unchanged", `${path} was deleted or renamed`, `The story file must stay where it is: ${path}`);
-  const others = env.committed.filter((p) => p !== path && STORY_FILE.test(p));
+  const others = env.committed.filter((p) => p !== path && isStoryPath(p));
   if (others.length) return fail("spec-unchanged", `another story file changed: ${others[0]}`, `Only ${path} may change, and only its ticks and status:\n${others.map((p) => `- ${p}`).join("\n")}`);
   if (specText(before.stdout) === specText(readFileSync(file, "utf8"))) return pass("spec-unchanged", "the story differs from the base only in ticks and status");
   const diff = git(ctx.worktree, ["diff", mergeBase, "HEAD", "--", path]);

@@ -59,6 +59,7 @@ Every domain story links the affected events (`events: [EVT-…]`). Commands wit
 
 ## File & Frontmatter
 File: `docs/stories/ST-NNN-short-title.md` (three-digit number, consecutive, never reused).
+Finished stories may lie in `docs/stories/done/`; every script reads both folders. Never create a story there and never move one by hand – `archive-stories.ts` does it (*Validation*).
 Template: `templates/story-template.md`. Schema: `schema/story.schema.json`.
 
 | Field | Required | Meaning |
@@ -264,6 +265,9 @@ hook runs the same rules after every write and regenerates `BACKLOG.md` and `DON
 
 After deleting or renaming story files, regenerate the backlog:
 `node .claude/skills/user-stories/scripts/render-backlog.ts`
+
+When the user wants the finished stories out of the way: `node .claude/skills/user-stories/scripts/archive-stories.ts` lists what would move to
+`docs/stories/done/`, `--write` moves the files with their links and prints the commands for a commit of its own.
 
 With a tracker, validation also refuses a `ready`, `in-progress` or `done` story without `external`, and warns about
 labels reserved for the sync. Pull before validating a mirror that may be stale (`/backlog pull`) and push after

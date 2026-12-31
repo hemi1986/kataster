@@ -16,6 +16,7 @@ import * as d from "./discovery.ts";
 import * as e from "./engineering.ts";
 import { changedPaths, gitRaw, isMetricsPath } from "./git.ts";
 import { describeHit, suspectHits, taggedHits } from "./merge-blockers.ts";
+import { isStoryPathOf, STORIES_PATH } from "./story-path.ts";
 
 /**
  * How a pass ends. All three are equal outcomes – `blocked` is not a failure of the worker:
@@ -92,15 +93,13 @@ function hasExternalKey(text: string): boolean {
 
 /** The story file (`ST-NNN-<slug>.md`): from the checkout – committed or not – otherwise as it is on `ref`. */
 function locateStory(id: string, ref: string | null): { path: string; text: string } | null {
-  const named = (name: string): boolean => new RegExp(`^${id}(?:-.*)?\\.md$`, "i").test(name);
-  const dir = join(d.ROOT, "docs", "stories");
-  const local = existsSync(dir) ? readdirSync(dir).find(named) : undefined;
-  if (local) return { path: `docs/stories/${local}`, text: readFileSync(join(dir, local), "utf8") };
+  const local = d.storyFiles().map(d.rel).find((path) => isStoryPathOf(path, id));
+  if (local) return { path: local, text: readFileSync(join(d.ROOT, local), "utf8") };
   if (!ref) return null;
-  const name = lines(git("ls-tree", "--name-only", ref, "docs/stories/")).map((p) => basename(p)).find(named);
-  if (!name) return null;
-  const text = gitRaw(d.ROOT, ["show", `${ref}:docs/stories/${name}`]);
-  return text === null ? null : { path: `docs/stories/${name}`, text };
+  const path = (gitRaw(d.ROOT, ["ls-tree", "-r", "-z", "--name-only", ref, "--", `${STORIES_PATH}/`]) ?? "").split("\0").find((p) => isStoryPathOf(p, id));
+  if (!path) return null;
+  const text = gitRaw(d.ROOT, ["show", `${ref}:${path}`]);
+  return text === null ? null : { path, text };
 }
 
 /**

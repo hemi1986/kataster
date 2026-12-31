@@ -83,6 +83,9 @@ A disagreement between value and build is a question for the user, not something
 - With a tracker, push the applied changes (`/backlog push`) before the wrap-up, so Jira/GitHub and the mirror
   agree. A story that is not linked yet stays a local draft until the push creates it.
 
+- **Many finished stories in `docs/stories/`** (about 30 or more): propose to move them to `docs/stories/done/`. `node .claude/skills/user-stories/scripts/archive-stories.ts`
+  lists them; `--write` only once the user agrees, and as a commit of its own after the changes above are committed.
+
 ## 7. Wrap-up
 
 `node .claude/skills/user-stories/scripts/validate-stories.ts`, then the health check again – the findings you

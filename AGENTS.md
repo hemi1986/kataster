@@ -309,6 +309,11 @@ The workflow is spec-driven and mechanical, not a simulated organisation:
   no shell for it. `ALLOW` carries `domain-model/scripts/*`; the script must stay read-only (`query.test.mjs`).
   `q adr hygiene` (`adrHygiene`) proposes candidates for tidying the decision log and is never a gate; the thresholds are
   `ADR_TOPIC_MENTIONS` and `ADR_TOPIC_WORDS`, and what becomes of them is in `architect/HYGIENE.md`.
+- **Story archive:** finished stories may lie in `docs/stories/done/`. The status decides, never the folder: a finished story outside it is normal, an open
+  one in it a warning. `lib/story-path.ts` is the one place that says which path is a story file, and of which ID – pure, so `orchestrator/` may
+  import it (E9). A pattern of its own is a gate that stays green for an archived story (`spec-unchanged`, `isProposed`). `archive-stories.ts`
+  is the only one that moves a file, `lib/story-links.ts` rewrites the links; it commits nothing (its directory is pre-approved).
+  Plan: `docs/plans/story-archive.md`.
 - **ADRs are living documents:** one decision, one file, edited in place once the user has decided the change; git is the
   history. No hook guards an accepted ADR. Who works without the user still never changes one: `story-worker` (`path-guard`),
   the builder (`isProtected`, set aside as a proposal) and the slice drafter (`adrErrors`). The rule is in `architect/ADR-FORMAT.md`.

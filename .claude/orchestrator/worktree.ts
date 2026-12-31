@@ -13,6 +13,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { runName } from "../lib/marathon.ts";
+import { isStoryPathOf } from "../lib/story-path.ts";
 import type { OrchestratorConfig } from "./config.ts";
 import { dirtyPaths, git, lines, why } from "./git.ts";
 import type { BacklogEntry, ProjectCommands, RehearsalProbe, RunState, StoryProbe } from "./types.ts";
@@ -343,7 +344,7 @@ export function markStarted(worktree: string, id: string, env: Record<string, st
   }
   const dirty = dirtyPaths(worktree);
   if (!dirty.ok) return fail(dirty.detail);
-  const file = dirty.paths.find((p) => new RegExp(`^docs/stories/${id}(-[^/]*)?\\.md$`, "i").test(p));
+  const file = dirty.paths.find((p) => isStoryPathOf(p, id));
   if (!file || dirty.paths.length !== 1) return fail(`setting ${id} to in-progress changed ${dirty.paths.join(", ") || "nothing"}, expected only its story file`);
   const added = git(worktree, ["add", "--", file]);
   if (!added.ok) return fail(`git add ${file}: ${why(added)}`);
